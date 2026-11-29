@@ -292,3 +292,20 @@ The eighth slice recorded that `docs/spec/tui.md` carries one reason marker and 
 the check that proves it is simpler: `rg -i "because|so that|Verified from|Measured" docs/spec/tui.md`
 returns nothing, so the chapter carries no reason marker at all. Recorded here rather than edited above,
 because this archive is append-only.
+### D83 — closed
+
+The ledger row carries the claim and the state; this records the closure of D83.
+
+- Ten chapters and eleven decision records, computed from the files rather than remembered:
+  `pipeline.md` cites ADR-0003, ADR-0005 and ADR-0008; `apply.md` cites ADR-0003 and ADR-0006;
+  `output.md` cites ADR-0003 and ADR-0007; `errors.md` cites ADR-0002 and ADR-0008; `platform.md`
+  cites ADR-0001 and ADR-0008; `non-functional.md` cites ADR-0009; `localization.md` cites ADR-0010;
+  `testing.md` cites ADR-0005 and ADR-0011; `cli.md` cites ADR-0012; and `tui.md` carries no reason
+  marker at all, so it has nothing to move. ADR-0003 is cited in the `decision 0003` form where a
+  chapter names the ruling rather than the file, and it is one record either way. Every other
+  record in the directory is cited by no chapter and is not listed here.
+- Thirty-five requirements across nine chapters cite a record, and the repository checks that
+  number and its list against the chapters rather than trusting a sentence: that check was added in
+  #143 after the count went stale twice in one day.
+- The last slice is #147 (`bb2d719`), which added ADR-0012, corrected the `tui.md` claim in a new
+  entry, and added the table-shape check after a wrapped row slipped through a green gate.
