@@ -18,9 +18,10 @@ Six checks, each one a defect that reached a merged pull request:
 5. `docs/history/` only grows at its end: against the merge base, the text a file had must still
    be a prefix of it now, so a bullet inserted into a frozen entry fails as surely as a
    deletion, and a file the branch adds is allowed.
-6. the `D83` row of `ROADMAP.md` states how many requirements cite a record, and lists them;
-   the number and the list are compared with what the chapters actually hold, because that
-   count went stale twice before this check existed.
+6. the `D83` row of `ROADMAP.md`, in whatever state its box is, states how many requirements
+   cite a record and lists them; the number and the list are compared with what the chapters
+   hold — list items and `cli.md` table rows alike — and a row that is gone is a failure, because
+   that count went stale twice before this check existed.
 
 Usage: python3 scripts/check-docs.py [BASE]
 
@@ -243,9 +244,10 @@ def d83_row():
     # The box state is not the check's business: a finished D83 keeps its row and its sentence.
     start = next((i for i, line in enumerate(lines) if re.match(r'- \[[ x]\] \*\*D83\b', line)), None)
     if start is None:
-        return []
+        return ['ROADMAP.md has no D83 row, so its citation count cannot be checked']
     end = next((x for x in range(start, len(lines)) if lines[x].strip().startswith('Acceptance:')), len(lines))
-    row = ' '.join(lines[start:end])
+    # Whitespace collapsed on both sides, so a rewrap of the sentence is not a failure.
+    row = ' '.join(' '.join(lines[start:end]).split())
     claimed = re.search(r'cited back from ([a-z-]+) requirements', row)
     if not claimed:
         return ['the D83 row no longer states a citation count']
@@ -259,7 +261,8 @@ def d83_row():
     failures = []
     listed = set(re.findall(BT + r'([A-Z]+-[0-9]+)' + BT, row))
     found = set()
-    pattern = re.compile(r'^(?:[0-9]+\.|-)\s+' + BT + r'([A-Z]+-[0-9]+)' + BT)
+    # A requirement opens with a list item or, in 'cli.md', with a table row.
+    pattern = re.compile(r'^(?:[0-9]+\.|-)\s+' + BT + r'([A-Z]+-[0-9]+)' + BT + r'|^\| ' + BT + r'([A-Z]+-[0-9]+)' + BT)
     for path in markdown_files():
         if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
             continue
@@ -267,9 +270,9 @@ def d83_row():
         for line in read(path).split(NL) + ['- ' + BT + 'END-0' + BT + ' end']:
             found_id = pattern.match(line)
             if found_id:
-                if current and re.search(r'ADR-[0-9]{4}|decision [0-9]{4}', ' '.join(body)):
+                if current and re.search(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])', ' '.join(body)):
                     found.add(current)
-                current, body = found_id.group(1), [line]
+                current, body = found_id.group(1) or found_id.group(2), [line]
             elif current is not None:
                 body.append(line)
     if len(found) != number:
