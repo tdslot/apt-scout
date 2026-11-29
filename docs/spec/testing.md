@@ -2,29 +2,20 @@
 
 - `TEST-1` An assertion MUST compare a value with an expectation that does not derive from the same expression
   as the value.
-  A test whose two sides are computed one from the other, or whose expected side cannot differ from
-  the produced one in the environment it runs in, passes whatever the code does: it is a defect in
-  the test, not a passing gate.
+  A test whose expected side cannot differ from the produced one proves nothing (ADR-0011).
   A test written or changed is therefore shown to fail when the code it covers is broken — mutate
   that code, watch the test report the failure, restore it — or the PR states why no such mutation
   can exist.
 - `TEST-2` Unit tests (`#[cfg(test)]`) MUST cover pure logic on fixtures: `os-release`, Launchpad HTML,
   `mirrors.txt`, `InRelease` dates, freshness, ranking, read-only apt source inventory/parsers, and
   D8 source rewrite output/round trips.
-  Saved fixtures come from real responses (the Launchpad page is ~316 KB; keep a trimmed copy with
-  at least two countries and every status value seen).
+  Saved fixtures come from real responses; the Launchpad page's shape and size are measured in
+  ADR-0005, and a trimmed copy keeps at least two countries and every status value seen.
 - `TEST-3` Docker integration tests MUST run inside disposable real Ubuntu images, and MUST include
   offline cases and live-network smoke cases.
   The live cases MUST be manual and MUST never be part of CI; they need internet.
-  The matrix MUST cover every supported release; format measured on 2026-11-11:
-
-  | Release | Codename | Sources format |
-  | --- | --- | --- |
-  | 20.04 | focal | legacy `/etc/apt/sources.list` (10 `deb` lines) |
-  | 22.04 | jammy | legacy `/etc/apt/sources.list` |
-  | 24.04 | noble | deb822 `/etc/apt/sources.list.d/ubuntu.sources` |
-  | 26.04 | resolute | deb822 `/etc/apt/sources.list.d/ubuntu.sources` |
-
+  The matrix MUST cover 20.04, 22.04, 24.04 and 26.04, whose source formats ADR-0011 records
+  with the date they were measured.
   Fixtures for verification live in `tests/fixtures/signed/`: the real `noble-updates` `InRelease`,
 a tampered copy of it, and the Ubuntu archive keyring.
 A forged body is built in the test from the signed fixture by prefixing a `Date:` line, so the
