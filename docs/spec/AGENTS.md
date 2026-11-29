@@ -80,6 +80,10 @@ more than 120 bytes:
 awk '!/^[|]/ && length($0)>120 && $0 !~ /^ *`[^`]*`$/ {print FILENAME": "FNR}' SPEC.md docs/spec/*.md
 ```
 
+The `D83` row of `ROADMAP.md` counts the requirements that cite a record and lists them;
+that count is a claim about the chapters, so `scripts/check-docs.py` compares the number and the list with
+what they hold, and a pull request that adds a citation fails until the row counts it.
+
 Requirement ids are unique, and the index in `SPEC.md` and the chapters name the same set.
 The first command compares the two sorted, unique id sets, so an id on one side and not the other is
 printed; it says nothing about how often an id appears. The second counts occurrences, so an id twice
