@@ -245,13 +245,19 @@ def d83_row():
 
     A number in prose is a promise to recompute it in every pull request that changes what it
     counts. This one went stale twice, so the row and the chapters are compared here.
+
+    A requirement opens as a bullet of any kind, indented or not, or as a table row. A citation is
+    ADR-#### or decision ####, four digits. A citation that sits anywhere else — a checkbox line, a
+    note, a line whose id is not the first token — is reported rather than skipped, and so is an id
+    line the opener does not recognise, because a shape this check cannot read must be loud.
     """
     lines = read('ROADMAP.md').split(NL)
     # The box state is not the check's business: a finished D83 keeps its row and its sentence.
     start = next((i for i, line in enumerate(lines) if re.match(r'- \[[ x]\] \*\*D83\b', line)), None)
     if start is None:
         return ['ROADMAP.md has no D83 row, so its citation count cannot be checked']
-    end = next((x for x in range(start, len(lines)) if lines[x].strip().startswith('Acceptance:')), len(lines))
+    end = next((x for x in range(start + 1, len(lines))
+                if lines[x].strip().startswith('Acceptance:') or lines[x].startswith('- [')), len(lines))
     # Whitespace collapsed on both sides, so a rewrap of the sentence is not a failure.
     row = ' '.join(' '.join(lines[start:end]).split())
     claimed = re.search(r'cited back from ([a-z-]+) requirements', row)
@@ -260,46 +266,51 @@ def d83_row():
     words = {'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20, 'twenty-one': 21,
              'twenty-two': 22, 'twenty-three': 23, 'twenty-four': 24, 'twenty-five': 25,
              'twenty-six': 26, 'twenty-seven': 27, 'twenty-eight': 28, 'twenty-nine': 29,
-             'thirty': 30}
+             'thirty': 30, 'thirty-one': 31, 'thirty-two': 32, 'thirty-three': 33,
+             'thirty-four': 34, 'thirty-five': 35, 'thirty-six': 36, 'thirty-seven': 37,
+             'thirty-eight': 38, 'thirty-nine': 39, 'forty': 40}
     number = words.get(claimed.group(1))
     if number is None:
         return ['the D83 row counts with a word this check does not know: ' + claimed.group(1)]
-    failures = []
-    listed = set(re.findall(BT + r'(' + IDS + r')' + BT, row))
+    listed = set(re.findall(BT + '(' + IDS + ')' + BT, row))
     found = set()
-    # A requirement opens as a list item — any bullet, indented or not — or, in 'cli.md', as a
-    # table row. A requirement line in another shape is a failure, never a silent skip.
-    opener = r'^\s*(?:[0-9]+\.|[-*+])\s+' + BT + r'(' + IDS + r')' + BT + r'|^\|\s*' + BT + r'(' + IDS + r')' + BT
-    pattern = re.compile(opener)
-    for path in markdown_files():
-        if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
-            continue
-        current, body = None, []
-        for line in read(path).split(NL):
-            found_id = pattern.match(line)
-            if found_id:
-                if current and re.search(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])', ' '.join(body)):
-                    found.add(current)
-                current, body = found_id.group(1) or found_id.group(2), [line]
-            elif current is not None:
-                body.append(line)
-        if current and re.search(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])', ' '.join(body)):
-            found.add(current)
-    # A line that looks like a requirement but does not open one is a failure, so a shape this
-    # check cannot read is loud rather than invisible.
-    # Only a line that carries a marker is a candidate: a prose line may begin with a backticked id,
-    # and that is not a requirement in a shape this check cannot read.
-    looks_like = re.compile(r'^\s*(?:[0-9]+\.|[>#*+-])\s*(?:\*\*)?' + BT + r'(' + IDS + r')' + BT)
     unread = set()
+    stray = []
+    opener = re.compile(r'^\s*(?:[0-9]+\.|[-*+])\s+' + BT + '(' + IDS + ')' + BT
+                        + r'|^\|\s*' + BT + '(' + IDS + ')' + BT)
+    looks_like = re.compile(r'^\s*(?:[0-9]+\.|[>#*+-])\s*(?:\[[ xX]\]\s*)?(?:\*\*)?' + BT + '(' + IDS + ')' + BT)
+    any_id = re.compile(BT + '(' + IDS + ')' + BT)
+    cites = re.compile(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])')
     for path in markdown_files():
         if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
             continue
+        current, body, fenced = None, [], False
         for line in read(path).split(NL):
+            if line.strip().startswith(BT * 3):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            opening = opener.match(line)
+            if opening:
+                if current and cites.search(' '.join(body)):
+                    found.add(current)
+                current, body = (opening.group(1) or opening.group(2)), [line]
+                continue
+            if current is not None:
+                body.append(line)
             maybe = looks_like.match(line)
-            if maybe and not pattern.match(line):
+            if maybe and not opening:
                 unread.add(maybe.group(1))
+            elif not opening and cites.search(line) and any_id.search(line):
+                stray.append(path + ': ' + line.strip()[:60])
+        if current and cites.search(' '.join(body)):
+            found.add(current)
+    failures = []
     if unread:
         failures.append('requirement lines in a shape this check cannot read: ' + ', '.join(sorted(unread)))
+    if stray:
+        failures.append('a citation sits on a line that opens no requirement: ' + '; '.join(stray[:3]))
     if len(found) != number:
         failures.append('the D83 row counts ' + str(number) + ' citations, the chapters hold ' + str(len(found)))
     missing = sorted(found - listed)
@@ -309,6 +320,7 @@ def d83_row():
     if extra:
         failures.append('the D83 row lists ids with no citation: ' + ', '.join(extra))
     return failures
+
 
 def run(base):
     files = markdown_files()
