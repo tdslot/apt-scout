@@ -284,3 +284,11 @@ The ledger row carries the claim and the state; this records the eighth slice of
 What remains for D83: nothing. All ten chapters are reviewed; nine carry their reasoning in an ADR or
 the threat model, and `tui.md` carries none because its requirements are planned work with no reasons of
 their own.
+### D83 — correction to the eighth slice
+
+The eighth slice recorded that `docs/spec/tui.md` carries one reason marker and quoted it as
+"so the user can switch quickly". That sentence is not in the file and never was: it lived in
+`docs/spec/apply.md` until #130 moved it into ADR-0006. The conclusion the entry drew is right, and
+the check that proves it is simpler: `rg -i "because|so that|Verified from|Measured" docs/spec/tui.md`
+returns nothing, so the chapter carries no reason marker at all. Recorded here rather than edited above,
+because this archive is append-only.

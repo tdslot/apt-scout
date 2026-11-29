@@ -610,8 +610,8 @@ constructed environment to any child.
   [#140](https://github.com/tdslot/apt-scout/pull/140) in `0b9c250`).
   `testing.md` ([ADR-0011](docs/decisions/0011-why-the-tests-are-shaped-this-way.md), merged as
   [#145](https://github.com/tdslot/apt-scout/pull/145) in `705d6d1`).
-  `cli.md` ([ADR-0012](docs/decisions/0012-why-the-command-line-is-shaped-this-way.md)) and `tui.md`, whose one marker is
-  is an obligation rather than a reason, so it has nothing to move. Both, in this pull request.
+  `cli.md` ([ADR-0012](docs/decisions/0012-why-the-command-line-is-shaped-this-way.md)) and `tui.md`, which carries no reason
+  marker at all, so it has nothing to move. Both, in this pull request.
 
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
   requirement is either cited as `ADR-####` or moved to a ledger entry, and no requirement is left

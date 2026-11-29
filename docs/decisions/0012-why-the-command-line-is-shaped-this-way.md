@@ -42,4 +42,4 @@ to hand between stages, nothing to edit in between, and no way to ask the writer
 it did not build.
 
 **Spec**: `docs/spec/cli.md`, `CLI-3` and `CLI-7` (a planned flag is rejected), `CLI-21` (the
-  confirmation) and `CLI-25` (one code path). **Aliases**: D79.
+  confirmation) and `CLI-25` (one code path). **Aliases**: none.
