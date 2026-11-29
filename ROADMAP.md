@@ -607,8 +607,8 @@ constructed environment to any child.
   [#136](https://github.com/tdslot/apt-scout/pull/136) in `e5086af`).
   `localization.md` ([ADR-0010](docs/decisions/0010-why-the-locale-layer-is-shaped-this-way.md), merged as
   [#140](https://github.com/tdslot/apt-scout/pull/140) in `0b9c250`).
-  `testing.md` ([ADR-0011](docs/decisions/0011-why-the-tests-are-shaped-this-way.md)), in this pull
-  request.
+  `testing.md` ([ADR-0011](docs/decisions/0011-why-the-tests-are-shaped-this-way.md), merged as
+  [#145](https://github.com/tdslot/apt-scout/pull/145) in `705d6d1`).
   Remaining, two chapters: `cli.md` and `tui.md`, listed so the count stays the ten the index records.
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
   requirement is either cited as `ADR-####` or moved to a ledger entry, and no requirement is left
