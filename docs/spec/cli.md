@@ -18,9 +18,7 @@ The line a non-root run prints always spells the long forms, so a copied command
 | --- | --- | --- |
 | `CLI-1` | `-c`, `--country <CC>` | The run MUST accept `-c`, `--country <CC>` as an ISO 3166 alpha-2 override, which always wins over detection. |
 | `CLI-2` | `-a`, `--any` | `-a`, `--any` MUST make the run ignore the detected and the given country: it considers the mirrors the list names for every country and ranks them together. The country is then display-only. `--any` with `--country` is not an error — the country simply stops constraining the candidate set. It needs no country at all, so it also satisfies `--no-geo`. |
-| `CLI-3` (planned) | `--refresh` | A run given `--refresh` MUST fail as an unknown option (exit 2),
-as a run given the `-R` reserved for it does (ADR-0012). Its meaning when it exists: the run MUST ignore the
-geo, mirror list and AS caches for this run and rewrite them; v1 keeps no cache (Errors). |
+| `CLI-3` (planned) | `--refresh` | A run given `--refresh` MUST fail as an unknown option (exit 2), as a run given the `-R` reserved for it does (ADR-0012). Its meaning when it exists: the run MUST ignore the geo, mirror list and AS caches for this run and rewrite them; v1 keeps no cache (Errors). |
 | `CLI-4` | `-n`, `--no-geo` | A run given `-n`, `--no-geo` MUST make no geolocation lookups at all. It requires `--country`, or `--any`, which needs no country; AS preference is skipped. This is what makes the server lookup offline-friendly. |
 | `CLI-5` | `-t`, `--top <N>` | `-t`, `--top <N>` MUST show the N best mirrors, five by default. |
 | `CLI-6` | `-s`, `--https-only` | `-s`, `--https-only` MUST make the run consider https mirrors only. |

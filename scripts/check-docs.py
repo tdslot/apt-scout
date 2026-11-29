@@ -11,7 +11,7 @@ Six checks, each one a defect that reached a merged pull request:
    --- separator, or an empty table is a failure; fenced blocks are skipped;
 2. no line in `SPEC.md`, `docs/spec/` or `docs/decisions/` is longer than 120 characters or 120
    bytes, outside tables and fenced blocks, with a line that is one code span exempt because a
-   quoted message cannot be wrapped;
+   quoted message cannot be wrapped, and a table row is one line that starts and ends with a pipe;
 3. parentheses balance in every changed Markdown file, outside fenced blocks;
 4. every relative link resolves from the directory of the file that contains it, outside fenced
    blocks, with percent-encoding decoded;
@@ -144,6 +144,27 @@ def spec_rows():
             failures.append('table row outside the table: SPEC.md:' + str(number + 1))
     return rows, failures
 
+
+def tables(files):
+    """A table row is one line that starts and ends with a pipe.
+
+    A row wrapped across lines ends the table for every renderer that follows GFM and leaves the
+    remaining rows as prose, which no other check here can see.
+    """
+    failures = []
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        fenced = False
+        for number, line in enumerate(read(path).split(NL), 1):
+            if line.strip().startswith(BT * 3):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            if line.startswith('|') and not line.rstrip().endswith('|'):
+                failures.append(path + ':' + str(number) + ' is a table row that does not end with a pipe')
+    return failures
 
 def width(files):
     """No prose line over 120 characters or bytes; tables, fences and quoted messages exempt."""
@@ -335,6 +356,7 @@ def run(base):
     print('spec rows', rows)
     failures += d83_row()
     failures += width(scope)
+    failures += tables(scope)
     failures += links(files)
     if base:
         merge_base = ''
