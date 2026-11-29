@@ -84,7 +84,9 @@ The `D83` row of `ROADMAP.md` counts the requirements that cite a record and lis
 that count is a claim about the chapters, so `scripts/check-docs.py` compares the number and the list with
 what they hold: a requirement opens as a - * or + bullet, a numbered item closed with a dot or a
 bracket, indented or not, or as a table row, and an id outside the requirement prefixes is not a requirement.
-A pull request that adds a citation therefore fails until the row counts it, a marker line that
+A pull request that adds a citation to a requirement that had none therefore fails until the row
+counts that requirement, because the check compares the set of cited requirements, not their
+number; a second citation under an already-cited requirement changes no set and passes. A line that
 names a requirement id but opens no requirement is reported, and the last requirement of a chapter
 counts too. A line that names no requirement id belongs to the requirement above it, so a citation
 there counts for that requirement; a citation written before the first requirement of a chapter
