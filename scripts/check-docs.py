@@ -18,10 +18,13 @@ Six checks, each one a defect that reached a merged pull request:
 5. `docs/history/` only grows at its end: against the merge base, the text a file had must still
    be a prefix of it now, so a bullet inserted into a frozen entry fails as surely as a
    deletion, and a file the branch adds is allowed.
-6. the `D83` row of `ROADMAP.md`, in whatever state its box is, states how many requirements
-   cite a record and lists them; the number and the list are compared with what the chapters
-   hold — list items and `cli.md` table rows alike — and a row that is gone is a failure, because
-   that count went stale twice before this check existed.
+6. the `D83` row of `ROADMAP.md`, in whatever state its box is, states how many
+   requirements cite a record and lists them. The number and the list are compared with
+   what the chapters hold: a requirement opens as a bullet of any kind, indented or not, or
+   as a table row, an id outside the requirement prefixes (`ADR-0011`, say) is not a
+   requirement, and the last requirement of a chapter counts too. A marker line that names
+   a requirement id but opens none is reported rather than skipped, and a row that is gone
+   is a failure, because that count went stale twice before this check existed.
 
 Usage: python3 scripts/check-docs.py [BASE]
 
@@ -234,6 +237,9 @@ def append_only(merge_base):
     return failures
 
 
+IDS = r'(?:CLI|OUT|PIPE|APPLY|RESTORE|ERR|LOC|TEST|NFR|PLAT|TUI)-[0-9]+'
+
+
 def d83_row():
     """The roadmap row that counts its own citations, so the count cannot go stale.
 
@@ -259,17 +265,17 @@ def d83_row():
     if number is None:
         return ['the D83 row counts with a word this check does not know: ' + claimed.group(1)]
     failures = []
-    listed = set(re.findall(BT + r'([A-Z]+-[0-9]+)' + BT, row))
+    listed = set(re.findall(BT + r'(' + IDS + r')' + BT, row))
     found = set()
     # A requirement opens as a list item — any bullet, indented or not — or, in 'cli.md', as a
     # table row. A requirement line in another shape is a failure, never a silent skip.
-    opener = r'^\s*(?:[0-9]+\.|[-*+])\s+' + BT + r'([A-Z]+-[0-9]+)' + BT + r'|^\|\s*' + BT + r'([A-Z]+-[0-9]+)' + BT
+    opener = r'^\s*(?:[0-9]+\.|[-*+])\s+' + BT + r'(' + IDS + r')' + BT + r'|^\|\s*' + BT + r'(' + IDS + r')' + BT
     pattern = re.compile(opener)
     for path in markdown_files():
         if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
             continue
         current, body = None, []
-        for line in read(path).split(NL) + ['- ' + BT + 'END-0' + BT + ' end']:
+        for line in read(path).split(NL):
             found_id = pattern.match(line)
             if found_id:
                 if current and re.search(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])', ' '.join(body)):
@@ -277,9 +283,13 @@ def d83_row():
                 current, body = found_id.group(1) or found_id.group(2), [line]
             elif current is not None:
                 body.append(line)
+        if current and re.search(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])', ' '.join(body)):
+            found.add(current)
     # A line that looks like a requirement but does not open one is a failure, so a shape this
     # check cannot read is loud rather than invisible.
-    looks_like = re.compile(r'^\s*(?:[>#*+-]+\s*)?' + BT + r'([A-Z]+-[0-9]+)' + BT)
+    # Only a line that carries a marker is a candidate: a prose line may begin with a backticked id,
+    # and that is not a requirement in a shape this check cannot read.
+    looks_like = re.compile(r'^\s*(?:[0-9]+\.|[>#*+-])\s*(?:\*\*)?' + BT + r'(' + IDS + r')' + BT)
     unread = set()
     for path in markdown_files():
         if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):

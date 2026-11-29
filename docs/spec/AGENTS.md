@@ -82,9 +82,10 @@ awk '!/^[|]/ && length($0)>120 && $0 !~ /^ *`[^`]*`$/ {print FILENAME": "FNR}' S
 
 The `D83` row of `ROADMAP.md` counts the requirements that cite a record and lists them;
 that count is a claim about the chapters, so `scripts/check-docs.py` compares the number and the list with
-what they hold — a requirement opened by any bullet, indented or not, or by a table row — and a
-pull request that adds a citation fails until the row counts it. A requirement line in a shape that
-check cannot read also fails, so a new shape is loud rather than invisible.
+what they hold: a requirement opens as a bullet of any kind, indented or not, or as a table row,
+and an id outside the requirement prefixes is not a requirement. A pull request that adds a
+citation therefore fails until the row counts it, a marker line that names a requirement id but
+opens no requirement is reported, and the last requirement of a chapter counts too.
 
 Requirement ids are unique, and the index in `SPEC.md` and the chapters name the same set.
 The first command compares the two sorted, unique id sets, so an id on one side and not the other is
