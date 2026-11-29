@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Documentation checks that used to be run by hand before every docs pull request.
 
-Five checks, each one a defect that reached a merged pull request:
+Six checks, each one a defect that reached a merged pull request:
 
 1. every row of the one table `SPEC.md` may hold, walked by position from the header to the blank
    line that ends it: it starts with a pipe, is five pipes wide (four cells: id, file, requirement,
@@ -18,6 +18,13 @@ Five checks, each one a defect that reached a merged pull request:
 5. `docs/history/` only grows at its end: against the merge base, the text a file had must still
    be a prefix of it now, so a bullet inserted into a frozen entry fails as surely as a
    deletion, and a file the branch adds is allowed.
+6. the `D83` row of `ROADMAP.md`, in whatever state its box is, states how many
+   requirements cite a record and lists them. The number and the list are compared with
+   what the chapters hold: a requirement opens as a bullet of any kind, indented or not, or
+   as a table row, an id outside the requirement prefixes (`ADR-0011`, say) is not a
+   requirement, and the last requirement of a chapter counts too. A marker line that names
+   a requirement id but opens none is reported rather than skipped, and a row that is gone
+   is a failure, because that count went stale twice before this check existed.
 
 Usage: python3 scripts/check-docs.py [BASE]
 
@@ -230,6 +237,94 @@ def append_only(merge_base):
     return failures
 
 
+IDS = r'(?:CLI|OUT|PIPE|APPLY|RESTORE|ERR|LOC|TEST|NFR|PLAT|TUI)-[0-9]+'
+
+
+def d83_row():
+    """The roadmap row that counts its own citations, so the count cannot go stale.
+
+    A number in prose is a promise to recompute it in every pull request that changes what it
+    counts. This one went stale twice, so the row and the chapters are compared here.
+
+    A requirement opens as a - * or + bullet, a numbered item closed with a dot or a bracket, indented or not, or as a table row. A citation is
+    ADR-#### or decision ####, four digits. A line that names a requirement id but opens no
+    requirement — a checkbox entry, a note, a bulleted or emphasised id — is reported rather than skipped,
+    so is a citation on a line that names a requirement id. A line with no id belongs to the
+    requirement above it, so a citation there counts for that requirement; before the first
+    requirement of a chapter, a citation belongs to nobody. A shape this check cannot read
+    must be loud, not invisible.
+    """
+    lines = read('ROADMAP.md').split(NL)
+    # The box state is not the check's business: a finished D83 keeps its row and its sentence.
+    start = next((i for i, line in enumerate(lines) if re.match(r'- \[[ xX]\] \*\*D83\b', line)), None)
+    if start is None:
+        return ['ROADMAP.md has no D83 row, so its citation count cannot be checked']
+    end = next((x for x in range(start + 1, len(lines))
+                if lines[x].strip().startswith('Acceptance:') or lines[x].startswith('- [')), len(lines))
+    # Whitespace collapsed on both sides, so a rewrap of the sentence is not a failure.
+    row = ' '.join(' '.join(lines[start:end]).split())
+    claimed = re.search(r'cited back from ([a-z-]+) requirements', row)
+    if not claimed:
+        return ['the D83 row no longer states a citation count']
+    words = {'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20, 'twenty-one': 21,
+             'twenty-two': 22, 'twenty-three': 23, 'twenty-four': 24, 'twenty-five': 25,
+             'twenty-six': 26, 'twenty-seven': 27, 'twenty-eight': 28, 'twenty-nine': 29,
+             'thirty': 30, 'thirty-one': 31, 'thirty-two': 32, 'thirty-three': 33,
+             'thirty-four': 34, 'thirty-five': 35, 'thirty-six': 36, 'thirty-seven': 37,
+             'thirty-eight': 38, 'thirty-nine': 39, 'forty': 40}
+    number = words.get(claimed.group(1))
+    if number is None:
+        return ['the D83 row counts with a word this check does not know: ' + claimed.group(1)]
+    listed = set(re.findall(BT + '(' + IDS + ')' + BT, row))
+    found = set()
+    unread = set()
+    stray = []
+    opener = re.compile(r'^\s*(?:[0-9]+[.)]|[-*+])\s+' + BT + '(' + IDS + ')' + BT
+                        + r'|^\|\s*' + BT + '(' + IDS + ')' + BT)
+    looks_like = re.compile(r'^\s*(?:[0-9]+[.)]|[>#*+-])\s*(?:\[[ xX]\]\s*)?(?:\*\*|__)?' + BT + '(' + IDS + ')' + BT)
+    any_id = re.compile(BT + '(' + IDS + ')' + BT)
+    cites = re.compile(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])')
+    for path in markdown_files():
+        if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
+            continue
+        current, body, fenced = None, [], False
+        for line in read(path).split(NL):
+            if line.strip().startswith(BT * 3):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            opening = opener.match(line)
+            if opening:
+                if current and cites.search(' '.join(body)):
+                    found.add(current)
+                current, body = (opening.group(1) or opening.group(2)), [line]
+                continue
+            if current is not None:
+                body.append(line)
+            maybe = looks_like.match(line)
+            if maybe and not opening:
+                unread.add(maybe.group(1))
+            elif not opening and cites.search(line) and any_id.search(line):
+                stray.append(path + ': ' + line.strip()[:60])
+        if current and cites.search(' '.join(body)):
+            found.add(current)
+    failures = []
+    if unread:
+        failures.append('requirement lines in a shape this check cannot read: ' + ', '.join(sorted(unread)))
+    if stray:
+        failures.append('a citation sits on a line that opens no requirement: ' + '; '.join(stray[:3]))
+    if len(found) != number:
+        failures.append('the D83 row counts ' + str(number) + ' citations, the chapters hold ' + str(len(found)))
+    missing = sorted(found - listed)
+    extra = sorted(listed - found)
+    if missing:
+        failures.append('the D83 row omits: ' + ', '.join(missing))
+    if extra:
+        failures.append('the D83 row lists ids with no citation: ' + ', '.join(extra))
+    return failures
+
+
 def run(base):
     files = markdown_files()
     scope = ['SPEC.md']
@@ -238,6 +333,7 @@ def run(base):
 
     rows, failures = spec_rows()
     print('spec rows', rows)
+    failures += d83_row()
     failures += width(scope)
     failures += links(files)
     if base:

@@ -80,6 +80,16 @@ more than 120 bytes:
 awk '!/^[|]/ && length($0)>120 && $0 !~ /^ *`[^`]*`$/ {print FILENAME": "FNR}' SPEC.md docs/spec/*.md
 ```
 
+The `D83` row of `ROADMAP.md` counts the requirements that cite a record and lists them;
+that count is a claim about the chapters, so `scripts/check-docs.py` compares the number and the list with
+what they hold: a requirement opens as a - * or + bullet, a numbered item closed with a dot or a
+bracket, indented or not, or as a table row, and an id outside the requirement prefixes is not a requirement.
+A pull request that adds a citation therefore fails until the row counts it, a marker line that
+names a requirement id but opens no requirement is reported, and the last requirement of a chapter
+counts too. A line that names no requirement id belongs to the requirement above it, so a citation
+there counts for that requirement; a citation written before the first requirement of a chapter
+belongs to nobody.
+
 Requirement ids are unique, and the index in `SPEC.md` and the chapters name the same set.
 The first command compares the two sorted, unique id sets, so an id on one side and not the other is
 printed; it says nothing about how often an id appears. The second counts occurrences, so an id twice
