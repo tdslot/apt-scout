@@ -261,8 +261,10 @@ def d83_row():
     failures = []
     listed = set(re.findall(BT + r'([A-Z]+-[0-9]+)' + BT, row))
     found = set()
-    # A requirement opens with a list item or, in 'cli.md', with a table row.
-    pattern = re.compile(r'^(?:[0-9]+\.|-)\s+' + BT + r'([A-Z]+-[0-9]+)' + BT + r'|^\| ' + BT + r'([A-Z]+-[0-9]+)' + BT)
+    # A requirement opens as a list item — any bullet, indented or not — or, in 'cli.md', as a
+    # table row. A requirement line in another shape is a failure, never a silent skip.
+    opener = r'^\s*(?:[0-9]+\.|[-*+])\s+' + BT + r'([A-Z]+-[0-9]+)' + BT + r'|^\|\s*' + BT + r'([A-Z]+-[0-9]+)' + BT
+    pattern = re.compile(opener)
     for path in markdown_files():
         if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
             continue
@@ -275,6 +277,19 @@ def d83_row():
                 current, body = found_id.group(1) or found_id.group(2), [line]
             elif current is not None:
                 body.append(line)
+    # A line that looks like a requirement but does not open one is a failure, so a shape this
+    # check cannot read is loud rather than invisible.
+    looks_like = re.compile(r'^\s*(?:[>#*+-]+\s*)?' + BT + r'([A-Z]+-[0-9]+)' + BT)
+    unread = set()
+    for path in markdown_files():
+        if not path.startswith('docs/spec/') or path.endswith('AGENTS.md'):
+            continue
+        for line in read(path).split(NL):
+            maybe = looks_like.match(line)
+            if maybe and not pattern.match(line):
+                unread.add(maybe.group(1))
+    if unread:
+        failures.append('requirement lines in a shape this check cannot read: ' + ', '.join(sorted(unread)))
     if len(found) != number:
         failures.append('the D83 row counts ' + str(number) + ' citations, the chapters hold ' + str(len(found)))
     missing = sorted(found - listed)
