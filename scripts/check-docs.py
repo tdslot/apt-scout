@@ -247,9 +247,10 @@ def d83_row():
     counts. This one went stale twice, so the row and the chapters are compared here.
 
     A requirement opens as a bullet of any kind, indented or not, or as a table row. A citation is
-    ADR-#### or decision ####, four digits. A citation that sits anywhere else — a checkbox line, a
-    note, a line whose id is not the first token — is reported rather than skipped, and so is an id
-    line the opener does not recognise, because a shape this check cannot read must be loud.
+    ADR-#### or decision ####, four digits. A line that names a requirement id but opens no
+    requirement — a checkbox entry, a note, an emphasised id — is reported rather than skipped, and
+    so is a citation on a line that names a requirement id; a citation on a line with no id is
+    prose. A shape this check cannot read must be loud, not invisible.
     """
     lines = read('ROADMAP.md').split(NL)
     # The box state is not the check's business: a finished D83 keeps its row and its sentence.

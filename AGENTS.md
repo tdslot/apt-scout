@@ -146,9 +146,10 @@ When the user requests a durable behavior change, record it here or in the relev
   Any change under `SPEC.md`, `docs/spec/`, `docs/decisions/` or `docs/history/` also runs
   `python3 scripts/check-docs.py origin/develop`: `SPEC.md`'s one table walked row by row,
   each Requirement cell against its chapter; the 120-character width rule; link resolution;
-  parenthesis balance in changed files; and that `docs/history/` still starts with the text it had
-  at the merge base, so an insertion fails as a deletion would. CI runs the same script in
-  `docs-and-conventions`, so a local miss fails the pull request instead of a review round.
+  parenthesis balance in changed files; that `docs/history/` still starts with the text it had at the
+  merge base, so an insertion fails as a deletion would; and that the `D83` row's citation count and
+  id list match what the chapters hold. CI runs the same script in `docs-and-conventions`, so a local
+  miss fails the pull request instead of a review round.
 
 ## Child DOX Index
 
