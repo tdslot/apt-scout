@@ -85,8 +85,9 @@ that count is a claim about the chapters, so `scripts/check-docs.py` compares th
 what they hold: a requirement opens as a bullet of any kind, indented or not, or as a table row,
 and an id outside the requirement prefixes is not a requirement. A pull request that adds a
 citation therefore fails until the row counts it, a marker line that names a requirement id but
-opens no requirement is reported, and the last requirement of a chapter counts too. A citation on
-a line that names no requirement id is prose, and is not attributed to anybody.
+opens no requirement is reported, and the last requirement of a chapter counts too. A line that
+names no requirement id belongs to the requirement above it, so a citation there counts for that
+requirement; a citation written before the first requirement of a chapter belongs to nobody.
 
 Requirement ids are unique, and the index in `SPEC.md` and the chapters name the same set.
 The first command compares the two sorted, unique id sets, so an id on one side and not the other is
