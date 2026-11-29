@@ -296,12 +296,14 @@ because this archive is append-only.
 
 The ledger row carries the claim and the state; this records the closure of D83.
 
-- Ten chapters and nine decision records, computed from the files rather than remembered:
-  `pipeline.md` cites ADR-0005, ADR-0008 and `decision 0003`; `apply.md` cites ADR-0006 and
-  `decision 0003`; `output.md` cites ADR-0007 and `decision 0003`; `errors.md` cites ADR-0002 and
-  ADR-0008; `platform.md` cites ADR-0001 and ADR-0008; `non-functional.md` cites ADR-0009;
-  `localization.md` cites ADR-0010; `testing.md` cites ADR-0005 and ADR-0011; `cli.md` cites
-  ADR-0012; and `tui.md` carries no reason marker at all, so it has nothing to move.
+- Ten chapters and eleven decision records, computed from the files rather than remembered:
+  `pipeline.md` cites ADR-0003, ADR-0005 and ADR-0008; `apply.md` cites ADR-0003 and ADR-0006;
+  `output.md` cites ADR-0003 and ADR-0007; `errors.md` cites ADR-0002 and ADR-0008; `platform.md`
+  cites ADR-0001 and ADR-0008; `non-functional.md` cites ADR-0009; `localization.md` cites ADR-0010;
+  `testing.md` cites ADR-0005 and ADR-0011; `cli.md` cites ADR-0012; and `tui.md` carries no reason
+  marker at all, so it has nothing to move. ADR-0003 is cited in the `decision 0003` form where a
+  chapter names the ruling rather than the file, and it is one record either way. Every other
+  record in the directory is cited by no chapter and is not listed here.
 - Thirty-five requirements across nine chapters cite a record, and the repository checks that
   number and its list against the chapters rather than trusting a sentence: that check was added in
   #143 after the count went stale twice in one day.
