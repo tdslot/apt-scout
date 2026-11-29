@@ -593,10 +593,10 @@ constructed environment to any child.
   [#130](https://github.com/tdslot/apt-scout/pull/130) in `5efd20c`, and `errors.md` (
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
   [#132](https://github.com/tdslot/apt-scout/pull/132) in `f1da477`).
-  The reasons moved out of those five chapters are cited back from seventeen requirements:
-  `APPLY-1`, `APPLY-3`, `APPLY-7`, `APPLY-14`, `RESTORE-1`, `OUT-2`, `OUT-5`,
-  `OUT-6`, `OUT-7`, `OUT-8`, `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`,
-  `PLAT-2`, `NFR-4` and `NFR-10`.
+  The reasons moved out of those seven chapters are cited back from twenty-eight requirements:
+  `APPLY-1`, `APPLY-3`, `APPLY-7`, `APPLY-14`, `RESTORE-1`, `OUT-2`, `OUT-5`, `OUT-6`, `OUT-7`, `OUT-8`,
+  `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`, `PLAT-2`, `NFR-4`, `NFR-10`, `PIPE-1`, `PIPE-3`, `PIPE-6`, `PIPE-7`,
+  `PIPE-8`, `LOC-3`, `LOC-4`, `LOC-6`, `LOC-7`, `LOC-8` and `LOC-14`.
   `platform.md` (the Pop!_OS rewrite in
   [ADR-0001](docs/decisions/0001-pop-os-security-suite-split.md), the codename order in
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
@@ -604,8 +604,8 @@ constructed environment to any child.
   `non-functional.md` (the exit-code vocabulary and the date boundary,
   [ADR-0009](docs/decisions/0009-exit-codes-and-the-date-boundary.md), merged as
   [#136](https://github.com/tdslot/apt-scout/pull/136) in `e5086af`).
-  `localization.md` ([ADR-0010](docs/decisions/0010-why-the-locale-layer-is-shaped-this-way.md)), in this pull
-  request.
+  `localization.md` ([ADR-0010](docs/decisions/0010-why-the-locale-layer-is-shaped-this-way.md), merged as
+  [#140](https://github.com/tdslot/apt-scout/pull/140) in `0b9c250`).
   Remaining, three chapters: `cli.md`, `testing.md` and `tui.md`, the last of which carries
   nothing to move but is listed so the count stays the ten the index records.
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
