@@ -345,9 +345,10 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
 
 ## Milestone 3 — TUI core and laptop inspection
 
-**Status: PENDING** — blocked by D12 and completion of Milestone 2.
+**Status: READY** — D12 closed the Milestone 2 audit, and Milestone 2 is complete on the evidence; the TUI
+  chain starts at D13.
 
-- [ ] **D13 — BLOCKED by D12.** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
+- [ ] **D13 — READY.** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
   cancellation, write result, and terminal restoration.
   As root, confirm validates and writes; as non-root, confirm prints `sudo apt-scout --tui`.
   Every user-facing string the TUI adds goes through the message catalog of D30a **once localization returns**; with D79
