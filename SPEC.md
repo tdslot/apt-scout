@@ -56,11 +56,11 @@ and `partial:` with what is missing where it implements only part of it.
 | `APPLY-15` | `docs/spec/apply.md` | After an apply the run MUST suggest `sudo apt update` and MUST NOT run it. | implemented |
 | `CLI-1` | `docs/spec/cli.md` | The run MUST accept `-c`, `--country <CC>` as an ISO 3166 alpha-2 override, which always wins over detection. | implemented |
 | `CLI-2` | `docs/spec/cli.md` | `-a`, `--any` MUST make the run ignore the detected and the given country: it considers the mirrors the list names for every country and ranks them together. | implemented |
-| `CLI-3` | `docs/spec/cli.md` | A run given `--refresh` MUST fail as an unknown option (exit 2), because the flag is not implemented, as a run given the `-R` reserved for it does. | planned |
+| `CLI-3` | `docs/spec/cli.md` | A run given `--refresh` MUST fail as an unknown option (exit 2), as a run given the `-R` reserved for it does (ADR-0012). | planned |
 | `CLI-4` | `docs/spec/cli.md` | A run given `-n`, `--no-geo` MUST make no geolocation lookups at all. | implemented |
 | `CLI-5` | `docs/spec/cli.md` | `-t`, `--top <N>` MUST show the N best mirrors, five by default. | implemented |
 | `CLI-6` | `docs/spec/cli.md` | `-s`, `--https-only` MUST make the run consider https mirrors only. | implemented |
-| `CLI-7` | `docs/spec/cli.md` | A run given `--tui` MUST fail as an unknown option (exit 2), because no TUI mode exists, and the table below carries one row for it saying the same thing. | planned |
+| `CLI-7` | `docs/spec/cli.md` | A run given `--tui` MUST fail as an unknown option (exit 2, ADR-0012), and the table below carries one row for it saying the same thing. | planned |
 | `CLI-8` | `docs/spec/cli.md` | `-l`, `--list` MUST print the table and the planned change only, and MUST never write, whatever the uid. | implemented |
 | `CLI-9` | `docs/spec/cli.md` | `-y`, `--yes` MUST skip the one confirmation before a write in a root run. | implemented |
 | `CLI-10` | `docs/spec/cli.md` | `-r`, `--restore` MUST restore the newest backup instead of applying a mirror. | implemented |

@@ -267,3 +267,28 @@ The ledger row carries the claim and the state; this records the seventh slice o
   shape ADR-0005 already measured.
 
 What remains for D83: `cli.md` and `tui.md`.
+### D83 — eighth slice
+
+The ledger row carries the claim and the state; this records the eighth slice of D83, which closes it.
+
+- `docs/spec/cli.md` carried five reasons: a flag is an override and never a step, a planned flag is
+  rejected until it exists, the uid decides rather than a flag, the confirmation is a safety rail and not a
+  security control, and the plan never crosses a process boundary. They are now sections of
+  `docs/decisions/0012-why-the-command-line-is-shaped-this-way.md`, and four requirements cite it:
+  `CLI-3`, `CLI-7`, `CLI-21` and `CLI-25`.
+- Two index cells moved with their first sentences: `CLI-3` and `CLI-7` lost the "because" clause
+  the record now carries, so `SPEC.md` follows the chapter and the character-exact check confirms it.
+- `docs/spec/tui.md` was read and has nothing to move: its one reason marker is an obligation
+  ("so the user can switch quickly"), which is a rule about what the TUI shows, not a decision record.
+
+What remains for D83: nothing. All ten chapters are reviewed; nine carry their reasoning in an ADR or
+the threat model, and `tui.md` carries none because its requirements are planned work with no reasons of
+their own.
+### D83 — correction to the eighth slice
+
+The eighth slice recorded that `docs/spec/tui.md` carries one reason marker and quoted it as
+"so the user can switch quickly". That sentence is not in the file and never was: it lived in
+`docs/spec/apply.md` until #130 moved it into ADR-0006. The conclusion the entry drew is right, and
+the check that proves it is simpler: `rg -i "because|so that|Verified from|Measured" docs/spec/tui.md`
+returns nothing, so the chapter carries no reason marker at all. Recorded here rather than edited above,
+because this archive is append-only.

@@ -18,11 +18,11 @@ The line a non-root run prints always spells the long forms, so a copied command
 | --- | --- | --- |
 | `CLI-1` | `-c`, `--country <CC>` | The run MUST accept `-c`, `--country <CC>` as an ISO 3166 alpha-2 override, which always wins over detection. |
 | `CLI-2` | `-a`, `--any` | `-a`, `--any` MUST make the run ignore the detected and the given country: it considers the mirrors the list names for every country and ranks them together. The country is then display-only. `--any` with `--country` is not an error — the country simply stops constraining the candidate set. It needs no country at all, so it also satisfies `--no-geo`. |
-| `CLI-3` (planned) | `--refresh` | A run given `--refresh` MUST fail as an unknown option (exit 2), because the flag is not implemented, as a run given the `-R` reserved for it does. Its meaning when it exists: the run MUST ignore the geo, mirror list and AS caches for this run and rewrite them; v1 keeps no cache (Errors). |
+| `CLI-3` (planned) | `--refresh` | A run given `--refresh` MUST fail as an unknown option (exit 2), as a run given the `-R` reserved for it does (ADR-0012). Its meaning when it exists: the run MUST ignore the geo, mirror list and AS caches for this run and rewrite them; v1 keeps no cache (Errors). |
 | `CLI-4` | `-n`, `--no-geo` | A run given `-n`, `--no-geo` MUST make no geolocation lookups at all. It requires `--country`, or `--any`, which needs no country; AS preference is skipped. This is what makes the server lookup offline-friendly. |
 | `CLI-5` | `-t`, `--top <N>` | `-t`, `--top <N>` MUST show the N best mirrors, five by default. |
 | `CLI-6` | `-s`, `--https-only` | `-s`, `--https-only` MUST make the run consider https mirrors only. |
-| `CLI-7` (planned) | `--tui` | A run given `--tui` MUST fail as an unknown option (exit 2), because no TUI mode exists, and the table below carries one row for it saying the same thing. Its meaning when it exists: an interactive ranked table, selection, detail panel and confirmation, opt-in, with the default run not interactive. The TUI section is that milestone's design. |
+| `CLI-7` (planned) | `--tui` | A run given `--tui` MUST fail as an unknown option (exit 2, ADR-0012), and the table below carries one row for it saying the same thing. Its meaning when it exists: an interactive ranked table, selection, detail panel and confirmation, opt-in, with the default run not interactive. The TUI section is that milestone's design. |
 | `CLI-8` | `-l`, `--list` | `-l`, `--list` MUST print the table and the planned change only, and MUST never write, whatever the uid. |
 | `CLI-9` | `-y`, `--yes` | `-y`, `--yes` MUST skip the one confirmation before a write in a root run. |
 | `CLI-10` | `-r`, `--restore` | `-r`, `--restore` MUST restore the newest backup instead of applying a mirror. Root is needed for the read of the backup and for the write. |
@@ -63,8 +63,8 @@ Behavior by mode:
 - `CLI-21` A write MUST confirm once: the files it will change, the old URI and the new one, and the
   backup path it will create.
   It does not repeat what `Sources` already reported as skipped. `--yes` skips that prompt.
-  The prompt is a safety rail, not a security control: the guarantee is the validation described in
-  Apply, and no answer to the prompt can bypass it.
+  The prompt is a safety rail, not a security control (ADR-0012): no answer to it can bypass the
+  validation described in Apply.
 - `CLI-22` A non-root run without `--list` MUST print the table, the recommendation and one line,
   then exit 3: `sudo apt-scout` with the flags of that run repeated.
   It opens no apt file for writing.
@@ -94,4 +94,4 @@ Behavior by mode:
 - `CLI-25` The write MUST NOT have a step the user types.
   Building the plan, validating it against the closed target enumeration and the current on-disk
   digests, verifying the mirror's `InRelease`, and writing are one code path inside the program (see
-  Apply); the plan never crosses a process boundary and is never a file.
+  Apply), so the plan never crosses a process boundary and is never a file (ADR-0012).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Documentation checks that used to be run by hand before every docs pull request.
 
-Six checks, each one a defect that reached a merged pull request:
+Seven checks. Each one exists because a defect reached review or a merge through a gap:
 
 1. every row of the one table `SPEC.md` may hold, walked by position from the header to the blank
    line that ends it: it starts with a pipe, is five pipes wide (four cells: id, file, requirement,
@@ -25,6 +25,9 @@ Six checks, each one a defect that reached a merged pull request:
    requirement, and the last requirement of a chapter counts too. A marker line that names
    a requirement id but opens none is reported rather than skipped, and a row that is gone
    is a failure, because that count went stale twice before this check existed.
+7. a table row is one line: a line that starts with a pipe ends with one, and a line that ends with
+   a pipe without starting with one is a row split at a cell boundary. Both break the table for
+   every renderer that follows GFM, and no other check here can see either;
 
 Usage: python3 scripts/check-docs.py [BASE]
 
@@ -144,6 +147,30 @@ def spec_rows():
             failures.append('table row outside the table: SPEC.md:' + str(number + 1))
     return rows, failures
 
+
+def tables(files):
+    """A table row is one line that starts and ends with a pipe.
+
+    A row wrapped across lines ends the table for every renderer that follows GFM and leaves the
+    remaining rows as prose, which no other check here can see.
+    """
+    failures = []
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        fenced = False
+        for number, line in enumerate(read(path).split(NL), 1):
+            if line.strip().startswith(BT * 3):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            if line.startswith('|') and not line.rstrip().endswith('|'):
+                failures.append(path + ':' + str(number) + ' is a table row that does not end with a pipe')
+            elif line.rstrip().endswith('|') and not line.startswith('|'):
+                failures.append(path + ':' + str(number) + ' ends with a pipe but does not start with one')
+                failures.append(path + ':' + str(number) + ' is a table row that does not end with a pipe')
+    return failures
 
 def width(files):
     """No prose line over 120 characters or bytes; tables, fences and quoted messages exempt."""
@@ -335,6 +362,7 @@ def run(base):
     print('spec rows', rows)
     failures += d83_row()
     failures += width(scope)
+    failures += tables(scope)
     failures += links(files)
     if base:
         merge_base = ''

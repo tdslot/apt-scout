@@ -21,6 +21,7 @@ Evidence about the current code may be cited as `path:line` and is allowed to ag
 | [0009](0009-exit-codes-and-the-date-boundary.md) | Why the exit codes are five, and why a date can rank but never install |
 | [0010](0010-why-the-locale-layer-is-shaped-this-way.md) | Why the locale layer is shaped this way |
 | [0011](0011-why-the-tests-are-shaped-this-way.md) | Why the tests are shaped this way |
+| [0012](0012-why-the-command-line-is-shaped-this-way.md) | Why the command line is shaped this way |
 
 ## Recorded elsewhere
 
