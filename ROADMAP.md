@@ -583,7 +583,7 @@ constructed environment to any child.
   review rather than by a gate, and the stdin half of the requirement is untested for the same reason: a builder that
   cleared the environment and inherited stdin would pass.
   [docs/spec/platform.md, docs/threat-model.md]
-- [ ] **D83 — READY; all ten chapters are reviewed.** Move the rationale and the measurement
+- [x] **D83 — DONE. All ten chapters are reviewed.** Move the rationale and the measurement
   evidence out of the requirement bodies in `docs/spec/`, because `docs/AGENTS.md` sends `why` to an ADR and evidence
   to `ROADMAP.md`. D76b left both in place deliberately, because three measured claims are what the
   parsers are tested against.
@@ -611,7 +611,7 @@ constructed environment to any child.
   `testing.md` ([ADR-0011](docs/decisions/0011-why-the-tests-are-shaped-this-way.md), merged as
   [#145](https://github.com/tdslot/apt-scout/pull/145) in `705d6d1`).
   `cli.md` ([ADR-0012](docs/decisions/0012-why-the-command-line-is-shaped-this-way.md)) and `tui.md`, which carries no reason
-  marker at all, so it has nothing to move. Both, in this pull request.
+  marker at all, so it has nothing to move. Both merged as [#147](https://github.com/tdslot/apt-scout/pull/147) in `bb2d719`.
 
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
   requirement is either cited as `ADR-####` or moved to a ledger entry, and no requirement is left
