@@ -296,11 +296,12 @@ because this archive is append-only.
 
 The ledger row carries the claim and the state; this records the closure of D83.
 
-- Ten chapters, nine decision records and the threat model. `pipeline.md` cites ADR-0005 and
-  ADR-0003, `apply.md` and `output.md` cite ADR-0006 and ADR-0007, `errors.md` cites ADR-0008,
-  `platform.md` cites ADR-0001 and ADR-0008, `non-functional.md` cites ADR-0009, `localization.md` cites
-  ADR-0010, `testing.md` cites ADR-0011 and ADR-0005, and `cli.md` cites ADR-0012. `tui.md` carries no
-  reason marker at all, so it has nothing to move.
+- Ten chapters and nine decision records, computed from the files rather than remembered:
+  `pipeline.md` cites ADR-0005, ADR-0008 and `decision 0003`; `apply.md` cites ADR-0006 and
+  `decision 0003`; `output.md` cites ADR-0007 and `decision 0003`; `errors.md` cites ADR-0002 and
+  ADR-0008; `platform.md` cites ADR-0001 and ADR-0008; `non-functional.md` cites ADR-0009;
+  `localization.md` cites ADR-0010; `testing.md` cites ADR-0005 and ADR-0011; `cli.md` cites
+  ADR-0012; and `tui.md` carries no reason marker at all, so it has nothing to move.
 - Thirty-five requirements across nine chapters cite a record, and the repository checks that
   number and its list against the chapters rather than trusting a sentence: that check was added in
   #143 after the count went stale twice in one day.
