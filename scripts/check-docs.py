@@ -240,7 +240,8 @@ def d83_row():
     counts. This one went stale twice, so the row and the chapters are compared here.
     """
     lines = read('ROADMAP.md').split(NL)
-    start = next((i for i, line in enumerate(lines) if line.startswith('- [ ] **D83')), None)
+    # The box state is not the check's business: a finished D83 keeps its row and its sentence.
+    start = next((i for i, line in enumerate(lines) if re.match(r'- \[[ x]\] \*\*D83\b', line)), None)
     if start is None:
         return []
     end = next((x for x in range(start, len(lines)) if lines[x].strip().startswith('Acceptance:')), len(lines))
@@ -266,7 +267,7 @@ def d83_row():
         for line in read(path).split(NL) + ['- ' + BT + 'END-0' + BT + ' end']:
             found_id = pattern.match(line)
             if found_id:
-                if current and ('ADR-0' in ' '.join(body) or 'decision 0' in ' '.join(body)):
+                if current and re.search(r'ADR-[0-9]{4}|decision [0-9]{4}', ' '.join(body)):
                     found.add(current)
                 current, body = found_id.group(1), [line]
             elif current is not None:
