@@ -253,3 +253,17 @@ The ledger row carries the claim and the state; this records the sixth slice of 
   columns, ordering, and the page-per-catalog rule.
 
 What remains for D83: `cli.md`, `testing.md` and `tui.md`.
+### D83 — seventh slice
+
+The ledger row carries the claim and the state; this records the seventh slice of D83 and what it settled.
+
+- `docs/spec/testing.md` carried three reasons: why an assertion whose two sides come from one
+  expression cannot fail, why the container matrix is those four releases, and why localization is tested
+  in two layers. They are now sections of
+  `docs/decisions/0011-why-the-tests-are-shaped-this-way.md`, with the dated matrix measurement
+  (2026-11-11) that the chapter was quoting.
+- Two requirements became citations instead of restatements: `TEST-1`-s explanation of why a
+  derived expectation proves nothing, and `TEST-2`-s note about the Launchpad page, whose size and
+  shape ADR-0005 already measured.
+
+What remains for D83: `cli.md` and `tui.md`.
