@@ -246,9 +246,9 @@ def d83_row():
     A number in prose is a promise to recompute it in every pull request that changes what it
     counts. This one went stale twice, so the row and the chapters are compared here.
 
-    A requirement opens as a bullet of any kind, indented or not, or as a table row. A citation is
+    A requirement opens as a - * or + bullet, a numbered item closed with a dot or a bracket, indented or not, or as a table row. A citation is
     ADR-#### or decision ####, four digits. A line that names a requirement id but opens no
-    requirement — a checkbox entry, a note, an emphasised id — is reported rather than skipped, and
+    requirement — a checkbox entry, a note, a bulleted or emphasised id — is reported rather than skipped,
     so is a citation on a line that names a requirement id. A line with no id belongs to the
     requirement above it, so a citation there counts for that requirement; before the first
     requirement of a chapter, a citation belongs to nobody. A shape this check cannot read
@@ -256,7 +256,7 @@ def d83_row():
     """
     lines = read('ROADMAP.md').split(NL)
     # The box state is not the check's business: a finished D83 keeps its row and its sentence.
-    start = next((i for i, line in enumerate(lines) if re.match(r'- \[[ x]\] \*\*D83\b', line)), None)
+    start = next((i for i, line in enumerate(lines) if re.match(r'- \[[ xX]\] \*\*D83\b', line)), None)
     if start is None:
         return ['ROADMAP.md has no D83 row, so its citation count cannot be checked']
     end = next((x for x in range(start + 1, len(lines))
@@ -279,9 +279,9 @@ def d83_row():
     found = set()
     unread = set()
     stray = []
-    opener = re.compile(r'^\s*(?:[0-9]+\.|[-*+])\s+' + BT + '(' + IDS + ')' + BT
+    opener = re.compile(r'^\s*(?:[0-9]+[.)]|[-*+])\s+' + BT + '(' + IDS + ')' + BT
                         + r'|^\|\s*' + BT + '(' + IDS + ')' + BT)
-    looks_like = re.compile(r'^\s*(?:[0-9]+\.|[>#*+-])\s*(?:\[[ xX]\]\s*)?(?:\*\*)?' + BT + '(' + IDS + ')' + BT)
+    looks_like = re.compile(r'^\s*(?:[0-9]+[.)]|[>#*+-])\s*(?:\[[ xX]\]\s*)?(?:\*\*|__)?' + BT + '(' + IDS + ')' + BT)
     any_id = re.compile(BT + '(' + IDS + ')' + BT)
     cites = re.compile(r'ADR-[0-9]{4}(?![0-9])|decision [0-9]{4}(?![0-9])')
     for path in markdown_files():
