@@ -5330,6 +5330,8 @@ mod tests {
             (&["-l", "-r"][..], "-l"),
             (&["--restore", "--no-geo"][..], "--no-geo"),
             (&["-n", "-r"][..], "-n"),
+            // The TUI is a view of the mirror pipeline, so a restore refuses it too.
+            (&["--restore", "--tui"][..], "--tui"),
         ] {
             let err = parse(argv).expect_err(&format!("{argv:?} must be a usage error"));
             assert!(err.contains(flag), "{argv:?}: {err}");

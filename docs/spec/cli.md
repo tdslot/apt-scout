@@ -81,7 +81,7 @@ Behavior by mode:
   opened: a non-root run could not read the root-only manifest to show anything, and a root run's
   own confirmation names the same files and backups.
   A restore runs nothing of the mirror pipeline, so it is refused in the same way with `--country`,
-  `--any`, `--top`, `--https-only` and `--no-geo`, each a usage error (exit 2) naming the offending
+  `--any`, `--top`, `--https-only`, `--no-geo` and `--tui`, each a usage error (exit 2) naming the offending
   flag; `--yes` is the unattended form, and `--verbose` and `--no-color` are display only.
   The block a finished restore prints is its own, under a `Restore` heading rather than the mirror
   report's sections: the backup it put back, each file it wrote and each file it removed, and the
