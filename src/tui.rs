@@ -1,0 +1,234 @@
+//! The read-only TUI: one frame of the ranked table, a footer of keys, and `q` or `Esc` to leave.
+//!
+//! Nothing here decides anything and nothing here writes: the entries are what the pipeline already
+//! ranked, and this module only shows them. The confirmation and the write are TUI-10's, and they
+//! reach the writer through the same plan the default run builds.
+
+use std::io::{self, Stdout};
+
+use ratatui::backend::CrosstermBackend;
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use ratatui::layout::{Constraint, Layout};
+use ratatui::style::{Modifier, Style};
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
+use ratatui::{Frame, Terminal};
+
+/// One mirror as the TUI shows it: a copy of what ranking produced, not a second source of truth.
+pub struct Entry {
+    pub host: String,
+    pub country: String,
+    pub latency_ms: u64,
+    pub throughput_bps: u64,
+    pub lag_secs: i64,
+    pub verified: bool,
+    pub recommended: bool,
+}
+
+const HEADERS: [&str; 7] = [
+    "",
+    "rank",
+    "host",
+    "country",
+    "latency",
+    "throughput",
+    "lag",
+];
+const FOOTER: &str = "q / Esc quit  ·  ↑ ↓ move  ·  read only: this run changes nothing";
+
+fn lag_cell(secs: i64) -> String {
+    if secs < 0 {
+        return "ahead".to_string();
+    }
+    let hours = secs / 3600;
+    if hours < 48 {
+        format!("{hours}h")
+    } else {
+        format!("{}d", hours / 24)
+    }
+}
+
+fn throughput_cell(bps: u64) -> String {
+    if bps == 0 {
+        return String::from("?");
+    }
+    format!("{:.1} MB/s", bps as f64 / 1_000_000.0)
+}
+
+fn rows(entries: &[Entry]) -> Vec<Row<'static>> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let mark = if entry.recommended { "[x]" } else { "[ ]" };
+            let host = if entry.verified {
+                entry.host.clone()
+            } else {
+                format!("{} ?", entry.host)
+            };
+            Row::new(vec![
+                Cell::from(mark),
+                Cell::from((index + 1).to_string()),
+                Cell::from(host),
+                Cell::from(entry.country.clone()),
+                Cell::from(format!("{} ms", entry.latency_ms)),
+                Cell::from(throughput_cell(entry.throughput_bps)),
+                Cell::from(lag_cell(entry.lag_secs)),
+            ])
+        })
+        .collect()
+}
+
+/// Draw one frame. Separate from [`run`] so a `TestBackend` can render it without a terminal.
+pub fn draw(frame: &mut Frame, entries: &[Entry], selected: Option<usize>) {
+    let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(frame.area());
+    let widths = [
+        Constraint::Length(3),
+        Constraint::Length(4),
+        Constraint::Percentage(40),
+        Constraint::Length(8),
+        Constraint::Length(10),
+        Constraint::Length(12),
+        Constraint::Length(6),
+    ];
+    let table = Table::new(rows(entries), widths)
+        .header(Row::new(HEADERS).style(Style::default().add_modifier(Modifier::BOLD)))
+        .block(Block::bordered())
+        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    let mut state = TableState::default();
+    state.select(selected);
+    frame.render_stateful_widget(table, areas[0], &mut state);
+    frame.render_widget(Paragraph::new(FOOTER), areas[1]);
+}
+
+fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) {
+    let _ = disable_raw_mode();
+    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    let _ = terminal.show_cursor();
+}
+
+/// Run until the user leaves. The terminal is restored on the ordinary path and on a panic.
+pub fn run(entries: &[Entry]) -> io::Result<()> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    let hooks = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        hooks(info);
+    }));
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    let mut selected = if entries.is_empty() { None } else { Some(0) };
+    let outcome = loop {
+        if let Err(error) = terminal.draw(|frame| draw(frame, entries, selected)) {
+            break Err(error);
+        }
+        match event::read() {
+            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
+                KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if let Some(index) = selected {
+                        selected = Some((index + 1).min(entries.len().saturating_sub(1)));
+                    }
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if let Some(index) = selected {
+                        selected = Some(index.saturating_sub(1));
+                    }
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(error) => break Err(error),
+        }
+    };
+    restore(&mut terminal);
+    outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, draw};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn entries() -> Vec<Entry> {
+        vec![
+            Entry {
+                host: String::from("mirror.example"),
+                country: String::from("LT"),
+                latency_ms: 21,
+                throughput_bps: 12_400_000,
+                lag_secs: 3 * 3600,
+                verified: true,
+                recommended: true,
+            },
+            Entry {
+                host: String::from("slow.example"),
+                country: String::from("DE"),
+                latency_ms: 88,
+                throughput_bps: 0,
+                lag_secs: -60,
+                verified: false,
+                recommended: false,
+            },
+        ]
+    }
+
+    fn render(entries: &[Entry], selected: Option<usize>) -> String {
+        let backend = TestBackend::new(92, 8);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| draw(frame, entries, selected))
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn the_table_shows_each_mirror_with_its_measurements() {
+        let text = render(&entries(), Some(0));
+        assert!(text.contains("mirror.example"), "{text}");
+        assert!(text.contains("slow.example"), "{text}");
+        assert!(text.contains("21 ms"), "{text}");
+        assert!(text.contains("12.4 MB/s"), "{text}");
+        assert!(text.contains("3h"), "{text}");
+        assert!(
+            text.contains("ahead"),
+            "lag of a mirror that is newer than the reference: {text}"
+        );
+    }
+
+    #[test]
+    fn the_recommended_mirror_is_checked_and_an_unverified_one_is_marked() {
+        let text = render(&entries(), Some(0));
+        assert!(text.contains("[x]"), "{text}");
+        assert!(text.contains("[ ]"), "{text}");
+        assert!(text.contains("slow.example ?"), "{text}");
+    }
+
+    #[test]
+    fn the_footer_says_how_to_leave_and_that_the_run_is_read_only() {
+        let text = render(&entries(), None);
+        assert!(text.contains("q / Esc quit"), "{text}");
+        assert!(text.contains("read only"), "{text}");
+    }
+
+    #[test]
+    fn an_empty_ranking_still_draws_its_header_and_footer() {
+        let text = render(&[], None);
+        assert!(text.contains("host"), "{text}");
+        assert!(text.contains("q / Esc quit"), "{text}");
+    }
+}

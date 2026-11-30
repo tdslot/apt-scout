@@ -22,7 +22,7 @@ The line a non-root run prints always spells the long forms, so a copied command
 | `CLI-4` | `-n`, `--no-geo` | A run given `-n`, `--no-geo` MUST make no geolocation lookups at all. It requires `--country`, or `--any`, which needs no country; AS preference is skipped. This is what makes the server lookup offline-friendly. |
 | `CLI-5` | `-t`, `--top <N>` | `-t`, `--top <N>` MUST show the N best mirrors, five by default. |
 | `CLI-6` | `-s`, `--https-only` | `-s`, `--https-only` MUST make the run consider https mirrors only. |
-| `CLI-7` (planned) | `--tui` | A run given `--tui` MUST fail as an unknown option (exit 2, ADR-0012), and the table below carries one row for it saying the same thing. Its meaning when it exists: an interactive ranked table, selection, detail panel and confirmation, opt-in, with the default run not interactive. The TUI section is that milestone's design. |
+| `CLI-7` | `--tui` | A run given `--tui` MUST draw the ranked table on the terminal, read only, and MUST be a usage error (exit 2) naming the terminal requirement when standard output is not a terminal (ADR-0013). |
 | `CLI-8` | `-l`, `--list` | `-l`, `--list` MUST print the table and the planned change only, and MUST never write, whatever the uid. |
 | `CLI-9` | `-y`, `--yes` | `-y`, `--yes` MUST skip the one confirmation before a write in a root run. |
 | `CLI-10` | `-r`, `--restore` | `-r`, `--restore` MUST restore the newest backup instead of applying a mirror. Root is needed for the read of the backup and for the write. |
@@ -43,7 +43,7 @@ Command, uid, and whether apt sources change:
 | `CLI-14` | `apt-scout` | non-root | A non-root `apt-scout` run MUST NOT write apt sources: discovery, ranking, the recommendation with its reason, the one line `sudo apt-scout`, exit 3. |
 | `CLI-15` | `sudo apt-scout` | root | A root `sudo apt-scout` run MUST write apt sources: the same discovery and recommendation, one confirmation (`--yes` skips it), the write. |
 | `CLI-16` | `apt-scout --list` | any | `apt-scout --list` MUST NOT write apt sources, whatever the uid: the ranked table and the change a write would make, exit 0. |
-| `CLI-17` (planned) | `apt-scout --tui` | any | `apt-scout --tui` MUST be a usage error (exit 2), exactly as `--refresh` and `-R` are, so a `--tui` run has no write, no backup and no `sudo apt-scout --tui` line to report. The TUI section is the design that milestone delivers. |
+| `CLI-17` | `apt-scout --tui` | any | `apt-scout --tui` MUST NOT write apt sources: the TUI is read only, so a root run changes nothing and a non-root run prints no sudo line. The interactive flow of TUI-7 is not implemented yet. |
 | `CLI-18` | `apt-scout --restore` | non-root | A non-root `apt-scout --restore` run MUST NOT write apt sources: the one line `sudo apt-scout --restore`, exit 3. |
 | `CLI-19` | `sudo apt-scout --restore` | root | A root `sudo apt-scout --restore` run MUST write apt sources: the newest backup, after one confirmation (`--yes` skips it). |
 

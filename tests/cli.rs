@@ -79,3 +79,19 @@ fn the_first_of_help_and_version_wins_and_an_earlier_error_beats_both() {
     );
     assert!(refused.stdout.is_empty(), "nothing is printed on stdout");
 }
+/// `--tui` needs a terminal on standard output: with the output piped, as every case in this
+/// file pipes it, the run is a usage error and says why, so a script never gets a blank screen.
+#[test]
+fn tui_without_a_terminal_is_a_usage_error_that_names_the_terminal() {
+    let output = run(&["--tui"]);
+    assert_eq!(output.status.code(), Some(2), "--tui with a pipe exits 2");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--tui needs a terminal on standard output"),
+        "{stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "a usage error prints nothing on stdout"
+    );
+}

@@ -309,3 +309,22 @@ The ledger row carries the claim and the state; this records the closure of D83.
   #143 after the count went stale twice in one day.
 - The last slice is #147 (`bb2d719`), which added ADR-0012, corrected the `tui.md` claim in a new
   entry, and added the table-shape check after a wrapped row slipped through a green gate.
+### D13 — first slice
+
+The ledger row carries the claim and the state; this records the read-only half of D13.
+
+- The TUI family enters by decision: `crossterm` and `ratatui` with their default features cut to what the
+  requirements use, recorded in `docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md` with the
+  measured cost: 90 packages in the lock against 37 without, `cargo deny check` unchanged and green, and a
+  303 KB release build of a scratch crate holding only those two.
+- `src/tui.rs` draws the ranked table, the recommended row checked, an unverified host marked, and a footer
+  naming the keys and saying the run is read only. Four `TestBackend` tests pin the columns, the marks, the
+  footer and an empty ranking.
+- `--tui` is a pipeline flag: a restore refuses it, and a run whose standard output is not a terminal
+  fails as a usage error (exit 2) naming the terminal requirement, which one subprocess case pins.
+- The coupling the escape check exists for held: adding one escaped country cell failed
+  `every_escape_call_site_is_counted_and_every_pinning_test_exists` until `ESCAPE_SITES` moved to 37 and the new
+  site got its own pinning test.
+
+What remains for D13: the detail panel (TUI-3), selection and checkboxes (TUI-4, TUI-5), the full key map
+(TUI-6), the flow (TUI-7) and the confirmation and the write (TUI-10).
