@@ -102,7 +102,8 @@ fn help_names_the_two_long_only_flags() {
     let output = run(&["--help"]);
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for flag in ["--tui", "--no-color"] {
+    // The space matters: "--tui-x" contains "--tui" and would pass a bare substring test.
+    for flag in ["--tui ", "--no-color "] {
         assert!(
             stdout.contains(flag),
             "{flag} is missing from --help: {stdout}"
