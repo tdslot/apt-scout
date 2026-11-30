@@ -181,8 +181,9 @@ same words, the same columns and the same headings, minus the escape sequences.
 .TP
 .B \-\-tui
 Draw the ranked mirror table on the terminal instead of printing it, with a
-footer naming the keys, and change nothing: this view reads no apt file, opens
-no backup and writes nothing. It needs a terminal on standard output, and a run
+footer naming the keys, and change nothing: it draws what the run has
+already read, opens no apt file of its own, opens no backup and writes
+nothing. It needs a terminal on standard output, and a run
 without one fails as a usage error with exit 2 naming that requirement; it is
 also refused with \fB\-\-list\fR, which prints the planned change instead. It
 is the second implemented flag without a short form. Leave it with
@@ -651,12 +652,12 @@ sudo apt update
 .RE
 .SH LIMITATIONS
 \fB\-\-refresh\fR is not implemented yet: a run given it, or given the reserved
-\fB\-R\fR, fails as an unknown option with exit 2, which is why it is absent from
-\fBOPTIONS\fR. \fB\-\-tui\fR is implemented as a read-only view: it draws the
-ranked table and the footer of keys on a terminal and writes nothing, and the
-interactive flow behind it is not built yet. Localized pages are planned for the
-locales that ship a message catalog; this English page is the source of truth
-until then.
+\fB\-R\fR, fails as an unknown option with exit 2, which is why it is absent
+from \fBOPTIONS\fR. \fB\-\-tui\fR is implemented as a read-only view:
+it draws the ranked table and the footer of keys on a terminal and writes
+nothing, and the interactive flow behind it is not built yet. Localized
+pages are planned for the locales that ship a message catalog; this English
+page is the source of truth until then.
 .SH SEE ALSO
 .BR apt\-get (8),
 .BR sources.list (5),

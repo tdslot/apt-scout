@@ -2523,7 +2523,9 @@ fn run() -> Result<u8, (u8, String)> {
     // `--tui`: the same ranked rows, drawn instead of printed. The entries are a copy of
     // what ranking produced, so nothing in the TUI decides anything, and the run writes nothing
     // (docs/spec/tui.md, TUI-1 and TUI-2 land first; the confirmation is TUI-10).
-    if args.tui {
+    // A ranking with no row is not a screen: the plain run fails with `no fresh mirror` (exit 1),
+    // so the TUI does not open on an empty table and claim success.
+    if args.tui && !rows.is_empty() {
         let entries: Vec<tui::Entry> = rows
             .iter()
             .enumerate()

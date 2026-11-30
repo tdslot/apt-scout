@@ -70,8 +70,9 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    (`src/main.rs:158`).
    D81 ruled the mirror-list cache out of v1, so no task builds one.
 4. **The TUI exists and is read only.** `Cargo.toml` carries `ureq`, `crossterm` and `ratatui` (ADR-0013); 
-   `--tui` draws the ranked table, reads no apt file, opens no backup and writes nothing, so terminal
-   input still reaches no decision, path, byte or exit code (B7).
+   `--tui` draws the ranked table from what the run already read, opens no apt file of its own, opens
+   no backup and writes nothing, so terminal input still reaches no decision, path, byte or exit code
+   (B7).
    Terminal *status* is read, through `std::io::IsTerminal`: whether stdout is a terminal decides whether the report
    carries colour (`src/main.rs:2089–2093`), and whether stderr is a terminal decides whether a progress line is drawn
    at all (`src/main.rs:2169`), so the same run under a pipe prints the same words and no escapes.

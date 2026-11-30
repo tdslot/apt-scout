@@ -13,10 +13,10 @@ use ratatui::crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
 use ratatui::crossterm::execute;
-use ratatui::crossterm::terminal::window_size;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
+use ratatui::crossterm::terminal::{WindowSize, window_size};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
@@ -119,6 +119,21 @@ fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) {
     let _ = terminal.show_cursor();
 }
 
+/// What a terminal that gives no size is assumed to be: 80 columns by 24 rows.
+const FALLBACK_AREA: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: 80,
+    height: 24,
+};
+
+/// The drawable area, in cells. `WindowSize` carries both cells and pixels, and the pixels are the
+/// trap: `width` and `height` there are `ws_xpixel`/`ws_ypixel`, so a viewport built from them is a
+/// 1920x1080 "cell" area that no terminal can draw.
+fn area_of(size: WindowSize) -> Rect {
+    Rect::new(0, 0, size.columns, size.rows)
+}
+
 /// Raw mode and the alternate screen, undone on drop — so an early `?` or a panic cannot leave the
 /// terminal unusable.
 struct Session {
@@ -139,9 +154,7 @@ impl Session {
         // The area comes from an ioctl and never from tput: crossterm's own size query falls
         // back to running tput through PATH when the ioctl fails, and a root TUI must not resolve a
         // command through the user's PATH (docs/threat-model.md, B7).
-        let area = window_size().map_or(Rect::new(0, 0, 80, 24), |size| {
-            Rect::new(0, 0, size.width, size.height)
-        });
+        let area = window_size().map_or(FALLBACK_AREA, area_of);
         let options = TerminalOptions {
             viewport: Viewport::Fixed(area),
         };
@@ -221,9 +234,10 @@ pub fn run(entries: &[Entry]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, draw};
+    use super::{Entry, FALLBACK_AREA, area_of, draw};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::terminal::WindowSize;
 
     fn entries() -> Vec<Entry> {
         vec![
@@ -265,6 +279,20 @@ mod tests {
         text
     }
 
+    #[test]
+    fn the_area_is_cells_not_pixels() {
+        // A 1920x1080 terminal of 8x16 pixel cells: the cell counts are 240 and 67, and a
+        // viewport built from `width`/`height` would ask for 1920 columns.
+        let size = WindowSize {
+            rows: 67,
+            columns: 240,
+            width: 1920,
+            height: 1080,
+        };
+        let area = area_of(size);
+        assert_eq!((area.width, area.height), (240, 67));
+        assert_eq!((FALLBACK_AREA.width, FALLBACK_AREA.height), (80, 24));
+    }
     #[test]
     fn the_table_shows_each_mirror_with_its_measurements() {
         let text = render(&entries(), Some(0));

@@ -71,6 +71,8 @@ Behavior by mode:
 - `CLI-23` The TUI MUST be opt-in and MUST never be chosen for the user.
   The default run is non-interactive, so no flag turns the TUI off; a run given `--tui` draws the
   ranked table and writes nothing until TUI-7's flow exists (ADR-0013).
+  `--tui` with `--list` is a usage error (exit 2) that names both: `--list` prints the planned
+  change, and the TUI draws the ranked table instead.
 - `CLI-24` `--restore` MUST replace the source of the rewrite: the newest backup instead of the
   mirror pipeline.
   Root is needed for that read as well as for the write, so the non-root run prints only
