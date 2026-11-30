@@ -9,6 +9,11 @@ readme = "README.md"
 
 [dependencies]
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+# The TUI: crossterm for the terminal, ratatui for the widgets. Features are cut to what
+# TUI-1..TUI-10 use: no calendar, no macros, no underline colour, no Windows, and
+# bracketed-paste kept so a pasted URL cannot act as key presses (ADR-0013).
+crossterm = { version = "0.29.0", default-features = false, features = ["events", "bracketed-paste"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
 
 [profile.release]
 lto = true

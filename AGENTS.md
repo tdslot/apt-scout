@@ -89,9 +89,12 @@ When the user requests a durable behavior change, record it here or in the relev
 
 ## Project
 
-- `apt-scout`: Rust binary crate (edition 2024); one dependency, `ureq` with rustls (no OpenSSL; `webpki-roots` brings the CDLA-Permissive-2.0 license, allowed in `deny.toml`)
+- `apt-scout`: Rust binary crate (edition 2024); two dependency families: `ureq` with rustls (no OpenSSL;
+  `webpki-roots` brings the CDLA-Permissive-2.0 license, allowed in `deny.toml`), and `crossterm` + `ratatui` for the TUI with
+  their default features cut to what the requirements use (ADR-0013)
 - Purpose: standalone Rust CLI (no Python/runtime deps) doing what `nala fetch` does, for Ubuntu and derivatives (Pop!_OS, Mint) without installing nala
-- Current flow: detect server country and AS (optional; country detection failure asks for `--country`) -> fetch Launchpad mirror list (https://launchpad.net/ubuntu/+archivemirrors) -> filter by country -> probe freshness/speed -> rank -> in a root run, plan the rewrite, back up the replaced files under `/var/backups/apt-scout/<id>/` with a `MANIFEST`, and replace each target atomically after one confirmation (`--yes` skips it). A non-root run recommends and exits 3 with the `sudo apt-scout` line, and `--list` never writes. A root `--restore` puts the newest backup back through the same writer, after one confirmation; a non-root one prints only the `sudo apt-scout --restore` line and exits 3 without opening the backup. `--tui` and `--refresh` are not implemented yet.
+- Current flow: detect server country and AS (optional; country detection failure asks for `--country`) -> fetch Launchpad mirror list (https://launchpad.net/ubuntu/+archivemirrors) -> filter by country -> probe freshness/speed -> rank -> in a root run, plan the rewrite, back up the replaced files under `/var/backups/apt-scout/<id>/` with a `MANIFEST`, and replace each target atomically after one confirmation (`--yes` skips it). A non-root run recommends and exits 3 with the `sudo apt-scout` line, and `--list` never writes. A root `--restore` puts the newest backup back through the same writer, after one confirmation; a non-root one prints only the `sudo apt-scout --restore` line and exits 3 without opening the backup. `--tui` draws the ranked table on the terminal and changes nothing; the interactive flow behind it is
+  not built yet, and `--refresh` is still a usage error.
 - Constraints: backup apt sources before write; root needed only for write; prefer rustls over openssl; static/musl-friendly
 - Reference: https://github.com/volitank/nala (`nala fetch`)
 - Name: `apt-scout` (final)
@@ -110,6 +113,9 @@ When the user requests a durable behavior change, record it here or in the relev
   into the binary so the escaping is proven end to end without a network and without an environment read.
 - `build.rs`: declares that cfg to rustc so a stable toolchain accepts `cfg(apt_scout_write_harness)` in `src/`. It builds nothing else.
 - `src/geo.rs`: optional server country and AS from third-party sources, every failure leaving the answer unknown and the run continuing; parsers pure, tested on anonymised fixtures, answers validated. `src/cymru.rs`: Team Cymru IP-to-ASN lookup over plain DNS TXT (packet builder and answer parser pure and tested; only `lookup` touches the network). `src/sources.rs`: read-only apt source inventory and parsers (legacy and deb822, symlinks refused); `rewrite_source` returns a byte-preserving rewrite plan and performs no filesystem IO
+- `src/tui.rs`: the read-only TUI so far: a ratatui table of the ranked rows, a footer of keys, and a
+  session guard that restores the terminal on every exit path and on a panic. It draws what ranking
+  produced and writes nothing; the detail panel, the checkboxes and the confirmation are still absent.
 - `src/digest.rs`: std-only SHA-256 and lowercase hex (pure, no IO). It describes a backup file by content for the manifest, and from D9b the writer compares bytes directly; no hash ever authorizes a write
 - `src/plan.rs`: the closed target enumeration and the `Plan`/`PlannedWrite` validation every write passes. A target can only be `sources.list` or a validated entry under `sources.list.d`, so no path comes from input; the plan carries the selected mirror, its verified proof and each write's bytes with the digest that binds them
 - `src/manifest.rs`: `render` and `parse` for the backup manifest. `parse` is the format's definition, fails closed on anything `render` would not have written — order, counts, size caps, root ownership — and nothing here touches a disk

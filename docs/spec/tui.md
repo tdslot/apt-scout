@@ -3,10 +3,12 @@
 Library: `ratatui` + `crossterm` (no async).
 Opens only with `--tui`, after probing finishes (a progress view is shown while probing).
 
-- `TUI-1` (planned) The TUI MUST show a ranked mirror table (left/top), a detail panel for the
+- `TUI-1` The TUI MUST show a ranked mirror table (left/top), a detail panel for the
   highlighted mirror, and a footer with the active keys.
-- `TUI-2` (planned) The table MUST carry these columns: checkbox, rank, host, country, scheme, latency,
+  The table and the footer ship; the detail panel does not yet.
+- `TUI-2` The table MUST carry these columns: checkbox, rank, host, country, scheme, latency,
   throughput, lag (updates), AS match, signature, `Recommended` badge.
+  Seven of them ship; the scheme, the AS match, the signature column and the AS data do not yet.
 - `TUI-3` (planned) The detail panel MUST show the full URL, country, AS number and name, resolved IP,
   scheme, time to first byte, throughput, `Date` and lag for `-updates` (decides) and `-security`
   (informational), AS match,
@@ -52,4 +54,4 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
   the `sudo apt-scout --tui` line.
   Every other Apply rule below holds unchanged.
-- `TUI-11` (planned) The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
+- `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.

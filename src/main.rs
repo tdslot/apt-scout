@@ -15,6 +15,7 @@ mod plan;
 mod probe;
 mod restore;
 pub mod sources;
+mod tui;
 mod verify;
 
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -52,6 +53,8 @@ struct Args {
     no_color: bool,
     /// `--restore`: put the newest backup back instead of applying a mirror.
     restore: bool,
+    /// `--tui`: show the ranked table on the terminal instead of printing it, read only.
+    tui: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -70,6 +73,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Args, Strin
         verbose: false,
         no_color: false,
         restore: false,
+        tui: false,
     };
     // The first flag of the mirror pipeline this run was given, spelled as the user typed it. A
     // restore sets none of them, so the two can never be in one run (docs/spec/cli.md).
@@ -102,6 +106,11 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Args, Strin
             "--verbose" | "-v" => a.verbose = true,
             // The one implemented flag without a short form, so `-N` stays an unknown option.
             "--no-color" => a.no_color = true,
+            // The TUI is a view of the same run, so it is a pipeline flag: a restore refuses it.
+            "--tui" => {
+                a.tui = true;
+                note_pipeline(&mut pipeline, &arg);
+            }
             "--country" | "-c" => {
                 note_pipeline(&mut pipeline, &arg);
                 let cc = it.next().ok_or(format!(
@@ -232,6 +241,8 @@ TABLE
 
 DISPLAY
   --no-color          no colour in the report, even on a terminal
+  --tui               draw the ranked table on the terminal, read only;
+                      needs a terminal on standard output
   colour and the progress line are terminal-only: colour paints stdout when it is a
   terminal and NO_COLOR is unset, and progress rewrites one line on stderr when that
   is a terminal. A pipe gets neither, so a captured run prints the plain words.
@@ -1714,6 +1725,34 @@ fn table_rows<'a>(
         .collect()
 }
 
+/// One TUI row, built from what ranking produced. The host is mirror-controlled too, but
+/// `mirrors::validate_url` has already rejected a host with a control character, while the country
+/// comes from the list and is escaped here.
+fn tui_entry(index: usize, row: &Row, detail: Option<&Detail>) -> tui::Entry {
+    tui::Entry {
+        host: host_of(row.url),
+        country: detail.map_or_else(
+            || String::from("unknown"),
+            |d| escape::control_free(&d.country),
+        ),
+        latency_ms: row.latency_ms,
+        throughput_bps: row.throughput_bps,
+        lag_secs: row.lag_secs,
+        verified: matches!(row.signature, verify::SignatureStatus::Verified(_)),
+        recommended: index == 0,
+    }
+}
+/// The host a TUI row shows: the URL without its scheme, its path or its trailing slash.
+fn host_of(url: &str) -> String {
+    url.trim_end_matches('/')
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_string()
+}
+
 /// The recommendation and the facts behind it: host, country, speed, `behind`, `latency` and the
 /// signature status (docs/spec/cli.md), in one line so nothing repeats the table, and in the table's own
 /// words for the two numbers. The chosen mirror's AS and its match are proof that the tie-break was
@@ -2176,6 +2215,26 @@ fn run() -> Result<u8, (u8, String)> {
     );
     // The uid decides whether this run may write (docs/spec/cli.md). `require_root` is the writer's own
     // check, so the decision and the writer can never disagree about what root is.
+    // `--list` prints the table and the planned change and never writes (CLI-8); the TUI draws the
+    // ranked table instead, so asking for both would silently drop one.
+    if args.tui && args.list {
+        return Err((
+            2,
+            String::from(
+                "--tui and --list cannot be combined: --list prints the planned change and the TUI",
+            ) + " draws the ranked table instead",
+        ));
+    }
+    // `--tui` draws on standard output, so it needs one that is a terminal: a piped or CI run keeps
+    // the plain report and its exit codes instead of a blank screen (docs/spec/cli.md CLI-7).
+    if args.tui && !io::stdout().is_terminal() {
+        return Err((
+            2,
+            String::from(
+                "--tui needs a terminal on standard output; run it without --tui to print the report",
+            ),
+        ));
+    }
     let root = apply::require_root().is_ok();
     let mode = decide(args.restore, args.list, root, args.yes);
     // `--restore` replaces the source of the rewrite: the newest backup instead of the mirror
@@ -2461,6 +2520,22 @@ fn run() -> Result<u8, (u8, String)> {
         args.top,
         args.verbose,
     );
+    // `--tui`: the same ranked rows, drawn instead of printed. The entries are a copy of
+    // what ranking produced, so nothing in the TUI decides anything, and the run writes nothing
+    // (docs/spec/tui.md, TUI-1 and TUI-2 land first; the confirmation is TUI-10).
+    // A ranking with no row is not a screen: the plain run fails with `no fresh mirror` (exit 1),
+    // so the TUI does not open on an empty table and claim success.
+    if args.tui && !rows.is_empty() {
+        let entries: Vec<tui::Entry> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| tui_entry(index, row, details.get(row.url)))
+            .collect();
+        progress.finish(ranked.len(), rejected.len());
+        return tui::run(&entries)
+            .map(|()| 0)
+            .map_err(|e| (1, e.to_string()));
+    }
     report.block({
         let mut header = vec![header_context(
             server_asn.as_deref(),
@@ -5257,6 +5332,8 @@ mod tests {
             (&["-l", "-r"][..], "-l"),
             (&["--restore", "--no-geo"][..], "--no-geo"),
             (&["-n", "-r"][..], "-n"),
+            // The TUI is a view of the mirror pipeline, so a restore refuses it too.
+            (&["--restore", "--tui"][..], "--tui"),
         ] {
             let err = parse(argv).expect_err(&format!("{argv:?} must be a usage error"));
             assert!(err.contains(flag), "{argv:?}: {err}");
@@ -8667,6 +8744,29 @@ mod tests {
     }
 
     #[test]
+    fn the_tui_entry_escapes_the_country_it_shows() {
+        let row = Row {
+            url: "http://m.example/ubuntu/\u{1b}[2J",
+            updates_date: 0,
+            lag_secs: 0,
+            throughput_bps: 1_000,
+            latency_ms: 5,
+            signature: &verify::SignatureStatus::Invalid(String::from("no")),
+            as_cell: None,
+            redirect_host: None,
+        };
+        let detail = Detail {
+            country: String::from("L\u{9b}T"),
+            security_date: None,
+            security_lag: None,
+            redirected_to: None,
+        };
+        let entry = tui_entry(0, &row, Some(&detail));
+        assert!(entry.country.contains("\\x9b"), "{}", entry.country);
+        assert!(!entry.country.contains('\u{9b}'), "{}", entry.country);
+        assert!(!entry.host.is_empty());
+    }
+    #[test]
     fn the_verbose_rejection_line_escapes_the_reason_it_quotes() {
         let rejected = vec![Rejected {
             host: "m.example\u{1b}[2J".to_string(),
@@ -8682,10 +8782,11 @@ mod tests {
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 36;
+    const ESCAPE_SITES: usize = 37;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
+        "the_tui_entry_escapes_the_country_it_shows",
         "the_geolocation_note_escapes_what_the_source_answered",
         "the_fallback_warning_escapes_both_of_its_arguments",
         "the_error_line_escapes_the_message_it_prints",

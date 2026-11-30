@@ -60,7 +60,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `CLI-4` | `docs/spec/cli.md` | A run given `-n`, `--no-geo` MUST make no geolocation lookups at all. | implemented |
 | `CLI-5` | `docs/spec/cli.md` | `-t`, `--top <N>` MUST show the N best mirrors, five by default. | implemented |
 | `CLI-6` | `docs/spec/cli.md` | `-s`, `--https-only` MUST make the run consider https mirrors only. | implemented |
-| `CLI-7` | `docs/spec/cli.md` | A run given `--tui` MUST fail as an unknown option (exit 2, ADR-0012), and the table below carries one row for it saying the same thing. | planned |
+| `CLI-7` | `docs/spec/cli.md` | A run given `--tui` MUST draw the ranked table on the terminal, read only, and MUST be a usage error (exit 2) naming the terminal requirement when standard output is not a terminal (ADR-0013). | implemented |
 | `CLI-8` | `docs/spec/cli.md` | `-l`, `--list` MUST print the table and the planned change only, and MUST never write, whatever the uid. | implemented |
 | `CLI-9` | `docs/spec/cli.md` | `-y`, `--yes` MUST skip the one confirmation before a write in a root run. | implemented |
 | `CLI-10` | `docs/spec/cli.md` | `-r`, `--restore` MUST restore the newest backup instead of applying a mirror. | implemented |
@@ -70,13 +70,13 @@ and `partial:` with what is missing where it implements only part of it.
 | `CLI-14` | `docs/spec/cli.md` | A non-root `apt-scout` run MUST NOT write apt sources: discovery, ranking, the recommendation with its reason, the one line `sudo apt-scout`, exit 3. | implemented |
 | `CLI-15` | `docs/spec/cli.md` | A root `sudo apt-scout` run MUST write apt sources: the same discovery and recommendation, one confirmation (`--yes` skips it), the write. | implemented |
 | `CLI-16` | `docs/spec/cli.md` | `apt-scout --list` MUST NOT write apt sources, whatever the uid: the ranked table and the change a write would make, exit 0. | implemented |
-| `CLI-17` | `docs/spec/cli.md` | `apt-scout --tui` MUST be a usage error (exit 2), exactly as `--refresh` and `-R` are, so a `--tui` run has no write, no backup and no `sudo apt-scout --tui` line to report. | planned |
+| `CLI-17` | `docs/spec/cli.md` | `apt-scout --tui` MUST NOT write apt sources: the TUI is read only, so a root run changes nothing and a non-root run prints no sudo line. | implemented |
 | `CLI-18` | `docs/spec/cli.md` | A non-root `apt-scout --restore` run MUST NOT write apt sources: the one line `sudo apt-scout --restore`, exit 3. | implemented |
 | `CLI-19` | `docs/spec/cli.md` | A root `sudo apt-scout --restore` run MUST write apt sources: the newest backup, after one confirmation (`--yes` skips it). | implemented |
 | `CLI-20` | `docs/spec/cli.md` | Every run of the mirror pipeline MUST print the ranked table, then the recommendation and its reason: host, the mirror's own country, how far `behind` it is, speed, `latency` and signature status. | implemented |
 | `CLI-21` | `docs/spec/cli.md` | A write MUST confirm once: the files it will change, the old URI and the new one, and the backup path it will create. | implemented |
 | `CLI-22` | `docs/spec/cli.md` | A non-root run without `--list` MUST print the table, the recommendation and one line, then exit 3: `sudo apt-scout` with the flags of that run repeated. | implemented |
-| `CLI-23` | `docs/spec/cli.md` | `--tui` MUST be opt-in and MUST never be chosen for the user (not implemented yet: a run given it exits 2). | planned |
+| `CLI-23` | `docs/spec/cli.md` | The TUI MUST be opt-in and MUST never be chosen for the user. | implemented |
 | `CLI-24` | `docs/spec/cli.md` | `--restore` MUST replace the source of the rewrite: the newest backup instead of the mirror pipeline. | implemented |
 | `CLI-25` | `docs/spec/cli.md` | The write MUST NOT have a step the user types. | implemented |
 | `ERR-1` | `docs/spec/errors.md` | Every error message MUST state what failed, which path/URL/value, why (the underlying OS or HTTP error, kept verbatim), and how to fix it. | implemented |
@@ -102,7 +102,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `LOC-12` | `docs/spec/localization.md` | Column alignment MUST count display columns, not characters, so a double-width script lines up in the ranked table like a Latin one. | planned |
 | `LOC-13` | `docs/spec/localization.md` | Ordering MUST never use translated text. | planned |
 | `LOC-14` | `docs/spec/localization.md` | Every release MUST carry the English manual page, and a locale whose catalog ships MUST get its own page. | partial: the localized pages are missing; the English page ships |
-| `NFR-1` | `docs/spec/non-functional.md` | Every release MUST ship one static musl binary: `ureq` with rustls, `fluent-templates` for the message catalogs, `ratatui` + `crossterm` for the TUI. | partial: only ureq ships; the catalog and TUI dependencies do not |
+| `NFR-1` | `docs/spec/non-functional.md` | Every release MUST ship one static musl binary: `ureq` with rustls, `fluent-templates` for the message catalogs, `ratatui` + `crossterm` for the TUI. | partial: ureq and the TUI family ship; the message catalogs and fluent-templates do not |
 | `NFR-2` | `docs/spec/non-functional.md` | English MUST be the default and the fallback for every message, help text, error and manual. | implemented |
 | `NFR-3` | `docs/spec/non-functional.md` | Every release MUST ship a comprehensive Linux man page at `man/apt-scout.1`, accessible as `man apt-scout`. | implemented |
 | `NFR-4` | `docs/spec/non-functional.md` | The run MUST exit with these codes: 0 ok, 1 runtime error, 2 usage error, 3 the run would write and this uid may not, and 4 no usable distro, architecture or release — an unsupported distro or architecture, or a release that left `archive.ubuntu.com` for `old-releases.ubuntu.com` because the reference `<codename>-updates` answered 404. | implemented |
@@ -147,8 +147,8 @@ and `partial:` with what is missing where it implements only part of it.
 | `TEST-8` | `docs/spec/testing.md` | Man-page verification MUST check `man/apt-scout.1` formatting (for example with `mandoc -Tlint`) and MUST confirm `man apt-scout` renders in a disposable Ubuntu container. | planned |
 | `TEST-9` | `docs/spec/testing.md` | Every call site that rewrites a control character MUST be pinned by a test, and the count of those sites MUST be asserted by a test rather than stated in prose, so a new site fails the suite until it is either covered or recorded as carrying no text the run did not author. | implemented |
 | `TEST-10` | `docs/spec/testing.md` | A container case MUST prove that a control character in a mirror URL reaches the terminal as visible text: a `--cfg apt_scout_write_harness` build MUST serve a list whose URL carries one, print what the run says about it, and the case MUST fail on a raw control byte in that output. | implemented |
-| `TUI-1` | `docs/spec/tui.md` | The TUI MUST show a ranked mirror table (left/top), a detail panel for the highlighted mirror, and a footer with the active keys. | planned |
-| `TUI-2` | `docs/spec/tui.md` | The table MUST carry these columns: checkbox, rank, host, country, scheme, latency, throughput, lag (updates), AS match, signature, `Recommended` badge. | planned |
+| `TUI-1` | `docs/spec/tui.md` | The TUI MUST show a ranked mirror table (left/top), a detail panel for the highlighted mirror, and a footer with the active keys. | partial: the table and the footer ship; the detail panel does not |
+| `TUI-2` | `docs/spec/tui.md` | The table MUST carry these columns: checkbox, rank, host, country, scheme, latency, throughput, lag (updates), AS match, signature, `Recommended` badge. | partial: checkbox, rank, host, country, latency, throughput and lag ship; scheme, AS match, signature column and the AS data do not |
 | `TUI-3` | `docs/spec/tui.md` | The detail panel MUST show the full URL, country, AS number and name, resolved IP, scheme, time to first byte, throughput, `Date` and lag for `-updates` (decides) and `-security` (informational), AS match, signature status of the `-updates` `InRelease`, mirror list source, status or rejection reason. | planned |
 | `TUI-4` | `docs/spec/tui.md` | The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge. | planned |
 | `TUI-5` | `docs/spec/tui.md` | The user MUST be able to check several mirrors. | planned |
@@ -157,7 +157,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `TUI-8` | `docs/spec/tui.md` | Extra steps MUST appear only when the user must be informed or decide: selection has warnings (e.g. only http, lag near `MAX_LAG`, different country), a custom mirror failed its probe, no fresh mirror found, the write failed (show the reason and the state of the backup, which is untouched). | planned |
 | `TUI-9` | `docs/spec/tui.md` | Every dialog MUST show its available keys in a footer bar. | planned |
 | `TUI-10` | `docs/spec/tui.md` | Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints the `sudo apt-scout --tui` line. | planned |
-| `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | planned |
+| `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | implemented |
 
 A row that claims `implemented` is a claim about shipped code, and `ROADMAP.md`
 records the pull request, and the evidence behind each line is archived under `docs/history/`;

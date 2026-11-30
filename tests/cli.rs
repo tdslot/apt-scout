@@ -79,3 +79,47 @@ fn the_first_of_help_and_version_wins_and_an_earlier_error_beats_both() {
     );
     assert!(refused.stdout.is_empty(), "nothing is printed on stdout");
 }
+/// `--tui` needs a terminal on standard output: with the output piped, as every case in this
+/// file pipes it, the run is a usage error and says why, so a script never gets a blank screen.
+#[test]
+fn tui_without_a_terminal_is_a_usage_error_that_names_the_terminal() {
+    let output = run(&["--tui"]);
+    assert_eq!(output.status.code(), Some(2), "--tui with a pipe exits 2");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--tui needs a terminal on standard output"),
+        "{stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "a usage error prints nothing on stdout"
+    );
+}
+/// `--tui` is implemented, so it appears in the help text a run prints: a flag a person cannot
+/// discover is not implemented from their side of the terminal.
+#[test]
+fn help_names_the_two_long_only_flags() {
+    let output = run(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // The space matters: "--tui-x" contains "--tui" and would pass a bare substring test.
+    for flag in ["--tui ", "--no-color "] {
+        assert!(
+            stdout.contains(flag),
+            "{flag} is missing from --help: {stdout}"
+        );
+    }
+}
+
+/// The TUI draws the ranked table, so it cannot also be the `--list` preview: the pair is
+/// refused rather than silently dropping one of the two.
+#[test]
+fn tui_and_list_together_are_a_usage_error() {
+    let output = run(&["--tui", "--list"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--tui and --list cannot be combined"),
+        "{stderr}"
+    );
+}
