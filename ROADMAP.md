@@ -348,7 +348,7 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
 **Status: READY** — D12 closed the Milestone 2 audit, and Milestone 2 is complete on the evidence; the TUI
   chain starts at D13.
 
-- [ ] **D13 — READY; the read-only half has landed.** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
+- [ ] **D13 — READY; the read-only half is merged as [#149](https://github.com/tdslot/apt-scout/pull/149) in `e99f9a0`.** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
   cancellation, write result, and terminal restoration.
   As root, confirm validates and writes; as non-root, confirm prints `sudo apt-scout --tui`.
   Landed: `src/tui.rs` draws the ranked table and a footer of keys with ratatui, restores the terminal on the
