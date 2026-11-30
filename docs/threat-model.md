@@ -54,7 +54,7 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    and the writer cannot disagree about what root is.
    The non-root write path returns 3 after printing the `sudo` line (`src/main.rs:2510–2515`), and `main` passes
    whatever code `run()` returns straight through (`src/main.rs:3478–3494`).
-3. **`--tui` and `--refresh` do not exist; `--restore`, `--yes`, `--list`, `--any`, `--https-only`, `--no-geo`,
+3. **`--refresh` does not exist; `--tui` does, read only since D13 (B7); `--restore`, `--yes`, `--list`, `--any`, `--https-only`, `--no-geo`,
    `--verbose`, `--no-color`, `--version`, `--country`, `--top` and `--help` do.** `parse_args_from` accepts
    `--list`/`-l`, `--restore`/`-r`, `--yes`/`-y`, `--any`/`-a`, `--https-only`/`-s`, `--no-geo`/`-n`,
    `--verbose`/`-v`, `--no-color`, `--version`/`-V`, `--country`/`-c <CC>`, `--top`/`-t <N>` and `-h`/`--help`
@@ -68,9 +68,10 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    A restore may not carry a mirror flag: `--country`, `--any`, `--top`, `--https-only`, `--list` and `--no-geo` with
    it are a usage error (exit 2) that names the typed flag and is refused in the parser, before any backup is opened
    (`src/main.rs:158`).
-   D13 owns `--tui`, and D81 ruled the mirror-list cache out of v1, so no task builds one.
-4. **No TUI exists.** `Cargo.toml` dependencies are `ureq` only; `ratatui`/`crossterm` arrive in D13.
-   Terminal input is not an input today.
+   D81 ruled the mirror-list cache out of v1, so no task builds one.
+4. **The TUI exists and is read only.** `Cargo.toml` carries `ureq`, `crossterm` and `ratatui` (ADR-0013); 
+   `--tui` draws the ranked table, reads no apt file, opens no backup and writes nothing, so terminal
+   input still reaches no decision, path, byte or exit code (B7).
    Terminal *status* is read, through `std::io::IsTerminal`: whether stdout is a terminal decides whether the report
    carries colour (`src/main.rs:2089–2093`), and whether stderr is a terminal decides whether a progress line is drawn
    at all (`src/main.rs:2169`), so the same run under a pipe prints the same words and no escapes.
@@ -185,8 +186,9 @@ Every value below reaches the one process that writes as root, because discovery
   root, unless the administrator relaxed it) | Yes — decides which paths root opens |
 | A9 | A plan or selection handed in from another process | Does not exist | — | No — removed 2026-11-12: no plan
   crosses a process boundary (B6, 7.2) |
-| A10 | Terminal input | No TUI (`Cargo.toml`) | The user, and anything that can inject bytes into the TTY |
-  Future (D13) — the confirm keystroke only |
+| A10 | Terminal input | `src/tui.rs` (keys, paste); no writer reachable from it | The user, and anything that can inject bytes into the TTY |
+  Yes, as authorization only — the read-only TUI acts on `q`/`Esc`/`Up`/`Down`/`j`/`k`, and
+  nothing it reads becomes data |
 | A11 | A hostile local user writing where the program reads | `TMPDIR` (`src/verify.rs:133`), pre-created
   `/var/backups/apt-scout`, pre-created `system-security.sources` | Any local user | Yes |
 
@@ -401,13 +403,18 @@ The plan handed from one process to a root process, which this entry used to des
 
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
-Existing: no TUI, no `ratatui` dependency (`Cargo.toml`), so the surface does not exist yet.
+Existing: `src/tui.rs` is read only — it matches `q`, `Esc`, the arrows, `j` and `k`, ignores
+every other event including a paste, and imports nothing from `apply`, `plan` or `sources`. Its own size query
+comes from an ioctl with a fixed fallback, so building the terminal never resolves `tput` through `PATH`.
 
 What the design imposes now so D13 does not have to revisit it:
 - A keystroke is authorization for exactly one thing: the confirm step. It never carries data.
 - Custom mirror URLs typed in the TUI (docs/spec/apply.md, Custom URLs) are input A4: they are validated and probed
   before the plan is built and reach it only through B4's re-validation.
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
+- The TUI keeps a root terminal live, so D13's confirmation lands with the surface A10 already names: a
+  keystroke stays authorization for one thing and never carries data.
+
   A mirror's URL, `Origin`, `Label`, or error text can contain `ESC`; printing it as root into a shared terminal is a
   control-sequence injection into the user's terminal.
   The root run must render untrusted strings with control characters replaced.

@@ -9,7 +9,7 @@ prints the one line that repeats the run under `sudo` and exits 3, while the sam
 Every flag below is an override, never a step in the workflow.
 
 A short form exists for every flag that is implemented today: `-a`, `-c`, `-n`, `-s`, `-t`, `-v`,
-`-l`, `-y`, `-r`, `-h` and `-V`. `--no-color` is the one implemented flag without a short form. `-R`
+`-l`, `-y`, `-r`, `-h` and `-V`. `--no-color` and `--tui` are the two implemented flags without a short form. `-R`
 stays reserved for `--refresh` and is rejected until that flag exists.
 Short flags are never bundled: `-lyc NO` is an unknown option.
 The line a non-root run prints always spells the long forms, so a copied command is unambiguous.
@@ -43,7 +43,7 @@ Command, uid, and whether apt sources change:
 | `CLI-14` | `apt-scout` | non-root | A non-root `apt-scout` run MUST NOT write apt sources: discovery, ranking, the recommendation with its reason, the one line `sudo apt-scout`, exit 3. |
 | `CLI-15` | `sudo apt-scout` | root | A root `sudo apt-scout` run MUST write apt sources: the same discovery and recommendation, one confirmation (`--yes` skips it), the write. |
 | `CLI-16` | `apt-scout --list` | any | `apt-scout --list` MUST NOT write apt sources, whatever the uid: the ranked table and the change a write would make, exit 0. |
-| `CLI-17` | `apt-scout --tui` | any | `apt-scout --tui` MUST NOT write apt sources: the TUI is read only, so a root run changes nothing and a non-root run prints no sudo line. The interactive flow of TUI-7 is not implemented yet. |
+| `CLI-17` | `apt-scout --tui` | any | `apt-scout --tui` MUST NOT write apt sources: the TUI is read only, so a root run changes nothing and a non-root run prints no sudo line. |
 | `CLI-18` | `apt-scout --restore` | non-root | A non-root `apt-scout --restore` run MUST NOT write apt sources: the one line `sudo apt-scout --restore`, exit 3. |
 | `CLI-19` | `sudo apt-scout --restore` | root | A root `sudo apt-scout --restore` run MUST write apt sources: the newest backup, after one confirmation (`--yes` skips it). |
 

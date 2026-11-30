@@ -241,6 +241,8 @@ TABLE
 
 DISPLAY
   --no-color          no colour in the report, even on a terminal
+  --tui               draw the ranked table on the terminal, read only;
+                      needs a terminal on standard output
   colour and the progress line are terminal-only: colour paints stdout when it is a
   terminal and NO_COLOR is unset, and progress rewrites one line on stderr when that
   is a terminal. A pipe gets neither, so a captured run prints the plain words.

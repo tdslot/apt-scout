@@ -315,8 +315,8 @@ The ledger row carries the claim and the state; this records the read-only half 
 
 - The TUI family enters by decision: `crossterm` and `ratatui` with their default features cut to what the
   requirements use, recorded in `docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md` with the
-  measured cost: 90 packages in the lock against 37 without, `cargo deny check` unchanged and green, and a
-  303 KB release build of a scratch crate holding only those two.
+  measured cost: this crate's lock grows from 37 package entries to 122, cargo deny check unchanged and
+  green, and a 303 KB release build of a scratch crate holding only those two.
 - `src/tui.rs` draws the ranked table, the recommended row checked, an unverified host marked, and a footer
   naming the keys and saying the run is read only. Four `TestBackend` tests pin the columns, the marks, the
   footer and an empty ranking.

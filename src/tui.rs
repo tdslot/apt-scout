@@ -6,13 +6,18 @@
 
 use std::io::{self, Stdout};
 
+use ratatui::TerminalOptions;
+use ratatui::Viewport;
 use ratatui::backend::CrosstermBackend;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+};
 use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::window_size;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
@@ -106,30 +111,81 @@ pub fn draw(frame: &mut Frame, entries: &[Entry], selected: Option<usize>) {
 
 fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) {
     let _ = disable_raw_mode();
-    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    let _ = execute!(
+        terminal.backend_mut(),
+        DisableBracketedPaste,
+        LeaveAlternateScreen
+    );
     let _ = terminal.show_cursor();
 }
 
-/// Run until the user leaves. The terminal is restored on the ordinary path and on a panic.
+/// Raw mode and the alternate screen, undone on drop — so an early `?` or a panic cannot leave the
+/// terminal unusable.
+struct Session {
+    terminal: Terminal<CrosstermBackend<Stdout>>,
+}
+
+impl Session {
+    fn start() -> io::Result<Self> {
+        enable_raw_mode()?;
+        let mut stdout = io::stdout();
+        if let Err(error) = execute!(stdout, EnterAlternateScreen, EnableBracketedPaste) {
+            let _ = disable_raw_mode();
+            return Err(error);
+        }
+        // The area comes from an ioctl and never from tput: crossterm's own size query falls
+        // back to running tput through PATH when the ioctl fails, and a root TUI must not resolve a
+        // command through the user's PATH (docs/threat-model.md, B7).
+        let area = window_size().map_or(Rect::new(0, 0, 80, 24), |size| {
+            Rect::new(0, 0, size.width, size.height)
+        });
+        let options = TerminalOptions {
+            viewport: Viewport::Fixed(area),
+        };
+        match Terminal::with_options(CrosstermBackend::new(stdout), options) {
+            Ok(terminal) => Ok(Self { terminal }),
+            Err(error) => {
+                let _ = disable_raw_mode();
+                let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
+                Err(error)
+            }
+        }
+    }
+
+    fn restore(&mut self) {
+        restore(&mut self.terminal);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+/// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a read
+/// or draw error, and a panic (the hook restores before it chains to the previous one).
 pub fn run(entries: &[Entry]) -> io::Result<()> {
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    let mut session = Session::start()?;
     let hooks = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), ratatui::crossterm::cursor::Show);
         hooks(info);
     }));
-    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let mut selected = if entries.is_empty() { None } else { Some(0) };
     let outcome = loop {
-        if let Err(error) = terminal.draw(|frame| draw(frame, entries, selected)) {
+        if let Err(error) = session
+            .terminal
+            .draw(|frame| draw(frame, entries, selected))
+        {
             break Err(error);
         }
         match event::read() {
             Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Ok(()),
                 KeyCode::Down | KeyCode::Char('j') => {
                     if let Some(index) = selected {
                         selected = Some((index + 1).min(entries.len().saturating_sub(1)));
@@ -146,7 +202,7 @@ pub fn run(entries: &[Entry]) -> io::Result<()> {
             Err(error) => break Err(error),
         }
     };
-    restore(&mut terminal);
+    session.restore();
     outcome
 }
 

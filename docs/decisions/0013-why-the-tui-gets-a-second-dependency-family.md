@@ -25,9 +25,11 @@ platform `PLAT-1` excludes; `derive-more` is an internal convenience of `crosste
 
 Measured on 2026-11-29 in a scratch crate with these two lines and no other dependency:
 
-- `Cargo.lock` holds 90 packages with them against 37 without, so 84 crate names enter the lock;
-- with the crates' default features the same lock holds 179, which is the number the cut is measured
-  against rather than a guess;
+- this crate's `Cargo.lock` goes from 37 package entries to 122, so 85 entries enter and 83 of those
+  names are new (`syn` and `windows-sys` appear twice);
+- in a scratch crate holding only the two dependencies, the lock holds 90 packages with the features cut
+  here and 179 with the crates' defaults, which is what the cut is measured against; that pair is a
+  comparison of feature sets, not a count of this crate's lock;
 - `cargo deny check` reports `advisories ok, bans ok, licenses ok, sources ok` against `deny.toml`
   as it stands: no licence has to be added to the allow-list, and `deny.toml` does not change;
 - a release build of the scratch crate with the two dependencies and nothing else is 303 KB.
