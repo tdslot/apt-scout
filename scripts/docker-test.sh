@@ -333,7 +333,7 @@ else
 page_flags=$(sed -n '/^\.SH OPTIONS/,/^\.SH /p' man/apt-scout.1 | sed 's/\\-/-/g' | grep -o -- '--[a-z-]\+' | sort -u) || true
 missing=$(comm -23 <(printf '%s\n' "$help_flags") <(printf '%s\n' "$page_flags"))
 extra=$(comm -13 <(printf '%s\n' "$help_flags") <(printf '%s\n' "$page_flags"))
-planned=$'--refresh\n--tui'
+planned=$'--refresh'
 unplanned=$(comm -23 <(printf '%s\n' "$extra") <(printf '%s\n' "$planned"))
 fi
 if [ "$rc" != 0 ] || [ -z "$help_flags" ]; then

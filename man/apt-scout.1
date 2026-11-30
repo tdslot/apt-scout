@@ -175,9 +175,18 @@ mirror report: the backup it put back, each file it wrote, each file it
 removed, and the backup it created for what it replaced.
 .TP
 .B \-\-no\-color
-Print no colour whatever the terminal is. It is the one implemented flag
-without a short form. It is display only: the plain report carries the same
-words, the same columns and the same headings, minus the escape sequences.
+Print no colour whatever the terminal is. It is one of the two implemented
+flags without a short form. It is display only: the plain report carries the
+same words, the same columns and the same headings, minus the escape sequences.
+.TP
+.B \-\-tui
+Draw the ranked mirror table on the terminal instead of printing it, with a
+footer naming the keys, and change nothing: this view reads no apt file, opens
+no backup and writes nothing. It needs a terminal on standard output, and a run
+without one fails as a usage error with exit 2 naming that requirement; it is
+also refused with \fB\-\-list\fR, which prints the planned change instead. It
+is the second implemented flag without a short form. Leave it with
+\fBq\fR or \fBEsc\fR, or with Ctrl-C.
 .TP
 .B \-h, \-\-help
 Print the help text and exit 0 before any run starts.
@@ -189,8 +198,9 @@ whatever the uid, on any distribution and with no network; the first of the two
 a command line carries answers it, and a usage error before them still exits 2.
 .PP
 \fB\-R\fR is reserved for \fB\-\-refresh\fR and is not accepted yet, and
-neither are \fB\-\-refresh\fR and \fB\-\-tui\fR themselves. A run given
-any of them fails as an unknown option with exit 2; see \fBLIMITATIONS\fR.
+neither is \fB\-\-refresh\fR itself. A run given either fails as an unknown
+option with exit 2; \fB\-\-tui\fR is accepted and needs a terminal on standard
+output; see \fBLIMITATIONS\fR.
 .SH MODES
 Discovery, ranking and the recommendation are the same in every mode except
 \fB\-\-restore\fR, which reads a backup instead; the uid, not a flag,
@@ -393,7 +403,8 @@ is for a root run that found no apt source URI it may rewrite at all.
 .TP
 .B 2
 Usage error, reported before any network request: an unknown option, including
-\fB\-R\fR, \fB\-\-tui\fR and \fB\-\-refresh\fR; \fB\-\-restore\fR combined
+\fB\-R\fR and \fB\-\-refresh\fR; \fB\-\-tui\fR without a terminal on standard
+output or combined with \fB\-\-list\fR; \fB\-\-restore\fR combined
 with a flag of the mirror pipeline; \fB\-\-no\-geo\fR without
 \fB\-\-country\fR or \fB\-\-any\fR; an unknown country code; a value the flag
 cannot use; or a country that could not be detected and was not given.
@@ -480,8 +491,9 @@ half-written, and a failed backup writes nothing at all. Exit 1.
 .B unknown option '<flag>'; try --help
 .br
 Usage errors are reported before any request is made and before any backup is
-opened: an unknown flag (\fB\-\-refresh\fR, \fB\-\-tui\fR and the reserved
-\fB\-R\fR among them), a \fB\-\-top\fR that is not a positive number,
+opened: an unknown flag (\fB\-\-refresh\fR and the reserved \fB\-R\fR among
+them), \fB\-\-tui\fR with no terminal or with \fB\-\-list\fR, a \fB\-\-top\fR
+that is not a positive number,
 \fB\-\-no\-geo\fR with neither \fB\-\-country\fR nor \fB\-\-any\fR, a
 country code Launchpad does not list, or a \fB\-\-restore\fR run given a flag
 of the mirror pipeline. Exit 2. \fBEXIT STATUS\fR lists them.
@@ -638,10 +650,11 @@ sudo apt update
 .fi
 .RE
 .SH LIMITATIONS
-\fB\-\-tui\fR and \fB\-\-refresh\fR are not implemented yet: a run given one
-of them, or given the reserved \fB\-R\fR, fails as an unknown option with exit
-2. This page documents only what ships, which is why they are absent from
-\fBOPTIONS\fR and from \fBMODES\fR. Localized pages are planned for the
+\fB\-\-refresh\fR is not implemented yet: a run given it, or given the reserved
+\fB\-R\fR, fails as an unknown option with exit 2, which is why it is absent from
+\fBOPTIONS\fR. \fB\-\-tui\fR is implemented as a read-only view: it draws the
+ranked table and the footer of keys on a terminal and writes nothing, and the
+interactive flow behind it is not built yet. Localized pages are planned for the
 locales that ship a message catalog; this English page is the source of truth
 until then.
 .SH SEE ALSO

@@ -603,11 +603,11 @@ constructed environment to any child.
   [#130](https://github.com/tdslot/apt-scout/pull/130) in `5efd20c`, and `errors.md` (
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
   [#132](https://github.com/tdslot/apt-scout/pull/132) in `f1da477`).
-  The reasons moved out of those nine chapters are cited back from thirty-five requirements:
+  The reasons moved out of those nine chapters are cited back from thirty-six requirements:
   `APPLY-1`, `APPLY-3`, `APPLY-7`, `APPLY-14`, `RESTORE-1`, `OUT-2`, `OUT-5`, `OUT-6`, `OUT-7`, `OUT-8`,
   `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`, `PLAT-2`, `NFR-4`, `NFR-10`, `PIPE-1`, `PIPE-3`, `PIPE-6`, `PIPE-7`,
   `PIPE-8`, `LOC-3`, `LOC-4`, `LOC-6`, `LOC-7`, `LOC-8`, `LOC-14`, `TEST-1`, `TEST-2`, `TEST-3`, `CLI-3`,
-  `CLI-7`, `CLI-21` and `CLI-25`.
+  `CLI-7`, `CLI-21`, `CLI-23` and `CLI-25`.
   `platform.md` (the Pop!_OS rewrite in
   [ADR-0001](docs/decisions/0001-pop-os-security-suite-split.md), the codename order in
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as

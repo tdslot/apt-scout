@@ -76,7 +76,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `CLI-20` | `docs/spec/cli.md` | Every run of the mirror pipeline MUST print the ranked table, then the recommendation and its reason: host, the mirror's own country, how far `behind` it is, speed, `latency` and signature status. | implemented |
 | `CLI-21` | `docs/spec/cli.md` | A write MUST confirm once: the files it will change, the old URI and the new one, and the backup path it will create. | implemented |
 | `CLI-22` | `docs/spec/cli.md` | A non-root run without `--list` MUST print the table, the recommendation and one line, then exit 3: `sudo apt-scout` with the flags of that run repeated. | implemented |
-| `CLI-23` | `docs/spec/cli.md` | `--tui` MUST be opt-in and MUST never be chosen for the user (not implemented yet: a run given it exits 2). | planned |
+| `CLI-23` | `docs/spec/cli.md` | The TUI MUST be opt-in and MUST never be chosen for the user. | implemented |
 | `CLI-24` | `docs/spec/cli.md` | `--restore` MUST replace the source of the rewrite: the newest backup instead of the mirror pipeline. | implemented |
 | `CLI-25` | `docs/spec/cli.md` | The write MUST NOT have a step the user types. | implemented |
 | `ERR-1` | `docs/spec/errors.md` | Every error message MUST state what failed, which path/URL/value, why (the underlying OS or HTTP error, kept verbatim), and how to fix it. | implemented |

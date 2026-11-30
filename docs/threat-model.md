@@ -403,11 +403,11 @@ The plan handed from one process to a root process, which this entry used to des
 
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
-Existing: `src/tui.rs` is read only. The key match is `src/tui.rs:190-199` (`q`, `Esc`, Ctrl-C, arrows,
-`j`, `k`, everything else ignored), and the module imports no `apply`, `plan` or
-`sources` item (`src/tui.rs:1-22`). The area comes from `window_size()` (`src/tui.rs:139`) with a fixed 80x24
-fallback, so building the terminal calls no `backend.size()` and therefore never resolves `tput` through `PATH`
-(`src/tui.rs:131-146`).
+Existing: `src/tui.rs` is read only. The key match is `src/tui.rs:195-216` (`q`, `Esc`, Ctrl-C,
+arrows, `j`, `k`, a resize, everything else ignored), and the module imports no
+`apply`, `plan` or `sources` item (`src/tui.rs:7-23`). The area comes from `window_size()`
+(`src/tui.rs:142`) with a fixed 80x24 fallback, so building the terminal calls no
+`backend.size()` and therefore never resolves `tput` through `PATH` (`src/tui.rs:142-157`).
 
 What the design imposes now so D13 does not have to revisit it:
 - A keystroke is authorization for exactly one thing: the confirm step. It never carries data.

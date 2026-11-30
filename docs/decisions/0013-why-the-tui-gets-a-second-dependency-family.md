@@ -35,10 +35,10 @@ Measured on 2026-11-29 in a scratch crate with these two lines and no other depe
 - a release build of the scratch crate with the two dependencies and nothing else is 303 KB.
 
 The licences are MIT, Apache-2.0, the MIT-or-Apache disjunction, `Apache-2.0 WITH LLVM-exception`,
-`Zlib`, `Unlicense OR MIT` and `(MIT OR Apache-2.0) AND Unicode-DFS-2016`; the last is the one worth
-naming, because it is not a licence the allow-list already carried for the crate's own dependency
-family. It resolves into the lock only, not into the built graph: `cargo tree` lists neither crate
-that claims it, and the deny run above is the evidence rather than this sentence.
+`Zlib` and `(MIT OR Apache-2.0) AND Unicode-3.0` for `unicode-ident`, which reaches the build graph
+through `ratatui` -> `instability` -> `darling` -> `proc-macro2` (`cargo tree -i unicode-ident`).
+`deny.toml` already carried `Unicode-3.0` before this change, so the allow-list is unchanged rather than
+extended: that is what `cargo deny check` reporting `licenses ok` here measures.
 
 ## What does not change
 
