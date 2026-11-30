@@ -52,4 +52,4 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
   the `sudo apt-scout --tui` line.
   Every other Apply rule below holds unchanged.
-- `TUI-11` (planned) The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
+- `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.

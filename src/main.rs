@@ -1725,8 +1725,9 @@ fn table_rows<'a>(
         .collect()
 }
 
-/// One TUI row, built from what ranking produced. The only foreign text it carries is the
-/// mirror's country, so that is the one place here that needs escaping.
+/// One TUI row, built from what ranking produced. The host is mirror-controlled too, but
+/// `mirrors::validate_url` has already rejected a host with a control character, while the country
+/// comes from the list and is escaped here.
 fn tui_entry(index: usize, row: &Row, detail: Option<&Detail>) -> tui::Entry {
     tui::Entry {
         host: host_of(row.url),
@@ -2214,9 +2215,18 @@ fn run() -> Result<u8, (u8, String)> {
     );
     // The uid decides whether this run may write (docs/spec/cli.md). `require_root` is the writer's own
     // check, so the decision and the writer can never disagree about what root is.
-    // `--tui` draws on standard output, so it needs one that is a terminal: a piped or
-    // CI run keeps the plain report and its exit codes instead of a blank screen
-    // (docs/spec/cli.md CLI-7).
+    // `--list` prints the table and the planned change and never writes (CLI-8); the TUI draws the
+    // ranked table instead, so asking for both would silently drop one.
+    if args.tui && args.list {
+        return Err((
+            2,
+            String::from(
+                "--tui and --list cannot be combined: --list prints the planned change and the TUI",
+            ) + " draws the ranked table instead",
+        ));
+    }
+    // `--tui` draws on standard output, so it needs one that is a terminal: a piped or CI run keeps
+    // the plain report and its exit codes instead of a blank screen (docs/spec/cli.md CLI-7).
     if args.tui && !io::stdout().is_terminal() {
         return Err((
             2,

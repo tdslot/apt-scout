@@ -14,9 +14,10 @@ unambiguous.
 
 ## A planned flag is rejected until it exists
 
-`--refresh` and `--tui` are usage errors (exit 2) while they are unimplemented, rather than being
-accepted and ignored. Accepting one would let a run report success for something it did not do,
-and a script that passes it would keep working right up to the day the flag changed meaning.
+`--refresh` is a usage error (exit 2) while it is unimplemented, rather than being accepted and
+ignored. Accepting it would let a run report success for something it did not do, and a script that
+passes it would keep working right up to the day the flag changed meaning. `--tui` was in the same
+position until D13 gave it a meaning; it now runs the read-only TUI (`docs/spec/cli.md` `CLI-7`).
 
 ## The uid decides, not a flag
 
@@ -41,5 +42,5 @@ plan is never a file and never an argument, so no step exists that a user types:
 to hand between stages, nothing to edit in between, and no way to ask the writer to execute a plan
 it did not build.
 
-**Spec**: `docs/spec/cli.md`, `CLI-3` and `CLI-7` (a planned flag is rejected), `CLI-21` (the
-  confirmation) and `CLI-25` (one code path). **Aliases**: none.
+**Spec**: `docs/spec/cli.md`, `CLI-3` (a planned flag is rejected), `CLI-7` (the read-only TUI that
+  flag became), `CLI-21` (the confirmation) and `CLI-25` (one code path). **Aliases**: none.

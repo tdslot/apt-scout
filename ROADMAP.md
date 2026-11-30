@@ -357,6 +357,8 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   [ADR-0013](docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md). Four `TestBackend` tests and one
   subprocess case pin it. Not landed: the detail panel (TUI-3), selection and checkboxes (TUI-4, TUI-5), the
   key map beyond leaving and moving (TUI-6), the flow (TUI-7), the confirmation and the write (TUI-10).
+  TUI-11 holds: the terminal is restored on every path, and `--tui` with `--list` is refused rather than
+  dropping one of the two.
 
   Every user-facing string the TUI adds goes through the message catalog of D30a **once localization returns**; with D79
   ruling v1 English only, D13 writes English strings at the call site and D30c's whole-tree literal test moves with the

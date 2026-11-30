@@ -123,6 +123,9 @@ fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) {
 /// terminal unusable.
 struct Session {
     terminal: Terminal<CrosstermBackend<Stdout>>,
+    /// Restoring twice is harmless, but doing it once is the contract: an explicit call
+    /// and drop must not both talk to the terminal.
+    restored: bool,
 }
 
 impl Session {
@@ -143,7 +146,10 @@ impl Session {
             viewport: Viewport::Fixed(area),
         };
         match Terminal::with_options(CrosstermBackend::new(stdout), options) {
-            Ok(terminal) => Ok(Self { terminal }),
+            Ok(terminal) => Ok(Self {
+                terminal,
+                restored: false,
+            }),
             Err(error) => {
                 let _ = disable_raw_mode();
                 let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
@@ -153,6 +159,10 @@ impl Session {
     }
 
     fn restore(&mut self) {
+        if self.restored {
+            return;
+        }
+        self.restored = true;
         restore(&mut self.terminal);
     }
 }
@@ -198,6 +208,9 @@ pub fn run(entries: &[Entry]) -> io::Result<()> {
                 }
                 _ => {}
             },
+            Ok(Event::Resize(width, height)) => {
+                session.terminal.resize(Rect::new(0, 0, width, height)).ok();
+            }
             Ok(_) => {}
             Err(error) => break Err(error),
         }

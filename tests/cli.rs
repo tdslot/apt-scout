@@ -95,3 +95,30 @@ fn tui_without_a_terminal_is_a_usage_error_that_names_the_terminal() {
         "a usage error prints nothing on stdout"
     );
 }
+/// `--tui` is implemented, so it appears in the help text a run prints: a flag a person cannot
+/// discover is not implemented from their side of the terminal.
+#[test]
+fn help_names_the_two_long_only_flags() {
+    let output = run(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for flag in ["--tui", "--no-color"] {
+        assert!(
+            stdout.contains(flag),
+            "{flag} is missing from --help: {stdout}"
+        );
+    }
+}
+
+/// The TUI draws the ranked table, so it cannot also be the `--list` preview: the pair is
+/// refused rather than silently dropping one of the two.
+#[test]
+fn tui_and_list_together_are_a_usage_error() {
+    let output = run(&["--tui", "--list"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--tui and --list cannot be combined"),
+        "{stderr}"
+    );
+}

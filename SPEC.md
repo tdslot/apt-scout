@@ -157,7 +157,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `TUI-8` | `docs/spec/tui.md` | Extra steps MUST appear only when the user must be informed or decide: selection has warnings (e.g. only http, lag near `MAX_LAG`, different country), a custom mirror failed its probe, no fresh mirror found, the write failed (show the reason and the state of the backup, which is untouched). | planned |
 | `TUI-9` | `docs/spec/tui.md` | Every dialog MUST show its available keys in a footer bar. | planned |
 | `TUI-10` | `docs/spec/tui.md` | Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints the `sudo apt-scout --tui` line. | planned |
-| `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | planned |
+| `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | implemented |
 
 A row that claims `implemented` is a claim about shipped code, and `ROADMAP.md`
 records the pull request, and the evidence behind each line is archived under `docs/history/`;

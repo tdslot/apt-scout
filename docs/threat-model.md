@@ -60,10 +60,10 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    `--verbose`/`-v`, `--no-color`, `--version`/`-V`, `--country`/`-c <CC>`, `--top`/`-t <N>` and `-h`/`--help`
    (`src/main.rs:59`), never bundles short flags so `-lyc NO` is an unknown option, and rejects everything else, the
    reserved `-R` among them; `--list` prints the change a write would make and returns 0, `--yes` becomes
-   `Write { confirm: false }` and a restore becomes `Mode::Restore` (`src/main.rs:265`), and the two absent flags are
-   unknown options and exit 2.
+   `Write { confirm: false }` and a restore becomes `Mode::Restore` (`src/main.rs:265`), and the one absent flag is an
+   unknown option and exits 2.
    `--verbose` adds per-mirror detail and the full rejection reasons and reaches no decision.
-   `--no-color` is the one implemented flag without a short form, so `-N` is an unknown option too, and a run given it
+   `--no-color` and `--tui` are the two implemented flags without a short form, so `-N` is an unknown option too, and a run given it
    prints no escape sequence and decides nothing else (docs/spec/output.md, D42).
    A restore may not carry a mirror flag: `--country`, `--any`, `--top`, `--https-only`, `--list` and `--no-geo` with
    it are a usage error (exit 2) that names the typed flag and is refused in the parser, before any backup is opened
@@ -403,9 +403,11 @@ The plan handed from one process to a root process, which this entry used to des
 
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
-Existing: `src/tui.rs` is read only — it matches `q`, `Esc`, the arrows, `j` and `k`, ignores
-every other event including a paste, and imports nothing from `apply`, `plan` or `sources`. Its own size query
-comes from an ioctl with a fixed fallback, so building the terminal never resolves `tput` through `PATH`.
+Existing: `src/tui.rs` is read only. The key match is `src/tui.rs:190-199` (`q`, `Esc`, Ctrl-C, arrows,
+`j`, `k`, everything else ignored), and the module imports no `apply`, `plan` or
+`sources` item (`src/tui.rs:1-22`). The area comes from `window_size()` (`src/tui.rs:139`) with a fixed 80x24
+fallback, so building the terminal calls no `backend.size()` and therefore never resolves `tput` through `PATH`
+(`src/tui.rs:131-146`).
 
 What the design imposes now so D13 does not have to revisit it:
 - A keystroke is authorization for exactly one thing: the confirm step. It never carries data.
