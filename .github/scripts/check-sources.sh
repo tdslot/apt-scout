@@ -57,7 +57,10 @@ geo "cloudflare trace" https://www.cloudflare.com/cdn-cgi/trace "sed -n 's/^loc=
 
 # AS sources: Team Cymru DNS and RIPEstat for a known address.
 if command -v dig >/dev/null; then
-  as=$(dig +short TXT 8.8.8.8.origin.asn.cymru.com 2>/dev/null | tr -d '"' | cut -d' ' -f1)
+  # The first line that is not a `;;` zone-file comment, then its first field: a record served with a
+  # comment line used to be read as the AS number itself (issue #151).
+  as=$(dig +short TXT 8.8.8.8.origin.asn.cymru.com 2>/dev/null | tr -d '"' |
+    awk 'NF && !/^;;/ { print $1; exit }')
   [ "$as" = "15169" ] && ok "team cymru DNS (AS$as)" || bad "team cymru" "unexpected answer '$as'"
 else
   echo "SKIP team cymru (dig not installed)"

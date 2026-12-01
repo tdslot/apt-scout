@@ -171,8 +171,17 @@ pub fn parse_answer(r: &[u8], id: u16, expected_name: &str) -> Result<String, Dn
 }
 
 /// The AS number from a Cymru answer: `64496 | 203.0.113.0/24 | NO | ripencc | 2010-01-01`.
+///
+/// A TXT record may carry DNS zone-file comment lines before the record, and Team Cymru has served
+/// a leading `;;` (one weekly contract check failed on exactly that, issue #151). A comment is
+/// not an answer, so the first line that is not one is the one that is read; the AS number is then
+/// the first field, as before.
 pub fn asn_from_txt(txt: &str) -> Option<String> {
-    normalize_asn(txt.split('|').next()?.trim())
+    let record = txt
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with(";;"))?;
+    normalize_asn(record.split('|').next()?.trim())
 }
 
 /// `AS64496` -> `64496.asn.cymru.com.`, the query that names the AS holder (`docs/spec/pipeline.md` step 2: AS data
@@ -323,6 +332,21 @@ mod tests {
             txt
         );
         assert_eq!(asn_from_txt(txt), Some("AS64496".into()));
+    }
+
+    /// Issue #151: a record that arrives with a zone-file comment line before the answer.
+    #[test]
+    fn a_comment_line_before_the_answer_is_not_the_as_number() {
+        for txt in [
+            ";;\n15169 | 8.8.8.0/24 | US | arin | 2023-12-28",
+            ";; a note\n15169 | 8.8.8.0/24 | US | arin | 2023-12-28",
+            "\n\n;;\n\n15169",
+        ] {
+            assert_eq!(asn_from_txt(txt), Some("AS15169".into()), "{txt:?}");
+        }
+        // A record that is nothing but comments has no AS number, and says so.
+        assert_eq!(asn_from_txt(";;\n;;"), None);
+        assert_eq!(asn_from_txt(""), None);
     }
 
     #[test]

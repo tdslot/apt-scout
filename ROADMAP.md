@@ -640,6 +640,11 @@ constructed environment to any child.
   and pin it next to `the_verbose_rejection_line_escapes_the_reason_it_quotes`. [SPEC: docs/spec/output.md,
   docs/spec/non-functional.md]
 
+- [ ] **D94 — OPEN, from issue [#151](https://github.com/tdslot/apt-scout/issues/151).** A Team Cymru TXT answer may
+  arrive with DNS zone-file comment lines before the record, and both readers took the first field of the first line,
+  so `;;` became the AS number. The answer parser now reads the first line that is not a comment and the check script
+  does the same in `awk`; the parser test pins the comment case and fails without it. [SPEC: docs/spec/pipeline.md]
+
 ## Change log
 
 Historical log: [docs/history/change-log.md](docs/history/change-log.md).
