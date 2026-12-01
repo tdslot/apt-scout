@@ -356,12 +356,14 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   flag when standard output is a terminal and is a usage error (exit 2) naming the terminal requirement when it is
   not; the dependency decision is
   [ADR-0013](docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md). Unit tests, the `--tui` cases in
-  `tests/cli.rs` (the terminal gate, the `--list` refusal, the help line) and one control-character test on the facts
-  pin it ([#149](https://github.com/tdslot/apt-scout/pull/149),
-  [#152](https://github.com/tdslot/apt-scout/pull/152)). The panel and the report share `detail_facts`, so a mirror
-  reads the same way in both. Not landed: rejected rows and their reasons (TUI-4), selection and checkboxes
-  (TUI-5), the key map beyond leaving and moving (TUI-6), the flow (TUI-7), the confirmation and the write
-  (TUI-10).
+  `tests/cli.rs` (the terminal gate, the `--list` refusal, the help line) and three control-character tests on the
+  facts pin it ([#149](https://github.com/tdslot/apt-scout/pull/149),
+  [#152](https://github.com/tdslot/apt-scout/pull/152), [#154](https://github.com/tdslot/apt-scout/pull/154)).
+  The panel and the report share `detail_facts`, so a mirror reads the same way in both; the selection is a set of
+  URLs, so a refused row cannot move a checkbox onto another mirror. Landed for TUI-4 and TUI-5: the recommended
+  row is pre-checked and badged, `Space` toggles, refused rows are dimmed with their reason and cannot be checked,
+  and the panel states `primary` and the alternatives. Not landed: the rest of the key map (TUI-6), the flow
+  (TUI-7), the plan's alternative lines and the write (TUI-10).
   TUI-11 holds: the terminal is restored on every path, and `--tui` with `--list` is refused rather than
   dropping one of the two.
 
