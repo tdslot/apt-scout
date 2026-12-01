@@ -118,14 +118,14 @@ Colour is display-only and terminal-only: it appears when stdout is a terminal a
 | `-r` | `--restore` | Put the newest backup back instead of applying a mirror. Root is needed for the read and the write, and a mirror flag with it is a usage error. |
 | `-v` | `--verbose` | The proof behind every row, and the full text of every rejection reason. |
 | | `--no-color` | No colour, whatever the terminal is. One of the two flags without a short form; `--tui` is the other. |
-| | `--tui` | Draw the ranked table on the terminal, read only; needs a terminal on stdout. |
+| | `--tui` | Draw the ranked table and the highlighted mirror's detail on the terminal, read only; needs a terminal on stdout. |
 | `-h` | `--help` | The built-in summary of the flags, the table and the exit codes. |
 | `-V` | `--version` | The version of this build, as the one line `apt-scout <version>`, and nothing else. |
 
 `--version` and `--help` answer while the arguments are read: before the distribution is detected, before any file is opened and before any request is made, whatever the uid. Whichever of the two a command line meets first answers it, and a usage error before them still exits 2.
 
 Short flags are never bundled: `-lyc NO` is an unknown option. `-r` is `--restore`'s short form. `-R` stays reserved for `--refresh`, and `--refresh` is not implemented: a run given it is rejected as an unknown option, which is exit 2,
-while `--tui` draws the ranked table on a terminal and changes nothing.
+while `--tui` draws the ranked table and the highlighted mirror's detail on a terminal and changes nothing.
 
 ## Modes and exit codes
 

@@ -113,9 +113,11 @@ When the user requests a durable behavior change, record it here or in the relev
   into the binary so the escaping is proven end to end without a network and without an environment read.
 - `build.rs`: declares that cfg to rustc so a stable toolchain accepts `cfg(apt_scout_write_harness)` in `src/`. It builds nothing else.
 - `src/geo.rs`: optional server country and AS from third-party sources, every failure leaving the answer unknown and the run continuing; parsers pure, tested on anonymised fixtures, answers validated. `src/cymru.rs`: Team Cymru IP-to-ASN lookup over plain DNS TXT (packet builder and answer parser pure and tested; only `lookup` touches the network). `src/sources.rs`: read-only apt source inventory and parsers (legacy and deb822, symlinks refused); `rewrite_source` returns a byte-preserving rewrite plan and performs no filesystem IO
-- `src/tui.rs`: the read-only TUI so far: a ratatui table of the ranked rows, a footer of keys, and a
-  session guard that restores the terminal on every exit path and on a panic. It draws what ranking
-  produced and writes nothing; the detail panel, the checkboxes and the confirmation are still absent.
+- `src/tui.rs`: the read-only TUI so far: a ratatui table of the ranked rows, a detail panel for the
+  highlighted mirror laid out from the same `DetailFacts` the plain report's `Detail` section prints, a
+  footer of keys, and a session guard that restores the terminal on every exit path and on a panic.
+  It draws what the run already read and writes nothing; the checkboxes, the rejected rows and the
+  confirmation are still absent. A fact too long for the panel is ellipsized, never clipped.
 - `src/digest.rs`: std-only SHA-256 and lowercase hex (pure, no IO). It describes a backup file by content for the manifest, and from D9b the writer compares bytes directly; no hash ever authorizes a write
 - `src/plan.rs`: the closed target enumeration and the `Plan`/`PlannedWrite` validation every write passes. A target can only be `sources.list` or a validated entry under `sources.list.d`, so no path comes from input; the plan carries the selected mirror, its verified proof and each write's bytes with the digest that binds them
 - `src/manifest.rs`: `render` and `parse` for the backup manifest. `parse` is the format's definition, fails closed on anything `render` would not have written — order, counts, size caps, root ownership — and nothing here touches a disk

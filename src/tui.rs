@@ -19,8 +19,11 @@ use ratatui::crossterm::terminal::{
 use ratatui::crossterm::terminal::{WindowSize, window_size};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::text::Line;
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
+
+use crate::DetailFacts;
 
 /// One mirror as the TUI shows it: a copy of what ranking produced, not a second source of truth.
 pub struct Entry {
@@ -87,9 +90,35 @@ fn rows(entries: &[Entry]) -> Vec<Row<'static>> {
         .collect()
 }
 
-/// Draw one frame. Separate from [`run`] so a `TestBackend` can render it without a terminal.
-pub fn draw(frame: &mut Frame, entries: &[Entry], selected: Option<usize>) {
-    let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(frame.area());
+/// One frame: the ranked table, the detail panel of the highlighted mirror, and the footer of keys.
+/// Separate from [`run`] so a `TestBackend` can render it without a terminal.
+pub fn draw(
+    frame: &mut Frame,
+    entries: &[Entry],
+    selected: Option<usize>,
+    facts: &[DetailFacts],
+    list_source: &str,
+) {
+    let area = frame.area();
+    // The panel's own width, minus the two border cells, is what a fact has to fit in.
+    let inner = usize::from(area.width.saturating_sub(2));
+    let chosen = selected.filter(|index| *index < entries.len());
+    let lines = panel_lines(
+        chosen.and_then(|index| entries.get(index)),
+        chosen.and_then(|index| facts.get(index)),
+        list_source,
+        inner,
+    );
+    // The panel keeps at most half the screen: a small terminal must still show a table.
+    let panel_height = (lines.len() as u16 + 2)
+        .min(area.height / 2)
+        .min(area.height.saturating_sub(4));
+    let areas = Layout::vertical([
+        Constraint::Min(3),
+        Constraint::Length(panel_height),
+        Constraint::Length(1),
+    ])
+    .split(area);
     let widths = [
         Constraint::Length(3),
         Constraint::Length(4),
@@ -106,7 +135,77 @@ pub fn draw(frame: &mut Frame, entries: &[Entry], selected: Option<usize>) {
     let mut state = TableState::default();
     state.select(selected);
     frame.render_stateful_widget(table, areas[0], &mut state);
-    frame.render_widget(Paragraph::new(FOOTER), areas[1]);
+    let body: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    frame.render_widget(
+        Paragraph::new(body).block(Block::bordered().title(" Detail ")),
+        areas[1],
+    );
+    frame.render_widget(Paragraph::new(FOOTER), areas[2]);
+}
+
+/// Cut `text` to `width` characters, marking the cut with an ellipsis. A panel that clipped
+/// silently would drop exactly the information the panel exists to show (docs/spec/tui.md, TUI-3).
+fn clip(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if text.chars().count() <= width {
+        return text.to_string();
+    }
+    let keep = text.chars().take(width - 1).collect::<String>();
+    format!("{keep}…")
+}
+
+/// The scheme a URL was written with, or `?` when it has none.
+fn scheme_of(url: &str) -> &str {
+    url.split_once("://").map_or("?", |(scheme, _)| scheme)
+}
+
+/// The detail panel's lines, one fact per line so nothing is hidden behind a column width.
+/// `mirrors:` is a fact about the list, not the mirror, so it is stated once (`docs/spec/tui.md`, TUI-3).
+fn panel_lines(
+    entry: Option<&Entry>,
+    facts: Option<&DetailFacts>,
+    list_source: &str,
+    width: usize,
+) -> Vec<String> {
+    let mut out = vec![clip(&format!("mirrors: {list_source}"), width)];
+    let (Some(entry), Some(facts)) = (entry, facts) else {
+        out.push(clip("no mirror to show", width));
+        return out;
+    };
+    out.push(clip(&facts.url, width));
+    let same = if facts.same_as {
+        " (same as server)"
+    } else {
+        ""
+    };
+    out.push(clip(
+        &format!(
+            "country: {}  ip: {}  as: {}{same}",
+            facts.place, facts.ip, facts.as_label
+        ),
+        width,
+    ));
+    // The column and the panel use one word for one value: the table's `latency` is the time to
+    // first byte (docs/spec/pipeline.md step 7), and the panel does not rename it.
+    out.push(clip(
+        &format!(
+            "scheme: {}  latency: {} ms  throughput: {}",
+            scheme_of(&facts.url),
+            entry.latency_ms,
+            throughput_cell(entry.throughput_bps)
+        ),
+        width,
+    ));
+    out.push(clip(&format!("-updates: {}", facts.updates_text), width));
+    out.push(clip(&format!("-security: {}", facts.security_text), width));
+    out.push(clip(&format!("signature: {}", facts.signature_text), width));
+    if let Some(host) = &facts.redirect {
+        out.push(clip(&format!("redirects to {host}"), width));
+    }
+    out.push(clip("status: accepted", width));
+    out
 }
 
 fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) {
@@ -188,7 +287,7 @@ impl Drop for Session {
 
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a read
 /// or draw error, and a panic (the hook restores before it chains to the previous one).
-pub fn run(entries: &[Entry]) -> io::Result<()> {
+pub fn run(entries: &[Entry], facts: &[DetailFacts], list_source: &str) -> io::Result<()> {
     let mut session = Session::start()?;
     let hooks = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -201,7 +300,7 @@ pub fn run(entries: &[Entry]) -> io::Result<()> {
     let outcome = loop {
         if let Err(error) = session
             .terminal
-            .draw(|frame| draw(frame, entries, selected))
+            .draw(|frame| draw(frame, entries, selected, facts, list_source))
         {
             break Err(error);
         }
@@ -234,7 +333,8 @@ pub fn run(entries: &[Entry]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, FALLBACK_AREA, area_of, draw};
+    use super::{Entry, FALLBACK_AREA, area_of, clip, draw, scheme_of};
+    use crate::DetailFacts;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::terminal::WindowSize;
@@ -262,11 +362,51 @@ mod tests {
         ]
     }
 
-    fn render(entries: &[Entry], selected: Option<usize>) -> String {
-        let backend = TestBackend::new(92, 8);
+    /// One detail fact set per entry, so the panel and the table describe the same mirror.
+    fn facts() -> Vec<DetailFacts> {
+        vec![
+            DetailFacts {
+                url: String::from("http://mirror.example/ubuntu/"),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.7"),
+                as_label: String::from("12929 (Telia)"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 5m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: Some(String::from("mirror.example.net")),
+                same_as: true,
+            },
+            DetailFacts {
+                url: String::from("https://slow.example/ubuntu/"),
+                place: String::from("Germany"),
+                ip: String::from("198.51.100.9"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:34 UTC, -1m lag"),
+                security_text: String::from("2026-11-12 08:30 UTC, 1m lag"),
+                signature_text: String::from("unverified (no signature)"),
+                redirect: None,
+                same_as: false,
+            },
+        ]
+    }
+
+    const LIST: &str = "https://launchpad.net/ubuntu/+archivemirrors";
+
+    fn render(entries: &[Entry], facts: &[DetailFacts], selected: Option<usize>) -> String {
+        render_at(entries, facts, selected, 92, 24)
+    }
+
+    fn render_at(
+        entries: &[Entry],
+        facts: &[DetailFacts],
+        selected: Option<usize>,
+        width: u16,
+        height: u16,
+    ) -> String {
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, entries, selected))
+            .draw(|frame| draw(frame, entries, selected, facts, LIST))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -295,7 +435,7 @@ mod tests {
     }
     #[test]
     fn the_table_shows_each_mirror_with_its_measurements() {
-        let text = render(&entries(), Some(0));
+        let text = render(&entries(), &facts(), Some(0));
         assert!(text.contains("mirror.example"), "{text}");
         assert!(text.contains("slow.example"), "{text}");
         assert!(text.contains("21 ms"), "{text}");
@@ -309,7 +449,7 @@ mod tests {
 
     #[test]
     fn the_recommended_mirror_is_checked_and_an_unverified_one_is_marked() {
-        let text = render(&entries(), Some(0));
+        let text = render(&entries(), &facts(), Some(0));
         assert!(text.contains("[x]"), "{text}");
         assert!(text.contains("[ ]"), "{text}");
         assert!(text.contains("slow.example ?"), "{text}");
@@ -317,15 +457,73 @@ mod tests {
 
     #[test]
     fn the_footer_says_how_to_leave_and_that_the_run_is_read_only() {
-        let text = render(&entries(), None);
+        let text = render(&entries(), &facts(), None);
         assert!(text.contains("q / Esc quit"), "{text}");
         assert!(text.contains("read only"), "{text}");
     }
 
     #[test]
     fn an_empty_ranking_still_draws_its_header_and_footer() {
-        let text = render(&[], None);
+        let text = render(&[], &[], None);
         assert!(text.contains("host"), "{text}");
         assert!(text.contains("q / Esc quit"), "{text}");
+    }
+
+    #[test]
+    fn clip_marks_what_it_cut() {
+        assert_eq!(clip("abcdef", 6), "abcdef");
+        assert_eq!(clip("abcdef", 3), "ab…");
+        assert_eq!(clip("abcdef", 0), "");
+    }
+
+    #[test]
+    fn the_scheme_comes_from_the_url() {
+        assert_eq!(scheme_of("https://a.example/ubuntu/"), "https");
+        assert_eq!(scheme_of("nonsense"), "?");
+    }
+
+    #[test]
+    fn the_panel_shows_the_facts_of_the_highlighted_mirror() {
+        let text = render(&entries(), &facts(), Some(0));
+        assert!(
+            text.contains("mirrors: https://launchpad.net/ubuntu/+archivemirrors"),
+            "{text}"
+        );
+        assert!(
+            text.contains("country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)"),
+            "{text}"
+        );
+        assert!(text.contains("scheme: http  latency: 21 ms"), "{text}");
+        assert!(
+            text.contains("-updates: 2026-11-12 08:29 UTC, 5m lag"),
+            "{text}"
+        );
+        assert!(text.contains("-security: no InRelease"), "{text}");
+        assert!(text.contains("signature: verified"), "{text}");
+        assert!(text.contains("redirects to mirror.example.net"), "{text}");
+        assert!(text.contains("status: accepted"), "{text}");
+    }
+
+    #[test]
+    fn the_panel_follows_the_highlight() {
+        let text = render(&entries(), &facts(), Some(1));
+        assert!(text.contains("country: Germany"), "{text}");
+        assert!(text.contains("signature: unverified"), "{text}");
+        assert!(!text.contains("redirects to"), "{text}");
+    }
+
+    #[test]
+    fn a_narrow_terminal_ellipsizes_the_panel_instead_of_clipping_it() {
+        // 60 columns, and a country name that cannot fit: the panel must show where it cut,
+        // because a silently clipped fact is the one thing TUI-3 exists to prevent.
+        let mut facts = facts();
+        facts[0].place = "X".repeat(80);
+        let text = render_at(&entries(), &facts, Some(0), 60, 24);
+        assert!(text.contains("country: XXX"), "{text}");
+        assert!(
+            text.lines()
+                .any(|line| line.contains("country:") && line.contains("…│")),
+            "the cut is not visible: {text}"
+        );
     }
 }
