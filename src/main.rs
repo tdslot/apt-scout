@@ -7184,6 +7184,58 @@ mod tests {
         );
     }
 
+    /// A fact string reaches the panel with every control character replaced, at the one place that
+    /// builds it. A later renderer cannot forget what it never had to do (`docs/threat-model.md`, A10).
+    #[test]
+    fn detail_facts_replaces_a_control_character_in_every_field_it_carries() {
+        let ok = verify::SignatureStatus::verified_for_test();
+        let rows = [row(
+            "http://a.example/\u{1b}[31mubuntu",
+            0,
+            &ok,
+            Some("same"),
+        )];
+        let mut resolved = std::collections::HashMap::new();
+        resolved.insert(
+            "http://a.example/\u{1b}[31mubuntu".to_string(),
+            ResolvedAs {
+                ip: "192.0.2.10".parse().expect("a fixture address"),
+                asn: "AS12929".to_string(),
+                name: Some("EX\u{1b}[2JAMPLE".to_string()),
+            },
+        );
+        let mut details = std::collections::HashMap::new();
+        details.insert(
+            "http://a.example/\u{1b}[31mubuntu".to_string(),
+            Detail {
+                country: "Uni\u{1b}[1mted".to_string(),
+                security_date: Some(0),
+                security_lag: Some(0),
+                redirected_to: Some("mirror\u{1b}[0m2.example".to_string()),
+            },
+        );
+        let facts = detail_facts(
+            &rows[0],
+            details.get(rows[0].url),
+            resolved.get(rows[0].url),
+        );
+        for value in [
+            &facts.url,
+            &facts.place,
+            &facts.as_label,
+            facts.redirect.as_ref().expect("a fixture redirect"),
+        ] {
+            assert!(
+                !value.chars().any(char::is_control),
+                "a control character survived: {value}"
+            );
+            assert!(
+                value.contains("\\x1b"),
+                "the replacement is invisible: {value}"
+            );
+        }
+    }
+
     /// `--verbose` detail: country, address, AS holder, both pocket dates with their lag, and the
     /// signature status. Unknown answers stay visible as unknown instead of disappearing.
     #[test]
