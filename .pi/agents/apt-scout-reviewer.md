@@ -59,6 +59,31 @@ Never chain with `&&`. If a check cannot run (no network, missing toolchain), sa
 - If a command hits its bound, that is a result to report — do not retry it with a larger timeout.
 - One long command at a time. Do not start a second while the first is still open.
 - A command still open after its bound must be cancelled, not awaited.
+## When to stop
+
+A review that never answers is worse than a review that answers partially: the lead cannot merge on silence, so a
+silent run costs a full timeout and changes nothing. This section is the stop condition.
+
+- **The brief is a command list.** When the lead names the commands, run those and answer. When it names an area
+  instead, choose the smallest set of commands that can settle it, write the set down, and run it.
+- **A hard cap of 12 tool calls.** At the twelfth, stop calling tools and answer from what you have, marking
+  anything you did not settle as `not reached`. Use the calls on the diff, not on orientation.
+- **Never read a file in full to find one thing.** `rg -n -A8 '<anchor>' <file>` or `sed -n 'A,Bp' <file>`.
+  `src/main.rs` alone is over 9 000 lines; reading it whole to settle one question spends the budget on
+  orientation.
+- **No clones, no copies, no worktrees, no `cargo` beyond the gates the lead asks for.** The diff is in the
+  worktree you were given.
+- **Answer as soon as the verdict is decidable.** Every further command after that point risks the timeout that
+  costs the answer you already had.
+- **A resumed run answers immediately.** If the lead resumes you with "answer now", that means you already have
+  what you need: reply with the verdict line and one line per question, and run nothing.
+
+### A delta review is two commands
+
+When the head moved but the change is confined to `docs/`, `ROADMAP.md` or `SPEC.md`, the previous verdict stands
+unless the delta undercuts it. Review `git diff <reviewed-sha> HEAD` and nothing else — not the full diff again —
+and say which of the earlier findings, if any, the delta answers. A delta that touches `src/`, `tests/`, `Cargo.*`
+or a workflow file is not a delta: review it whole.
 ## Reporting
 
 Label every finding P0 (build broken, data loss, a false claim, a security defect), P1 (a real defect or a stated rule violated), or P2 (worth fixing later). Cite `file:line`, quote the code, and say what would go wrong. State the `HEAD` SHA you reviewed (`git rev-parse HEAD`) and give each result with the command that produced it, so the lead can compare the SHA with `git rev-parse HEAD` instead of trusting a memory. Do not invent findings to look thorough; "I found nothing here and this is what I checked" is a valid result. State plainly what you did not reach.

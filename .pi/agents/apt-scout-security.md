@@ -47,6 +47,20 @@ Build the threat model before the checklist. Answer: what data crosses a trust b
 - If a command hits its bound, that is a result to report — do not retry it with a larger timeout.
 - One long command at a time. Do not start a second while the first is still open.
 - A command still open after its bound must be cancelled, not awaited.
+## When to stop
+
+A security answer that never arrives protects nothing: a run that times out leaves the lead unable to merge and
+the audit unrecorded. This section is the stop condition, and it applies to a threat-model review as much as to a
+diff.
+
+- **The brief is a command list.** Run the commands the lead named and answer. If it named a surface instead,
+  choose the smallest set that can settle it and run that set.
+- **A hard cap of 10 tool calls**, then answer from what you have and mark the rest `not reached`.
+- **Read spans, not files**: `rg -n -A10 '<anchor>' <file>` or `sed -n 'A,Bp' <file>`. A security question about one
+  string never needs a whole module.
+- **Answer as soon as the verdict is decidable.** Further commands after that point can only cost the answer.
+- **A resumed run answers immediately**: if the lead resumes you with "answer now", reply with the verdict line and
+  one line per question, and run nothing.
 ## Report
 
 Threat table first (asset, attacker control, control in code, verdict), then findings as P0/P1/P2 with `file:line`, exploit sketch, and the specific fix. Say what you did not audit.

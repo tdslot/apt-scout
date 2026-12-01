@@ -15,6 +15,9 @@ Local contracts for the `apt-scout` delivery team: `apt-scout-lead`, `apt-scout-
 - The model is a machine-level rule, not a project rule: the global `~/.pi/agent/AGENTS.md` names the model this computer uses and requires it to be passed with `model:` on every `subagent(...)` call. Do not pin `model:` in these agent files — children inherit the caller's model and the project stays portable.
 - `apt-scout-reviewer` and `apt-scout-security` are read-only by convention: no file writes, commits, pushes, merges, or branch and worktree mutation. The lead verifies it — clean worktree, `HEAD` unchanged since the gates — because the runtime does not enforce it.
 - One writer per worktree: `apt-scout-coder` is the only agent that writes `src/`, `tests/`, `scripts/`, `Cargo.*`.
+- Both read-only agents carry a stop condition: a tool-call cap, a span-not-file rule, and an instruction to answer
+  partially (`not reached`) rather than not at all, and to answer immediately when the lead resumes them. A review
+  that never answers cannot gate a merge, so silence is the one outcome that is always a failure.
 
 ## Child DOX Index
 
