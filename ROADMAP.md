@@ -351,12 +351,17 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
 - [ ] **D13 — READY; the read-only half is merged as [#149](https://github.com/tdslot/apt-scout/pull/149) in `e99f9a0`.** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
   cancellation, write result, and terminal restoration.
   As root, confirm validates and writes; as non-root, confirm prints `sudo apt-scout --tui`.
-  Landed: `src/tui.rs` draws the ranked table and a footer of keys with ratatui, restores the terminal on the
-  ordinary path and on a panic, and writes nothing; `--tui` accepts the flag when standard output is a terminal and
-  is a usage error (exit 2) naming the terminal requirement when it is not; the dependency decision is
-  [ADR-0013](docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md). Four `TestBackend` tests and one
-  subprocess case pin it. Not landed: the detail panel (TUI-3), selection and checkboxes (TUI-4, TUI-5), the
-  key map beyond leaving and moving (TUI-6), the flow (TUI-7), the confirmation and the write (TUI-10).
+  Landed: `src/tui.rs` draws the ranked table, the detail panel of the highlighted mirror and a footer of keys
+  with ratatui, restores the terminal on the ordinary path and on a panic, and writes nothing; `--tui` accepts the
+  flag when standard output is a terminal and is a usage error (exit 2) naming the terminal requirement when it is
+  not; the dependency decision is
+  [ADR-0013](docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md). Unit tests, the `--tui` cases in
+  `tests/cli.rs` (the terminal gate, the `--list` refusal, the help line) and one control-character test on the facts
+  pin it ([#149](https://github.com/tdslot/apt-scout/pull/149),
+  [#152](https://github.com/tdslot/apt-scout/pull/152)). The panel and the report share `detail_facts`, so a mirror
+  reads the same way in both. Not landed: rejected rows and their reasons (TUI-4), selection and checkboxes
+  (TUI-5), the key map beyond leaving and moving (TUI-6), the flow (TUI-7), the confirmation and the write
+  (TUI-10).
   TUI-11 holds: the terminal is restored on every path, and `--tui` with `--list` is refused rather than
   dropping one of the two.
 
