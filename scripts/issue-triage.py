@@ -23,6 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ROADMAP = ROOT / "ROADMAP.md"
 
+# The largest list gh is asked for. Asking for a page and then trusting a full page is how a check
+# silently stops looking, so a list of this size is reported as a check that could not run.
+LIMIT = 100
+
 
 def open_issues(argv):
     """The open issues, from gh or from a saved dump. Raises SystemExit(2) when neither works."""
@@ -35,7 +39,7 @@ def open_issues(argv):
             raise SystemExit(2)
     try:
         done = subprocess.run(
-            ["gh", "issue", "list", "--state", "open", "--limit", "100", "--json", "number,title"],
+            ["gh", "issue", "list", "--state", "open", "--limit", str(LIMIT), "--json", "number,title"],
             capture_output=True,
             text=True,
             check=True,
@@ -71,9 +75,9 @@ def main(argv):
     if not isinstance(issues, list):
         print("issue-triage: the issue list is not a list; a check that cannot run is a failure", file=sys.stderr)
         return 2
-    if len(issues) >= 100:
+    if len(issues) >= LIMIT:
         print(
-            "issue-triage: 100 issues came back, so the list may be capped; raise --limit before trusting it",
+            f"issue-triage: {LIMIT} issues came back, so the list may be capped; raise LIMIT before trusting it",
             file=sys.stderr,
         )
         return 2
