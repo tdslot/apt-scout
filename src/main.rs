@@ -1725,6 +1725,19 @@ fn table_rows<'a>(
         .collect()
 }
 
+/// The refused mirrors as the TUI shows them: escaped where the strings come from the probe, so
+/// the renderer cannot forget (docs/threat-model.md, A10).
+fn tui_rejected(rejected: &[Rejected]) -> Vec<tui::RejectedRow> {
+    rejected
+        .iter()
+        .map(|rejected| tui::RejectedRow {
+            host: escape::control_free(&rejected.host),
+            kind: escape::control_free(&rejected.kind.label()),
+            why: escape::control_free(&rejected.why),
+        })
+        .collect()
+}
+
 /// One TUI row, built from what ranking produced. The host is mirror-controlled too, but
 /// `mirrors::validate_url` has already rejected a host with a control character, while the country
 /// comes from the list and is escaped here.
@@ -2601,8 +2614,16 @@ fn run() -> Result<u8, (u8, String)> {
                 )
             })
             .collect();
+        // The refused mirrors join the table after the ranked ones: TUI-4 shows them dimmed
+        // with the reason, and they are not checkable.
+        let refused = tui_rejected(&rejected);
         progress.finish(ranked.len(), rejected.len());
-        return tui::run(&entries, &facts, list_source)
+        let model = tui::Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &refused,
+        };
+        return tui::run(&model, list_source)
             .map(|()| 0)
             .map_err(|e| (1, e.to_string()));
     }
@@ -8899,12 +8920,31 @@ mod tests {
         assert_no_control(&lines);
     }
 
+    /// The TUI's refused rows carry a host, a short kind and a full reason, all from the probe:
+    /// the renderer must be able to trust every one of them.
+    #[test]
+    fn the_tui_rejected_rows_escape_the_host_the_kind_and_the_reason() {
+        let rejected = vec![Rejected {
+            host: "m.example\u{1b}[2J".to_string(),
+            kind: Reject::Other("no\u{9b}2J".to_string()),
+            why: "unsupported\u{1b} redirect".to_string(),
+        }];
+        let rows = tui_rejected(&rejected);
+        for value in [&rows[0].host, &rows[0].kind, &rows[0].why] {
+            assert!(
+                !value.chars().any(char::is_control),
+                "a control character survived: {value}"
+            );
+        }
+        assert!(rows[0].kind.contains("\\x9b"), "kind: {}", rows[0].kind);
+    }
+
     /// Every `escape::control_free` call site in this file, counted.
     ///
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 37;
+    const ESCAPE_SITES: usize = 40;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
@@ -8924,6 +8964,7 @@ mod tests {
         "the_as_note_escapes_the_reason_it_quotes",
         "the_planned_diff_escapes_the_bytes_and_both_uris_it_prints",
         "the_as_lookup_note_reference_warning_and_nothing_to_change_line_escape",
+        "the_tui_rejected_rows_escape_the_host_the_kind_and_the_reason",
     ];
 
     #[test]

@@ -4,6 +4,7 @@
 //! ranked, and this module only shows them. The confirmation and the write are TUI-10's, and they
 //! reach the writer through the same plan the default run builds.
 
+use std::collections::BTreeSet;
 use std::io::{self, Stdout};
 
 use ratatui::TerminalOptions;
@@ -45,7 +46,8 @@ const HEADERS: [&str; 7] = [
     "throughput",
     "lag",
 ];
-const FOOTER: &str = "q / Esc quit  ·  ↑ ↓ move  ·  read only: this run changes nothing";
+const FOOTER: &str =
+    "q / Esc quit  ·  ↑ ↓ move  ·  Space toggle  ·  read only: this run changes nothing";
 
 fn lag_cell(secs: i64) -> String {
     if secs < 0 {
@@ -66,49 +68,166 @@ fn throughput_cell(bps: u64) -> String {
     format!("{:.1} MB/s", bps as f64 / 1_000_000.0)
 }
 
-fn rows(entries: &[Entry]) -> Vec<Row<'static>> {
-    entries
+/// A mirror the probe refused: no rank, no measurements, and the reason it is missing.
+pub struct RejectedRow {
+    /// The mirror's host, escaped.
+    pub host: String,
+    /// The short group its failure fell into.
+    pub kind: String,
+    /// The full reason, escaped.
+    pub why: String,
+}
+
+/// Everything one frame draws, borrowed from the run that produced it.
+pub struct Model<'a> {
+    pub entries: &'a [Entry],
+    pub facts: &'a [DetailFacts],
+    pub rejected: &'a [RejectedRow],
+}
+
+impl Model<'_> {
+    /// Accepted mirrors first, in rank order, then the refused ones.
+    fn len(&self) -> usize {
+        self.entries.len() + self.rejected.len()
+    }
+
+    /// The key a row is remembered by: its URL, already escaped where the facts were built.
+    ///
+    /// A row is not keyed by its position: a refused row joining the table would move every
+    /// position below it and print one mirror's facts beside another mirror's checkbox.
+    fn key_of(&self, row: usize) -> Option<&str> {
+        self.facts.get(row).map(|facts| facts.url.as_str())
+    }
+}
+
+/// What the keys have changed so far: where the cursor is, and which mirrors are checked.
+pub struct State {
+    pub cursor: Option<usize>,
+    /// The checked mirrors by URL, so the set cannot hold one mirror twice.
+    pub checked: BTreeSet<String>,
+}
+
+impl State {
+    /// The first row, with the recommended mirror checked: TUI-4's default.
+    fn new(model: &Model<'_>) -> Self {
+        let cursor = if model.len() == 0 { None } else { Some(0) };
+        let mut checked = BTreeSet::new();
+        if let Some(first) = model.entries.first()
+            && first.recommended
+            && let Some(key) = model.key_of(0)
+        {
+            checked.insert(key.to_string());
+        }
+        Self { cursor, checked }
+    }
+
+    /// The row under the cursor when it is an accepted mirror, `None` on a refused one.
+    fn accepted(&self, model: &Model<'_>) -> Option<usize> {
+        self.cursor.filter(|row| *row < model.entries.len())
+    }
+
+    fn is_checked(&self, model: &Model<'_>, row: usize) -> bool {
+        model
+            .key_of(row)
+            .is_some_and(|key| self.checked.contains(key))
+    }
+
+    /// `Space` on a refused row changes nothing: TUI-4 says such a row is not checkable.
+    fn toggle(&mut self, model: &Model<'_>) {
+        let Some(row) = self.accepted(model) else {
+            return;
+        };
+        let Some(key) = model.key_of(row) else {
+            return;
+        };
+        if !self.checked.remove(key) {
+            self.checked.insert(key.to_string());
+        }
+    }
+
+    fn move_by(&mut self, model: &Model<'_>, delta: isize) {
+        let last = model.len().saturating_sub(1) as isize;
+        let Some(current) = self.cursor else {
+            return;
+        };
+        self.cursor = Some((current as isize + delta).clamp(0, last) as usize);
+    }
+}
+
+/// The primary mirror and its alternatives in rank order: the first checked accepted row is the
+/// primary URI, every other checked row becomes an `alternative` line when a plan is built
+/// (docs/spec/tui.md, TUI-5). Indices, never bytes: the writer owns the bytes.
+fn primary_and_alternatives(model: &Model<'_>, state: &State) -> (Option<usize>, Vec<usize>) {
+    let mut checked: Vec<usize> = (0..model.entries.len())
+        .filter(|row| state.is_checked(model, *row))
+        .collect();
+    let primary = if checked.is_empty() {
+        None
+    } else {
+        Some(checked.remove(0))
+    };
+    (primary, checked)
+}
+
+/// The host cell, with the badge TUI-4 puts on the best-ranked mirror.
+fn host_cell(entry: &Entry) -> String {
+    let question = if entry.verified { "" } else { " ?" };
+    let badge = if entry.recommended {
+        "  Recommended"
+    } else {
+        ""
+    };
+    format!("{}{question}{badge}", entry.host)
+}
+
+/// One table row per mirror: accepted rows numbered from one, refused rows after them with no
+/// number, no measurements and the reason they are missing.
+fn table_rows(model: &Model<'_>, state: &State) -> Vec<Row<'static>> {
+    let mut out: Vec<Row<'static>> = model
+        .entries
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            let mark = if entry.recommended { "[x]" } else { "[ ]" };
-            let host = if entry.verified {
-                entry.host.clone()
+            let mark = if state.is_checked(model, index) {
+                "[x]"
             } else {
-                format!("{} ?", entry.host)
+                "[ ]"
             };
             Row::new(vec![
                 Cell::from(mark),
                 Cell::from((index + 1).to_string()),
-                Cell::from(host),
+                Cell::from(host_cell(entry)),
                 Cell::from(entry.country.clone()),
                 Cell::from(format!("{} ms", entry.latency_ms)),
                 Cell::from(throughput_cell(entry.throughput_bps)),
                 Cell::from(lag_cell(entry.lag_secs)),
             ])
         })
-        .collect()
+        .collect();
+    for rejected in model.rejected {
+        out.push(
+            Row::new(vec![
+                Cell::from(""),
+                Cell::from(""),
+                Cell::from(rejected.host.clone()),
+                Cell::from(""),
+                Cell::from("—"),
+                Cell::from("—"),
+                Cell::from(rejected.kind.clone()),
+            ])
+            .style(Style::default().add_modifier(Modifier::DIM)),
+        );
+    }
+    out
 }
 
-/// One frame: the ranked table, the detail panel of the highlighted mirror, and the footer of keys.
-/// Separate from [`run`] so a `TestBackend` can render it without a terminal.
-pub fn draw(
-    frame: &mut Frame,
-    entries: &[Entry],
-    selected: Option<usize>,
-    facts: &[DetailFacts],
-    list_source: &str,
-) {
+/// One frame: the ranked table, the refused rows after it, the panel of the highlighted row, and
+/// the footer of keys. Separate from [`run`] so a `TestBackend` can render it without a terminal.
+pub fn draw(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: &str) {
     let area = frame.area();
     // The panel's own width, minus the two border cells, is what a fact has to fit in.
     let inner = usize::from(area.width.saturating_sub(2));
-    let chosen = selected.filter(|index| *index < entries.len());
-    let lines = panel_lines(
-        chosen.and_then(|index| entries.get(index)),
-        chosen.and_then(|index| facts.get(index)),
-        list_source,
-        inner,
-    );
+    let lines = panel_lines(model, state, list_source, inner);
     // The panel keeps at most half the screen: a small terminal must still show a table.
     let panel_height = (lines.len() as u16 + 2)
         .min(area.height / 2)
@@ -126,15 +245,15 @@ pub fn draw(
         Constraint::Length(8),
         Constraint::Length(10),
         Constraint::Length(12),
-        Constraint::Length(6),
+        Constraint::Length(12),
     ];
-    let table = Table::new(rows(entries), widths)
+    let table = Table::new(table_rows(model, state), widths)
         .header(Row::new(HEADERS).style(Style::default().add_modifier(Modifier::BOLD)))
         .block(Block::bordered())
         .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    let mut state = TableState::default();
-    state.select(selected);
-    frame.render_stateful_widget(table, areas[0], &mut state);
+    let mut table_state = TableState::default();
+    table_state.select(state.cursor);
+    frame.render_stateful_widget(table, areas[0], &mut table_state);
     let body: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(
         Paragraph::new(body).block(Block::bordered().title(" Detail ")),
@@ -161,16 +280,29 @@ fn scheme_of(url: &str) -> &str {
     url.split_once("://").map_or("?", |(scheme, _)| scheme)
 }
 
-/// The detail panel's lines, one fact per line so nothing is hidden behind a column width.
-/// `mirrors:` is a fact about the list, not the mirror, so it is stated once (`docs/spec/tui.md`, TUI-3).
-fn panel_lines(
-    entry: Option<&Entry>,
-    facts: Option<&DetailFacts>,
-    list_source: &str,
-    width: usize,
-) -> Vec<String> {
+/// The panel's lines, one fact per line so nothing hides behind a column width. The list source is
+/// stated once because it is a fact about the list, not about the mirror (docs/spec/tui.md, TUI-3),
+/// and the selection is stated once because it is what the write would use (TUI-5).
+fn panel_lines(model: &Model<'_>, state: &State, list_source: &str, width: usize) -> Vec<String> {
     let mut out = vec![clip(&format!("mirrors: {list_source}"), width)];
-    let (Some(entry), Some(facts)) = (entry, facts) else {
+    let Some(row) = state.cursor else {
+        out.push(clip("no mirror to show", width));
+        return out;
+    };
+    if let Some(rejected) = model.rejected.get(row.wrapping_sub(model.entries.len()))
+        && row >= model.entries.len()
+    {
+        // A refused row has no measurements, so the panel shows the reason instead of them.
+        out.push(clip(&rejected.host, width));
+        out.push(clip(
+            &format!("status: rejected ({})", rejected.kind),
+            width,
+        ));
+        out.push(clip(&format!("reason: {}", rejected.why), width));
+        out.push(clip("not checkable: the probe refused this mirror", width));
+        return out;
+    }
+    let (Some(entry), Some(facts)) = (model.entries.get(row), model.facts.get(row)) else {
         out.push(clip("no mirror to show", width));
         return out;
     };
@@ -205,6 +337,17 @@ fn panel_lines(
         out.push(clip(&format!("redirects to {host}"), width));
     }
     out.push(clip("status: accepted", width));
+    let (primary, alternatives) = primary_and_alternatives(model, state);
+    let summary = match primary {
+        Some(index) => format!(
+            "selected: primary {} · {} alternative{}",
+            host_cell(&model.entries[index]),
+            alternatives.len(),
+            if alternatives.len() == 1 { "" } else { "s" }
+        ),
+        None => String::from("selected: none; Space checks the mirror under the cursor"),
+    };
+    out.push(clip(&summary, width));
     out
 }
 
@@ -285,9 +428,9 @@ impl Drop for Session {
     }
 }
 
-/// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a read
-/// or draw error, and a panic (the hook restores before it chains to the previous one).
-pub fn run(entries: &[Entry], facts: &[DetailFacts], list_source: &str) -> io::Result<()> {
+/// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
+/// read or draw error, and a panic (the hook restores before it chains to the previous one).
+pub fn run(model: &Model<'_>, list_source: &str) -> io::Result<()> {
     let mut session = Session::start()?;
     let hooks = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -296,11 +439,11 @@ pub fn run(entries: &[Entry], facts: &[DetailFacts], list_source: &str) -> io::R
         let _ = execute!(io::stdout(), ratatui::crossterm::cursor::Show);
         hooks(info);
     }));
-    let mut selected = if entries.is_empty() { None } else { Some(0) };
+    let mut state = State::new(model);
     let outcome = loop {
         if let Err(error) = session
             .terminal
-            .draw(|frame| draw(frame, entries, selected, facts, list_source))
+            .draw(|frame| draw(frame, model, &state, list_source))
         {
             break Err(error);
         }
@@ -308,16 +451,9 @@ pub fn run(entries: &[Entry], facts: &[DetailFacts], list_source: &str) -> io::R
             Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Ok(()),
-                KeyCode::Down | KeyCode::Char('j') => {
-                    if let Some(index) = selected {
-                        selected = Some((index + 1).min(entries.len().saturating_sub(1)));
-                    }
-                }
-                KeyCode::Up | KeyCode::Char('k') => {
-                    if let Some(index) = selected {
-                        selected = Some(index.saturating_sub(1));
-                    }
-                }
+                KeyCode::Down | KeyCode::Char('j') => state.move_by(model, 1),
+                KeyCode::Up | KeyCode::Char('k') => state.move_by(model, -1),
+                KeyCode::Char(' ') => state.toggle(model),
                 _ => {}
             },
             Ok(Event::Resize(width, height)) => {
@@ -333,7 +469,10 @@ pub fn run(entries: &[Entry], facts: &[DetailFacts], list_source: &str) -> io::R
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, FALLBACK_AREA, area_of, clip, draw, scheme_of};
+    use super::{
+        Entry, FALLBACK_AREA, Model, RejectedRow, State, area_of, clip, draw,
+        primary_and_alternatives, scheme_of,
+    };
     use crate::DetailFacts;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -390,23 +529,25 @@ mod tests {
         ]
     }
 
-    const LIST: &str = "https://launchpad.net/ubuntu/+archivemirrors";
-
-    fn render(entries: &[Entry], facts: &[DetailFacts], selected: Option<usize>) -> String {
-        render_at(entries, facts, selected, 92, 24)
+    fn rejected() -> Vec<RejectedRow> {
+        vec![RejectedRow {
+            host: String::from("gone.example"),
+            kind: String::from("404"),
+            why: String::from("HTTP 404 not found"),
+        }]
     }
 
-    fn render_at(
-        entries: &[Entry],
-        facts: &[DetailFacts],
-        selected: Option<usize>,
-        width: u16,
-        height: u16,
-    ) -> String {
+    const LIST: &str = "https://launchpad.net/ubuntu/+archivemirrors";
+
+    fn render(model: &Model<'_>, state: &State) -> String {
+        render_at(model, state, 92, 26)
+    }
+
+    fn render_at(model: &Model<'_>, state: &State, width: u16, height: u16) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, entries, selected, facts, LIST))
+            .draw(|frame| draw(frame, model, state, LIST))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -417,6 +558,12 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    /// A model over the three fixtures, with a fresh state: cursor on the first row and the
+    /// recommended mirror checked.
+    fn fixture() -> (Vec<Entry>, Vec<DetailFacts>, Vec<RejectedRow>) {
+        (entries(), facts(), rejected())
     }
 
     #[test]
@@ -433,9 +580,17 @@ mod tests {
         assert_eq!((area.width, area.height), (240, 67));
         assert_eq!((FALLBACK_AREA.width, FALLBACK_AREA.height), (80, 24));
     }
+
     #[test]
     fn the_table_shows_each_mirror_with_its_measurements() {
-        let text = render(&entries(), &facts(), Some(0));
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let text = render(&model, &state);
         assert!(text.contains("mirror.example"), "{text}");
         assert!(text.contains("slow.example"), "{text}");
         assert!(text.contains("21 ms"), "{text}");
@@ -448,25 +603,48 @@ mod tests {
     }
 
     #[test]
-    fn the_recommended_mirror_is_checked_and_an_unverified_one_is_marked() {
-        let text = render(&entries(), &facts(), Some(0));
+    fn the_recommended_mirror_is_checked_and_badged() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let text = render(&model, &state);
         assert!(text.contains("[x]"), "{text}");
         assert!(text.contains("[ ]"), "{text}");
+        assert!(text.contains("Recommended"), "{text}");
         assert!(text.contains("slow.example ?"), "{text}");
     }
 
     #[test]
-    fn the_footer_says_how_to_leave_and_that_the_run_is_read_only() {
-        let text = render(&entries(), &facts(), None);
+    fn the_footer_advertises_the_keys_that_work() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let text = render(&model, &state);
         assert!(text.contains("q / Esc quit"), "{text}");
+        assert!(text.contains("Space toggle"), "{text}");
         assert!(text.contains("read only"), "{text}");
     }
 
     #[test]
     fn an_empty_ranking_still_draws_its_header_and_footer() {
-        let text = render(&[], &[], None);
+        let model = Model {
+            entries: &[],
+            facts: &[],
+            rejected: &[],
+        };
+        let state = State::new(&model);
+        let text = render(&model, &state);
         assert!(text.contains("host"), "{text}");
         assert!(text.contains("q / Esc quit"), "{text}");
+        assert!(text.contains("no mirror to show"), "{text}");
     }
 
     #[test]
@@ -484,7 +662,14 @@ mod tests {
 
     #[test]
     fn the_panel_shows_the_facts_of_the_highlighted_mirror() {
-        let text = render(&entries(), &facts(), Some(0));
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let text = render(&model, &state);
         assert!(
             text.contains("mirrors: https://launchpad.net/ubuntu/+archivemirrors"),
             "{text}"
@@ -506,7 +691,15 @@ mod tests {
 
     #[test]
     fn the_panel_follows_the_highlight() {
-        let text = render(&entries(), &facts(), Some(1));
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 1);
+        let text = render(&model, &state);
         assert!(text.contains("country: Germany"), "{text}");
         assert!(text.contains("signature: unverified"), "{text}");
         assert!(!text.contains("redirects to"), "{text}");
@@ -516,14 +709,96 @@ mod tests {
     fn a_narrow_terminal_ellipsizes_the_panel_instead_of_clipping_it() {
         // 60 columns, and a country name that cannot fit: the panel must show where it cut,
         // because a silently clipped fact is the one thing TUI-3 exists to prevent.
-        let mut facts = facts();
+        let (entries, mut facts, rejected) = fixture();
         facts[0].place = "X".repeat(80);
-        let text = render_at(&entries(), &facts, Some(0), 60, 24);
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 60, 26);
         assert!(text.contains("country: XXX"), "{text}");
         assert!(
             text.lines()
                 .any(|line| line.contains("country:") && line.contains("…│")),
             "the cut is not visible: {text}"
         );
+    }
+
+    #[test]
+    fn a_refused_mirror_is_dimmed_numbered_after_the_ranked_ones_and_carries_its_reason() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 2);
+        let text = render(&model, &state);
+        assert!(text.contains("gone.example"), "{text}");
+        assert!(text.contains("404"), "{text}");
+        assert!(text.contains("status: rejected (404)"), "{text}");
+        assert!(text.contains("reason: HTTP 404 not found"), "{text}");
+        assert!(text.contains("not checkable"), "{text}");
+        // Rank numbers belong to the ranked rows: the refused row has none.
+        assert!(!text.contains(" 3 "), "a refused row was numbered: {text}");
+    }
+
+    #[test]
+    fn space_on_a_refused_row_checks_nothing() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 2);
+        state.toggle(&model);
+        assert_eq!(
+            state.checked.len(),
+            1,
+            "only the recommended mirror is checked"
+        );
+    }
+
+    #[test]
+    fn the_first_checked_mirror_in_rank_order_is_the_primary() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 1);
+        state.toggle(&model);
+        let (primary, alternatives) = primary_and_alternatives(&model, &state);
+        assert_eq!(primary, Some(0));
+        assert_eq!(alternatives, vec![1]);
+        let text = render(&model, &state);
+        assert!(text.contains("selected: primary mirror.example"), "{text}");
+        assert!(text.contains("1 alternative"), "{text}");
+    }
+
+    #[test]
+    fn checking_the_same_mirror_twice_unchecks_it() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        state.toggle(&model);
+        assert!(
+            state.checked.is_empty(),
+            "the recommended mirror was unchecked"
+        );
+        let (primary, alternatives) = primary_and_alternatives(&model, &state);
+        assert_eq!(primary, None);
+        assert!(alternatives.is_empty());
     }
 }

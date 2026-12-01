@@ -180,14 +180,15 @@ flags without a short form. It is display only: the plain report carries the
 same words, the same columns and the same headings, minus the escape sequences.
 .TP
 .B \-\-tui
-Draw the ranked mirror table and the detail of the highlighted mirror, with a
-footer naming the keys, and change nothing: it draws what the run has already
-read, opens no apt file of its own, opens no backup and writes nothing. It
-needs a terminal on standard output, and a run without one fails as a usage
-error with exit 2 naming that requirement; it is also refused with
-\fB\-\-list\fR, which prints the planned change instead. It is the second
-implemented flag without a short form. Leave it with \fBq\fR or \fBEsc\fR, or
-with Ctrl-C.
+Draw the ranked mirror table, the refused mirrors and the detail of the
+highlighted mirror, with a footer naming the keys, and change nothing: it
+draws what the run has already read, opens no apt file of its own, opens no
+backup and writes nothing. \fBSpace\fR checks the mirror under the cursor;
+a refused row is dimmed, carries the reason in the panel and cannot be
+checked. It needs a terminal on standard output, and a run without one
+fails as a usage error with exit 2 naming that requirement; it is also
+refused with \fB\-\-list\fR, which prints the planned change instead.
+Leave it with \fBq\fR or \fBEsc\fR, or with Ctrl-C.
 .TP
 .B \-h, \-\-help
 Print the help text and exit 0 before any run starts.
@@ -654,10 +655,11 @@ sudo apt update
 \fB\-\-refresh\fR is not implemented yet: a run given it, or given the reserved
 \fB\-R\fR, fails as an unknown option with exit 2, which is why it is absent
 from \fBOPTIONS\fR. \fB\-\-tui\fR is implemented as a read-only view:
-it draws the ranked table, the detail panel of the highlighted mirror and the
-footer of keys on a terminal and writes nothing, and the interactive flow
-behind it is not built yet. Localized pages are planned for the locales that
-ship a message catalog; this English page is the source of truth until then.
+it draws the ranked table, the refused mirrors, the detail panel of the
+highlighted mirror, the selection and the footer of keys on a terminal and
+writes nothing, and the confirmation, the plan and the remaining keys are not
+built yet. Localized pages are planned for the locales that ship a message
+catalog; this English page is the source of truth until then.
 .SH SEE ALSO
 .BR apt\-get (8),
 .BR sources.list (5),

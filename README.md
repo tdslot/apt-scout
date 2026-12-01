@@ -118,7 +118,7 @@ Colour is display-only and terminal-only: it appears when stdout is a terminal a
 | `-r` | `--restore` | Put the newest backup back instead of applying a mirror. Root is needed for the read and the write, and a mirror flag with it is a usage error. |
 | `-v` | `--verbose` | The proof behind every row, and the full text of every rejection reason. |
 | | `--no-color` | No colour, whatever the terminal is. One of the two flags without a short form; `--tui` is the other. |
-| | `--tui` | Draw the ranked table and the highlighted mirror's detail on the terminal, read only; needs a terminal on stdout. |
+| | `--tui` | Draw the ranked table, the refused rows and the highlighted mirror's detail on the terminal; check mirrors with `Space`. Read only; needs a terminal on stdout. |
 | `-h` | `--help` | The built-in summary of the flags, the table and the exit codes. |
 | `-V` | `--version` | The version of this build, as the one line `apt-scout <version>`, and nothing else. |
 

@@ -10,18 +10,25 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   throughput, lag (updates), AS match, signature, `Recommended` badge.
   Seven of these columns ship; the scheme, AS match and signature columns do not, and the panel carries
   scheme and AS match instead.
-- `TUI-3` (partial: the panel ships for the ranked set; the rejection reason arrives with TUI-4)
+- `TUI-3`
   The detail panel MUST show the full URL, country, AS number and name, resolved IP,
   scheme, time to first byte, throughput, `Date` and lag for `-updates` (decides) and `-security`
   (informational), AS match,
   signature status of the `-updates` `InRelease`, mirror list source, status or rejection reason.
   The panel and the table call the time to first byte `latency`, one word for one value.
-- `TUI-4` (planned) The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge.
+- `TUI-4` The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge.
   Rejected mirrors MUST be shown dimmed, with the reason, and MUST NOT be checkable.
-- `TUI-5` (planned) The user MUST be able to check several mirrors.
+  They follow the ranked rows with no rank and `—` for the measurements they never took, their short kind in
+  the last column, and the full reason in the panel when one is highlighted; `Space` on such a row changes
+  nothing.
+- `TUI-5` (partial: selection and the primary/alternatives order ship; the plan's `alternative` lines arrive with
+  TUI-10) The user MUST be able to check several mirrors.
+  The panel states the selection as `primary: <host> · N alternatives`, in rank order; the bytes that turn it
+  into a plan stay the writer's, never the TUI's.
   The first checked mirror in rank order MUST be the primary (active URI); other checked mirrors MUST
   be written as commented `alternative` lines (see Apply).
-- `TUI-6` (planned) The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted).
+- `TUI-6` (partial: move, toggle and quit ship; `Tab` focus, `Enter`, `Insert`, `Delete`, `r` and `?` do not)
+  The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted).
   - `Up`/`Down`: move in the focused section. `Left`/`Right`: switch tab/page within a section
     (e.g. the `-updates` and `-security` detail tabs) or collapse/expand details.
   - `Tab`/`Shift+Tab`: cycle focus between sections (mirror table, detail panel, buttons).
