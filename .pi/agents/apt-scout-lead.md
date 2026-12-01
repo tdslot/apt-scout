@@ -45,9 +45,15 @@ This is the global `task-pipeline-orchestrator` template, scoped to one ROADMAP 
 Repeat until you stop for a reason below.
 
 1. **Read state.** `git fetch origin`, `git log --oneline -5 origin/develop`, `gh pr list --state all --limit 5`, the ROADMAP status
-   block, and `gh pr list --state open`: an open PR is the task, dependabot included, because the ledger cannot
-   list work that exists outside it. Never trust your memory of the repo over the commands.
-2. **Pick one task.** If step 1 found an open PR, that PR is the task: read `gh pr diff <n>`, get a review and a security
+   block, `gh pr list --state open` and `gh issue list --state open`. An open PR is the task, dependabot included, because
+   the ledger cannot list work that exists outside it; an open issue is the second thing to read, and step 2 says what
+   becomes of it. `python3 scripts/issue-triage.py` names the issues the ledger does not, so read its output rather
+   than your memory of the issue list. Never trust your memory of the repo over the commands.
+2. **Pick one task.** If step 1 found an open issue, triage it before picking: it either becomes a ROADMAP item with its
+   own id and a link to the issue, or it is closed with the reason it is not work (`invalid`, with the evidence). A
+   `source-contract.yml` issue is usually the second kind — a source misserved and no repo byte is wrong — but check
+   the report first: `FAIL` on a step the script performs means the check or the parser broke, and that is a `fix:`
+   taking the next READY slot. Then, and only then, pick. If step 1 found an open PR, that PR is the task: read `gh pr diff <n>`, get a review and a security
    verdict on that head, fix what is red, and merge it at step 10 — do not start new work beside it. Otherwise the first task
    that is `READY`, or `BLOCKED` only by tasks that are now `DONE`. Do not invent tasks; if the ROADMAP has a gap the SPEC demands, that is an architect finding, not something you patch into a branch silently.
 3. **Isolate.** `git worktree add /tmp/apt-scout-<task> -b <type>/<slug> origin/develop`. One worktree per task, never two writers in one tree. The primary checkout stays untouched.

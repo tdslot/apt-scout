@@ -69,6 +69,17 @@ jobs:
           else
             gh issue create --title "$title" --body "$body"
           fi
+      - name: Close the issue when the check passes
+        if: steps.check.outputs.status == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Data source contract check failing"
+          existing="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "A green run: every source answered its contract. Closing."
+            gh issue close "$existing" --reason completed
+          fi
       - name: Fail the run so the next one can see this result
         if: steps.check.outputs.status != '0'
         run: exit 1
