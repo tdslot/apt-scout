@@ -59,6 +59,7 @@ Never chain with `&&`. If a check cannot run (no network, missing toolchain), sa
 - If a command hits its bound, that is a result to report — do not retry it with a larger timeout.
 - One long command at a time. Do not start a second while the first is still open.
 - A command still open after its bound must be cancelled, not awaited.
+
 ## When to stop
 
 A review that never answers is worse than a review that answers partially: the lead cannot merge on silence, so a
@@ -76,14 +77,22 @@ silent run costs a full timeout and changes nothing. This section is the stop co
 - **Answer as soon as the verdict is decidable.** Every further command after that point risks the timeout that
   costs the answer you already had.
 - **A resumed run answers immediately.** If the lead resumes you with "answer now", that means you already have
-  what you need: reply with the verdict line and one line per question, and run nothing.
+  what you need: reply with the verdict line and one line per question, and run nothing — marking every gate
+  you did not watch run `not reached`, because no stop condition turns an unrun gate into evidence.
 
 ### A delta review is two commands
 
-When the head moved but the change is confined to `docs/`, `ROADMAP.md` or `SPEC.md`, the previous verdict stands
-unless the delta undercuts it. Review `git diff <reviewed-sha> HEAD` and nothing else — not the full diff again —
-and say which of the earlier findings, if any, the delta answers. A delta that touches `src/`, `tests/`, `Cargo.*`
-or a workflow file is not a delta: review it whole.
+When the head moved but the change is confined to prose — `README.md`, `AGENTS.md`, `ROADMAP.md`, `SPEC.md`,
+`docs/`, `.pi/` — the previous verdict stands unless the delta undercuts it. Review
+`git diff <reviewed-sha> HEAD` and nothing else, and say which earlier finding, if any, the delta answers.
+
+A delta is **not** prose when it touches `src/`, `tests/`, `build.rs`, `Cargo.*`, `scripts/`, `deny.toml`,
+`rust-toolchain.toml`, `rustfmt.toml`, `.cargo/` or `.github/**`: any of those can change what a gate means
+while the diff reads like a comment. Review it whole.
+
+`docs/spec/` and `SPEC.md` are normative and move *before* the code, so a delta there can make merged,
+conforming code non-conforming without a `src/` byte moving: re-read the requirement it changed and check the
+code still satisfies it. That check is the point of the delta, not an extra.
 ## Reporting
 
 Label every finding P0 (build broken, data loss, a false claim, a security defect), P1 (a real defect or a stated rule violated), or P2 (worth fixing later). Cite `file:line`, quote the code, and say what would go wrong. State the `HEAD` SHA you reviewed (`git rev-parse HEAD`) and give each result with the command that produced it, so the lead can compare the SHA with `git rev-parse HEAD` instead of trusting a memory. Do not invent findings to look thorough; "I found nothing here and this is what I checked" is a valid result. State plainly what you did not reach.
