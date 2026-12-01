@@ -188,7 +188,7 @@ Every value below reaches the one process that writes as root, because discovery
 | A9 | A plan or selection handed in from another process | Does not exist | — | No — removed 2026-11-12: no plan
   crosses a process boundary (B6, 7.2) |
 | A10 | Terminal input | `src/tui.rs` (keys, paste); no writer reachable from it | The user, and anything that can inject bytes into the TTY |
-  Yes, as authorization only — the read-only TUI acts on `q`/`Esc`/`Up`/`Down`/`j`/`k`, and
+  Yes, as authorization only — the read-only TUI acts on `q`/`Esc`/`Up`/`Down`/`j`/`k`/`Space`, and
   nothing it reads becomes data. Its panel renders the run's own escaped fact strings, so a
   mirror-controlled URL or AS name reaches the terminal with no control character |
 | A11 | A hostile local user writing where the program reads | `TMPDIR` (`src/verify.rs:133`), pre-created
