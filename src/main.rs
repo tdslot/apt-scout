@@ -1921,6 +1921,86 @@ struct Detail {
     redirected_to: Option<String>,
 }
 
+/// One mirror's detail facts, escaped and free of layout: the plain report's `Detail` section and
+/// the TUI's detail panel both lay these out, so one value never acquires two shapes in one product
+/// (docs/spec/tui.md, TUI-3). The escaping lives here because this is the boundary that owns the
+/// string, and the layout lives in the two renderers.
+struct DetailFacts {
+    /// The mirror's URL, escaped.
+    url: String,
+    /// The country the mirror list gave it, escaped, or `unknown` when the list named none.
+    place: String,
+    /// The address the mirror's host resolved to, or `unknown` when no lookup answered.
+    ip: String,
+    /// `12929 (Telia)`, `12929`, or `unknown`: the AS number and, when it is known, its name.
+    as_label: String,
+    /// `<date>, <N>m lag` of the deciding `-updates` `InRelease`.
+    updates_text: String,
+    /// `<date>, <N>m lag` of `-security`, informational, or `no InRelease`.
+    security_text: String,
+    /// `verified` or `unverified (<reason>)`.
+    signature_text: String,
+    /// The host this mirror redirected to, escaped, when it is not its own host.
+    redirect: Option<String>,
+    /// Whether the mirror's AS is the run's own: a fact about the pair, so only the caller that
+    /// knows the server's AS can fill it in (`tui_facts`). The plain report does not print it.
+    same_as: bool,
+}
+
+fn detail_facts(row: &Row, detail: Option<&Detail>, found: Option<&ResolvedAs>) -> DetailFacts {
+    let place = escape::control_free(detail.map_or("unknown", |d| d.country.as_str()));
+    let ip = found.map_or_else(|| "unknown".to_string(), |f| f.ip.to_string());
+    let asn = match found {
+        Some(f) => match &f.name {
+            Some(name) => format!("{} ({})", f.asn, escape::control_free(name)),
+            None => f.asn.clone(),
+        },
+        None => "unknown".to_string(),
+    };
+    let security_text = match (
+        detail.and_then(|d| d.security_date),
+        detail.and_then(|d| d.security_lag),
+    ) {
+        (Some(date), Some(lag)) => format!("{}, {}m lag", utc_stamp(date), lag / 60),
+        _ => String::from("no InRelease"),
+    };
+    DetailFacts {
+        url: escape::control_free(row.url),
+        place,
+        ip,
+        as_label: escape::control_free(&asn),
+        updates_text: format!(
+            "{}, {}m lag",
+            utc_stamp(row.updates_date),
+            row.lag_secs / 60
+        ),
+        security_text,
+        signature_text: signature_words(row.signature),
+        redirect: detail
+            .and_then(|d| d.redirected_to.as_ref())
+            .map(|host| escape::control_free(host)),
+        same_as: false,
+    }
+}
+
+/// The facts the TUI's panel shows: `detail_facts` plus the one fact that needs the server's own
+/// AS, which only this layer knows (`docs/spec/tui.md`, TUI-3). Kept apart so the plain report's
+/// bytes cannot move when the panel gains a line.
+fn tui_facts(
+    row: &Row,
+    detail: Option<&Detail>,
+    mirror_asn: &std::collections::HashMap<String, ResolvedAs>,
+    server_asn: Option<&str>,
+) -> DetailFacts {
+    let found = mirror_asn.get(as_key(row.url));
+    let mut facts = detail_facts(row, detail, found);
+    facts.same_as = match (found, server_asn) {
+        (Some(found), Some(server)) => found.asn == server,
+        _ => false,
+    };
+    facts
+}
+
 fn detail_section(
     rows: &[Row],
     details: &std::collections::HashMap<String, Detail>,
@@ -1929,42 +2009,19 @@ fn detail_section(
 ) -> Vec<String> {
     let mut out = vec![ink.accent_bold("Detail")];
     for (i, row) in rows.iter().enumerate() {
-        out.push(format!("  {}  {}", i + 1, escape::control_free(row.url)));
-        let detail = details.get(row.url);
-        let found = resolved.get(row.url);
-        let country = escape::control_free(detail.map_or("unknown", |d| d.country.as_str()));
-        let ip = found.map_or_else(|| "unknown".to_string(), |f| f.ip.to_string());
-        let asn = match found {
-            Some(f) => match &f.name {
-                Some(name) => format!("{} ({})", f.asn, escape::control_free(name)),
-                None => f.asn.clone(),
-            },
-            None => "unknown".to_string(),
-        };
+        let facts = detail_facts(row, details.get(row.url), resolved.get(row.url));
+        out.push(format!("  {}  {}", i + 1, facts.url));
         out.push(format!(
-            "     country: {country} · ip: {ip} · as: {}",
-            escape::control_free(&asn)
-        ));
-        let security = match (
-            detail.and_then(|d| d.security_date),
-            detail.and_then(|d| d.security_lag),
-        ) {
-            (Some(date), Some(lag)) => {
-                format!("-security: {}, {}m lag", utc_stamp(date), lag / 60)
-            }
-            _ => "-security: no InRelease".to_string(),
-        };
-        out.push(format!(
-            "     -updates: {}, {}m lag · {security}",
-            utc_stamp(row.updates_date),
-            row.lag_secs / 60
+            "     country: {} · ip: {} · as: {}",
+            facts.place, facts.ip, facts.as_label
         ));
         out.push(format!(
-            "     signature: {}",
-            signature_words(row.signature)
+            "     -updates: {} · -security: {}",
+            facts.updates_text, facts.security_text
         ));
-        if let Some(host) = detail.and_then(|d| d.redirected_to.as_ref()) {
-            out.push(format!("     redirects to {}", escape::control_free(host)));
+        out.push(format!("     signature: {}", facts.signature_text));
+        if let Some(host) = &facts.redirect {
+            out.push(format!("     redirects to {host}"));
         }
     }
     out
@@ -2531,8 +2588,21 @@ fn run() -> Result<u8, (u8, String)> {
             .enumerate()
             .map(|(index, row)| tui_entry(index, row, details.get(row.url)))
             .collect();
+        // The panel reads the same facts the plain report's `Detail` section prints, built from
+        // the same probe results, plus the AS match only this layer can settle.
+        let facts: Vec<DetailFacts> = rows
+            .iter()
+            .map(|row| {
+                tui_facts(
+                    row,
+                    details.get(row.url),
+                    &mirror_asn,
+                    server_asn.as_deref(),
+                )
+            })
+            .collect();
         progress.finish(ranked.len(), rejected.len());
-        return tui::run(&entries)
+        return tui::run(&entries, &facts, list_source)
             .map(|()| 0)
             .map_err(|e| (1, e.to_string()));
     }
@@ -7112,6 +7182,58 @@ mod tests {
             header_context(None, "mirrors.ubuntu.com (unverified)", None, false),
             "mirrors: mirrors.ubuntu.com (unverified) · reference: newest mirror date (archive.ubuntu.com unreachable)"
         );
+    }
+
+    /// A fact string reaches the panel with every control character replaced, at the one place that
+    /// builds it. A later renderer cannot forget what it never had to do (`docs/threat-model.md`, A10).
+    #[test]
+    fn detail_facts_replaces_a_control_character_in_every_field_it_carries() {
+        let ok = verify::SignatureStatus::verified_for_test();
+        let rows = [row(
+            "http://a.example/\u{1b}[31mubuntu",
+            0,
+            &ok,
+            Some("same"),
+        )];
+        let mut resolved = std::collections::HashMap::new();
+        resolved.insert(
+            "http://a.example/\u{1b}[31mubuntu".to_string(),
+            ResolvedAs {
+                ip: "192.0.2.10".parse().expect("a fixture address"),
+                asn: "AS12929".to_string(),
+                name: Some("EX\u{1b}[2JAMPLE".to_string()),
+            },
+        );
+        let mut details = std::collections::HashMap::new();
+        details.insert(
+            "http://a.example/\u{1b}[31mubuntu".to_string(),
+            Detail {
+                country: "Uni\u{1b}[1mted".to_string(),
+                security_date: Some(0),
+                security_lag: Some(0),
+                redirected_to: Some("mirror\u{1b}[0m2.example".to_string()),
+            },
+        );
+        let facts = detail_facts(
+            &rows[0],
+            details.get(rows[0].url),
+            resolved.get(rows[0].url),
+        );
+        for value in [
+            &facts.url,
+            &facts.place,
+            &facts.as_label,
+            facts.redirect.as_ref().expect("a fixture redirect"),
+        ] {
+            assert!(
+                !value.chars().any(char::is_control),
+                "a control character survived: {value}"
+            );
+            assert!(
+                value.contains("\\x1b"),
+                "the replacement is invisible: {value}"
+            );
+        }
     }
 
     /// `--verbose` detail: country, address, AS holder, both pocket dates with their lag, and the

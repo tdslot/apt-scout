@@ -5,14 +5,17 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
 
 - `TUI-1` The TUI MUST show a ranked mirror table (left/top), a detail panel for the
   highlighted mirror, and a footer with the active keys.
-  The table and the footer ship; the detail panel does not yet.
+  The panel shows one fact per line and ellipsizes a fact that does not fit, so a narrow terminal hides nothing.
 - `TUI-2` The table MUST carry these columns: checkbox, rank, host, country, scheme, latency,
   throughput, lag (updates), AS match, signature, `Recommended` badge.
-  Seven of them ship; the scheme, the AS match, the signature column and the AS data do not yet.
-- `TUI-3` (planned) The detail panel MUST show the full URL, country, AS number and name, resolved IP,
+  Seven of these columns ship; the scheme, AS match and signature columns do not, and the panel carries
+  scheme and AS match instead.
+- `TUI-3` (partial: the panel ships for the ranked set; the rejection reason arrives with TUI-4)
+  The detail panel MUST show the full URL, country, AS number and name, resolved IP,
   scheme, time to first byte, throughput, `Date` and lag for `-updates` (decides) and `-security`
   (informational), AS match,
   signature status of the `-updates` `InRelease`, mirror list source, status or rejection reason.
+  The panel and the table call the time to first byte `latency`, one word for one value.
 - `TUI-4` (planned) The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge.
   Rejected mirrors MUST be shown dimmed, with the reason, and MUST NOT be checkable.
 - `TUI-5` (planned) The user MUST be able to check several mirrors.
