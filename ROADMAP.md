@@ -630,6 +630,14 @@ constructed environment to any child.
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
   requirement is either cited as `ADR-####` or moved to a ledger entry, and no requirement is left
   without the fact it needs to be testable. No behavior change. [docs/AGENTS.md, SPEC: docs/spec/AGENTS.md]
+- [ ] **D93 — OPEN, found by the security audit of [#154](https://github.com/tdslot/apt-scout/pull/154).** The
+  `--verbose` rejection listing prints `Reject::label()` without `escape::control_free`, while the TUI's refused
+  rows escape it. Latent, not live: `Reject::Other` is built as `format!("HTTP {code}")`, which is numeric today,
+  so the string carries no mirror text yet — but it is the one place where a future label change would put an
+  unescaped mirror-controlled string into a listing that root can print. Fix: escape it there, bump `ESCAPE_SITES`,
+  and pin it next to `the_verbose_rejection_line_escapes_the_reason_it_quotes`. [SPEC: docs/spec/output.md,
+  docs/spec/non-functional.md]
+
 ## Change log
 
 Historical log: [docs/history/change-log.md](docs/history/change-log.md).

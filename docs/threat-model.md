@@ -189,8 +189,9 @@ Every value below reaches the one process that writes as root, because discovery
   crosses a process boundary (B6, 7.2) |
 | A10 | Terminal input | `src/tui.rs` (keys, paste); no writer reachable from it | The user, and anything that can inject bytes into the TTY |
   Yes, as authorization only — the read-only TUI acts on `q`/`Esc`/`Up`/`Down`/`j`/`k`/`Space`, and
-  nothing it reads becomes data. Its panel renders the run's own escaped fact strings, so a
-  mirror-controlled URL or AS name reaches the terminal with no control character |
+  nothing it reads becomes data. Its panel and its refused rows render the run's own escaped
+  strings — URL, country, AS name, host, rejection kind and reason — so mirror-controlled text
+  reaches the terminal with no control character |
 | A11 | A hostile local user writing where the program reads | `TMPDIR` (`src/verify.rs:133`), pre-created
   `/var/backups/apt-scout`, pre-created `system-security.sources` | Any local user | Yes |
 
@@ -416,6 +417,10 @@ What the design imposes now so D13 does not have to revisit it:
 - Custom mirror URLs typed in the TUI (docs/spec/apply.md, Custom URLs) are input A4: they are validated and probed
   before the plan is built and reach it only through B4's re-validation.
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
+- The selection TUI-5 adds is a set of *escaped* URLs, so it is a display key and never a URI: a plan is built from
+  the indices `primary_and_alternatives` returns, because minting a URI from that set would carry `\x1b` text into a
+  write. When TUI-10 lets a keystroke turn that selection into bytes, A10's "authorization only" needs restating
+  before the code lands, not after.
 - The TUI keeps a root terminal live, so D13's confirmation lands with the surface A10 already names: a
   keystroke stays authorization for one thing and never carries data.
 
