@@ -134,13 +134,13 @@ When the user requests a durable behavior change, record it here or in the relev
   before new work. An empty list is the proof that nothing is waiting. Do not filter on `review:none`: this repo
   records verdicts as comments, so GitHub has no review object on any PR here and the qualifier matches everything.
 - An open **issue** is triaged before new roadmap work, in the same pass: it becomes a roadmap item with its own id
-  and a link, or it is closed with the reason it is not work. `source-contract.yml` and dependabot are the only
-  filers here today, so a triage is usually one of two answers: the product or its check broke (a `fix:` taking the
-  next READY slot), or a source misserved and nothing in the repo is wrong (`invalid` with the evidence, and the
-  next green weekly run closes it). A triaged issue is never left open without a roadmap id, because the roadmap is
-  what the cycle reads. `python3 scripts/issue-triage.py` is that rule as a check: it prints each open issue as
-  `TRIAGED` or `UNTRIAGED` against `ROADMAP.md` and exits non-zero while one is unaccounted for, so a run cannot
-  claim to have triaged what it did not.
+  and a link, or it is closed with the reason it is not work. `source-contract.yml` is the only automated filer today
+  (dependabot opens PRs, and the issue templates invite people), so a triage is usually one of two answers: the
+  product or its check broke (a `fix:` taking the next READY slot), or a source misserved and nothing in the repo is
+  wrong (`invalid` with the evidence, and the next green weekly run closes it). A triaged issue is never left open
+  without a roadmap id, because the roadmap is what the cycle reads. `python3 scripts/issue-triage.py` is that rule as
+  a check: it prints each open issue as `TRIAGED` or `UNTRIAGED` against `ROADMAP.md` and exits non-zero while one is
+  unaccounted for, so a run cannot claim to have triaged what it did not.
 - Spec-driven delivery cycle: use `ROADMAP.md` as the durable task ledger and `SPEC.md` as the behavior contract. Start each task from the next READY roadmap item, after the open-PR check above; update the `docs/spec/` chapter and `SPEC.md` first when behavior is missing or wrong. After each merged PR, immediately mark the item DONE with PR and verification evidence, then start the next unblocked item. Keep task states and dependencies current; discovered work becomes a roadmap item before it is forgotten.
 - Parallel agents: use only for independent bounded work in isolated branches/worktrees; one writer per worktree and no concurrent edits to shared files. Use a reviewer on the exact PR diff before merge; fix or answer all findings, wait for required CI, then merge. Never push directly to `develop` or `main`.
 - Milestone gates: at every milestone boundary, ask Oracle to audit the original goal against SPEC, delivered implementation, tests, and real-system evidence. Add accepted missing requirements to SPEC, then update ROADMAP before continuing. TUI milestone must include laptop terminal launch for user visual inspection and local Ubuntu Docker-emulated runtime tests; do not claim visual acceptance until the user confirms.

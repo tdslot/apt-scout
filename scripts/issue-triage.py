@@ -27,7 +27,7 @@ ROADMAP = ROOT / "ROADMAP.md"
 def open_issues(argv):
     """The open issues, from gh or from a saved dump. Raises SystemExit(2) when neither works."""
     if "--from" in argv:
-        path = Path(argv[argv.index("--from") + 1])
+        path = Path(value_of(argv, "--from"))
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
@@ -43,18 +43,40 @@ def open_issues(argv):
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"issue-triage: gh issue list failed ({error}); a check that cannot run is a failure", file=sys.stderr)
         raise SystemExit(2)
-    return json.loads(done.stdout)
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        print(f"issue-triage: gh printed no JSON ({error}); a check that cannot run is a failure", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def value_of(argv, flag):
+    """The value after `flag`, or a clean exit 2: an option without a value is a check that cannot run."""
+    at = argv.index(flag)
+    if at + 1 >= len(argv):
+        print(f"issue-triage: {flag} needs a value", file=sys.stderr)
+        raise SystemExit(2)
+    return argv[at + 1]
 
 
 def main(argv):
     ledger_path = ROADMAP
     if "--roadmap" in argv:
-        ledger_path = Path(argv[argv.index("--roadmap") + 1])
+        ledger_path = Path(value_of(argv, "--roadmap"))
     if not ledger_path.is_file():
         print(f"issue-triage: no ROADMAP.md at {ledger_path}", file=sys.stderr)
         return 2
     ledger = ledger_path.read_text(encoding="utf-8")
     issues = open_issues(argv)
+    if not isinstance(issues, list):
+        print("issue-triage: the issue list is not a list; a check that cannot run is a failure", file=sys.stderr)
+        return 2
+    if len(issues) >= 100:
+        print(
+            "issue-triage: 100 issues came back, so the list may be capped; raise --limit before trusting it",
+            file=sys.stderr,
+        )
+        return 2
     if not issues:
         print("issue-triage: no open issues")
         return 0

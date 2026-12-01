@@ -63,19 +63,20 @@ jobs:
         run: |
           title="Data source contract check failing"
           body="$(printf 'The weekly source contract check failed twice in a row.\n\n```\n%s\n```\n\nRun: %s/%s/actions/runs/%s' "$(cat report.txt)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
-          existing="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          existing="$(gh issue list --state open --author 'github-actions[bot]' --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "$body"
           else
             gh issue create --title "$title" --body "$body"
           fi
-      - name: Close the issue when the check passes
-        if: steps.check.outputs.status == '0'
+      - name: Close the issue when the weekly check passes
+        # A manual dispatch is a look, not a verdict: only the scheduled run closes what it opened.
+        if: steps.check.outputs.status == '0' && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="Data source contract check failing"
-          existing="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          existing="$(gh issue list --state open --author 'github-actions[bot]' --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "A green run: every source answered its contract. Closing."
             gh issue close "$existing" --reason completed
