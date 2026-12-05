@@ -79,6 +79,9 @@ Default section order:
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
 - Chat language: agent talks to the user in Lithuanian; project artifacts stay English
+- Session end: every session ends with an `oracle` consultation as orchestrator — the state, what is done,
+  what is left, and whether a gate needs the human — recorded as the last step before the report. A session that
+  ends on the agent's own summary has no auditor.
 - Language: all project artifacts are English only: AGENTS.md, skills, rules, specs, docs, code comments, commit messages, PR text, CLI output, error messages
 - Spec-driven development (SDD) allowed: keep a single English `SPEC.md` at the repo root if behavior needs a spec; code follows the spec
 - Delivery team lives in the repo, not in the global config: `.pi/agents/` holds `apt-scout-lead` (owns the ROADMAP loop and merges), `apt-scout-architect` (owns SPEC/ROADMAP/plans), `apt-scout-coder` (the only code writer), `apt-scout-reviewer` (independent code review) and `apt-scout-security` (trust-boundary audit). Edit them here. Delegation must pass `agentScope: project` (or `both`); the runtime default is already `both`, which loads the user-level agents and this folder, so `project` is what keeps a same-named user agent from shadowing the team. The lead is the only agent that merges into `develop`, and only through a PR with green checks plus a review and security verdict. Model choice is not a project rule: the machine-level rule in the global agent config decides it.
