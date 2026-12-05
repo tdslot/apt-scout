@@ -23,6 +23,7 @@ Evidence about the current code may be cited as `path:line` and is allowed to ag
 | [0011](0011-why-the-tests-are-shaped-this-way.md) | Why the tests are shaped this way |
 | [0012](0012-why-the-command-line-is-shaped-this-way.md) | Why the command line is shaped this way |
 | [0013](0013-why-the-tui-gets-a-second-dependency-family.md) | Why the TUI gets a second dependency family |
+| [0014](0014-why-the-tui-reaches-its-writer-through-a-no-argument-commit.md) | Why the TUI reaches its writer through a no-argument `commit` |
 
 ## Recorded elsewhere
 
