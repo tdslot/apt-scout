@@ -419,8 +419,20 @@ What the design imposes now so D13 does not have to revisit it:
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
 - The selection TUI-5 adds is a set of *escaped* URLs, so it is a display key and never a URI: a plan is built from
   the indices `primary_and_alternatives` returns, because minting a URI from that set would carry `\x1b` text into a
-  write. When TUI-10 lets a keystroke turn that selection into bytes, A10's "authorization only" needs restating
-  before the code lands, not after.
+  write.
+- TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the confirmation, so
+  `Enter` on the dialog confirms a plan that already exists and is already on screen. The keystroke still carries no
+  data — it selects between two options a keystroke is allowed to select — and the bytes the writer receives came from
+  the plan builder, not from the key.
+  The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
+  (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what `build_plan` receives.
+  `State::checked` holds escaped display strings and is used for nothing on the write path — it is not injective, so a
+  lookup by string could pick a different row than the one under the checkbox and write a mirror the screen never
+  showed. The dialog reuses `plan_changes`/`planned_change_lines` with `Painter::plain()` and styles in ratatui, so
+  no second composer exists for root-printed, mirror-controlled bytes; the ellipsis is applied after escaping.
+  The write takes the baseline from the selected probe's `verified_updates` and the clock the run already read, and a
+  plan is rebuilt rather than reused if anything it described changes after the dialog opens. The same holds for the
+  non-root path, which builds the same plan, prints the `sudo apt-scout --tui` line and writes nothing.
 - The TUI keeps a root terminal live, so D13's confirmation lands with the surface A10 already names: a
   keystroke stays authorization for one thing and never carries data.
 

@@ -320,6 +320,12 @@ fn sudo_command(args: &Args) -> String {
     if args.verbose {
         line.push_str(" --verbose");
     }
+    // The mode is part of the run the line repeats: a non-root `--tui` run that dropped it would
+    // print a command that runs the plain pipeline and can rank a different set
+    // (docs/spec/tui.md, TUI-10).
+    if args.tui {
+        line.push_str(" --tui");
+    }
     // The report's display is part of the run the line reproduces: a copy-pasted command must not
     // colour what the user asked it not to colour.
     if args.no_color {
@@ -925,8 +931,7 @@ impl Painter {
         Painter { colour, accent }
     }
 
-    /// What a piped run and every test use: no escapes, ever.
-    #[cfg(test)]
+    /// What a piped run, the TUI's dialogs and every test use: no escapes, ever.
     fn plain() -> Self {
         Painter {
             colour: false,
@@ -1754,6 +1759,117 @@ fn tui_entry(index: usize, row: &Row, detail: Option<&Detail>) -> tui::Entry {
         lag_secs: row.lag_secs,
         verified: matches!(row.signature, verify::SignatureStatus::Verified(_)),
         recommended: index == 0,
+    }
+}
+
+/// The seam between the TUI and the run. It builds the plan a keystroke would confirm, and it is the
+/// only code in the TUI path that can write: `src/tui.rs` never names the writer, so the boundary is
+/// structural rather than a rule (docs/threat-model.md, A10).
+struct TuiDriver<'a> {
+    root: bool,
+    sudo: String,
+    ranked: &'a [fresh::Probed],
+    /// The apt root this run was handed, so the seam builds against the same tree the CLI would.
+    apt_dir: &'a Path,
+    inventory: &'a sources::Inventory,
+    roots: &'a [sources::MirrorRoot],
+    platform: plan::Platform,
+    baseline: Option<&'a verify::VerifiedDate>,
+    now: u64,
+    /// The plan `prepare` built. `commit` writes this and takes no arguments, so a key cannot
+    /// supply bytes.
+    pending: Option<plan::Plan>,
+}
+
+impl tui::Driver for TuiDriver<'_> {
+    fn prepare(&mut self, chosen: &[usize]) -> tui::Prepared {
+        let Some(&index) = chosen.first() else {
+            return tui::Prepared::Refused {
+                lines: vec![String::from(
+                    "nothing is checked: Space checks the mirror under the cursor",
+                )],
+                exit: 2,
+            };
+        };
+        // The mirror is reached by index, never by its escaped display key: that key is not
+        // injective, so a lookup by string could write a mirror the screen never showed.
+        let Some(probed) = self.ranked.get(index) else {
+            return tui::Prepared::Refused {
+                lines: vec![String::from(
+                    "that mirror is no longer in this run's ranking",
+                )],
+                exit: 1,
+            };
+        };
+        let apt = self.apt_dir;
+        match build_plan(apt, self.inventory, self.roots, probed, self.platform) {
+            Ok(Some(plan)) => {
+                let mut lines = plan_changes(apt, self.inventory, &plan, Painter::plain());
+                lines.extend(planned_change_lines(
+                    apt,
+                    self.inventory,
+                    &plan,
+                    None,
+                    Painter::plain(),
+                ));
+                self.pending = Some(plan);
+                tui::Prepared::Plan { lines }
+            }
+            Ok(None) => tui::Prepared::Refused {
+                lines: vec![String::from(
+                    "every eligible file already points at this mirror, so there is nothing to write",
+                )],
+                exit: 0,
+            },
+            Err((code, message)) => tui::Prepared::Refused {
+                lines: vec![message],
+                exit: code,
+            },
+        }
+    }
+
+    fn commit(&mut self) -> tui::Committed {
+        if !self.root {
+            return tui::Committed::NotRoot {
+                line: self.sudo.clone(),
+            };
+        }
+        let Some(plan) = self.pending.as_ref() else {
+            return tui::Committed::Refused {
+                lines: vec![String::from("there is no plan to write")],
+                exit: 1,
+            };
+        };
+        match apply::apply(plan, self.baseline, self.now) {
+            Ok(outcome) => {
+                let mut lines = vec![format!(
+                    "backup: {}/{}",
+                    apply::BACKUP_ROOT,
+                    outcome.backup_id.as_str()
+                )];
+                lines.extend(outcome.touched.iter().map(touched_line));
+                if let plan::Authority::Mirror { uri, .. } = plan.authority() {
+                    lines.extend(
+                        write_closing_block(&outcome.touched, uri)
+                            .lines()
+                            .map(str::to_string),
+                    );
+                }
+                tui::Committed::Written { lines }
+            }
+            Err(error) => tui::Committed::Refused {
+                lines: vec![error.to_string()],
+                exit: error.exit_code(),
+            },
+        }
+    }
+
+    fn root(&self) -> bool {
+        self.root
+    }
+
+    fn sudo_line(&self) -> String {
+        self.sudo.clone()
     }
 }
 /// The host a TUI row shows: the URL without its scheme, its path or its trailing slash.
@@ -2605,6 +2721,13 @@ fn run() -> Result<u8, (u8, String)> {
     // (docs/spec/tui.md, TUI-1 and TUI-2 land first; the confirmation is TUI-10).
     // A ranking with no row is not a screen: the plain run fails with `no fresh mirror` (exit 1),
     // so the TUI does not open on an empty table and claim success.
+    // One platform source for both paths: the writer's create rules depend on it, so the TUI must
+    // not detect it again (docs/threat-model.md, A10).
+    let platform = if d.id == "pop" {
+        plan::Platform::PopOs
+    } else {
+        plan::Platform::Ubuntu
+    };
     if args.tui && !rows.is_empty() {
         let entries: Vec<tui::Entry> = rows
             .iter()
@@ -2633,9 +2756,21 @@ fn run() -> Result<u8, (u8, String)> {
             facts: &facts,
             rejected: &refused,
         };
-        return tui::run(&model, list_source)
-            .map(|()| 0)
-            .map_err(|e| (1, e.to_string()));
+        let mut driver = TuiDriver {
+            root,
+            sudo: sudo_command(&args),
+            ranked: &ranked,
+            apt_dir: Path::new(apply::APT_DIR),
+            inventory: &apt_sources,
+            roots: &roots,
+            platform,
+            baseline: trusted_baseline.as_ref(),
+            now: if root { now_secs()? } else { 0 },
+            pending: None,
+        };
+        // The TUI returns the exit code its last screen carried: 0 after a write or a plain result,
+        // 3 for a non-root confirmation, the plain run's own code for a refused plan.
+        return tui::run(&model, list_source, &mut driver).map_err(|e| (1, e.to_string()));
     }
     report.block({
         let mut header = vec![header_context(
@@ -2690,11 +2825,6 @@ fn run() -> Result<u8, (u8, String)> {
         recommendation(best, best_country, best_cell.as_deref(), args.verbose, ink),
     ]);
 
-    let platform = if d.id == "pop" {
-        plan::Platform::PopOs
-    } else {
-        plan::Platform::Ubuntu
-    };
     // The backup id is fixed before the plan is printed so the report can name the directory the
     // write will create; the writer is then handed the same instant.
     let write_timing = match mode {
@@ -3755,6 +3885,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use crate::http::Canned;
+    use tui::Driver;
 
     /// Every host listed at `/` — the whole-host case — as the eligibility set these tests use.
     fn listed(hosts: &[&str]) -> Vec<sources::MirrorRoot> {
@@ -3893,6 +4024,13 @@ mod tests {
             sudo_command(&parse(&["-a", "-c", "DE"])),
             "sudo apt-scout --country DE --any"
         );
+        // A non-root `--tui` run repeats its mode: without it the line runs the plain pipeline,
+        // and the round trip below proves the copy parses back into the same mode.
+        let line = sudo_command(&parse(&["--tui", "-c", "LT"]));
+        assert_eq!(line, "sudo apt-scout --country LT --tui");
+        let argv: Vec<&str> = line.split_whitespace().skip(2).collect();
+        let round_trip = parse(&argv);
+        assert!(round_trip.tui, "the printed line lost --tui: {line}");
         // A restore's line is exactly the long form, whatever else the run was given: the backup
         // and the write are the whole command, and `-r` is spelled out for a reader copying it.
         for argv in [
@@ -7267,6 +7405,113 @@ mod tests {
         }
     }
 
+    /// The seam's lines are the CLI's lines: the TUI composes nothing of its own, so a plan shown on
+    /// the screen is the plan the report would print (docs/threat-model.md, A10).
+    #[test]
+    fn the_tui_seam_shows_the_lines_the_cli_would_print() {
+        let apt = TempApt::new("seam");
+        apt.write(
+            "sources.list",
+            "deb http://archive.ubuntu.com/ubuntu noble main\n",
+        );
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(&apt.0, &hosts, false);
+        let selected = probed(MIRROR, verify::SignatureStatus::verified_for_test());
+        let plan = build_plan(
+            &apt.0,
+            &inventory,
+            &hosts,
+            &selected,
+            plan::Platform::Ubuntu,
+        )
+        .expect("the fixture is writable")
+        .expect("a plan for the selected mirror");
+        let mut expected = plan_changes(&apt.0, &inventory, &plan, Painter::plain());
+        expected.extend(planned_change_lines(
+            &apt.0,
+            &inventory,
+            &plan,
+            None,
+            Painter::plain(),
+        ));
+        let ranked = vec![selected];
+        let mut driver = TuiDriver {
+            root: false,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: &ranked,
+            apt_dir: &apt.0,
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            now: 0,
+            pending: None,
+        };
+        match driver.prepare(&[0]) {
+            tui::Prepared::Plan { lines } => assert_eq!(lines, expected),
+            tui::Prepared::Refused { lines, .. } => {
+                panic!("a verified mirror must plan: {lines:?}")
+            }
+        }
+        // The plan travels inside the driver, so `commit` needs no argument from a key.
+        assert!(driver.pending.is_some());
+    }
+
+    /// `commit` before `prepare`, and `commit` as a non-root uid, both refuse: the seam cannot write a
+    /// plan it never built, and it cannot write at all without root (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn the_tui_seam_refuses_to_write_what_it_has_nothing_to_write() {
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(std::path::Path::new(apply::APT_DIR), &hosts, false);
+        let mut nobody = TuiDriver {
+            root: false,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: &[],
+            apt_dir: std::path::Path::new(apply::APT_DIR),
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            now: 0,
+            pending: None,
+        };
+        match nobody.commit() {
+            tui::Committed::NotRoot { line } => assert_eq!(line, "sudo apt-scout --tui"),
+            _ => panic!("a non-root run must be told to use sudo, not written"),
+        }
+        nobody.root = true;
+        match nobody.commit() {
+            tui::Committed::Refused { lines, .. } => {
+                assert!(lines.iter().any(|line| line.contains("no plan")));
+            }
+            _ => panic!("a commit with no prepared plan must refuse"),
+        }
+    }
+
+    /// Nothing checked is its own answer, not an empty plan.
+    #[test]
+    fn the_tui_seam_says_when_nothing_is_checked() {
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(std::path::Path::new(apply::APT_DIR), &hosts, false);
+        let mut driver = TuiDriver {
+            root: true,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: &[],
+            apt_dir: std::path::Path::new(apply::APT_DIR),
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            now: 0,
+            pending: None,
+        };
+        match driver.prepare(&[]) {
+            tui::Prepared::Refused { lines, .. } => {
+                assert!(lines.iter().any(|line| line.contains("nothing is checked")));
+            }
+            _ => panic!("an empty selection must be refused with a reason"),
+        }
+    }
     /// `--verbose` detail: country, address, AS holder, both pocket dates with their lag, and the
     /// signature status. Unknown answers stay visible as unknown instead of disappearing.
     #[test]
