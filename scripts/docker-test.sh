@@ -1086,9 +1086,8 @@ fi
 #   must be the writer's, with a MANIFEST in it. `prepare` itself is proven by
 #   `the_tui_seam_shows_the_lines_the_cli_would_print`, which compares its plan with the CLI's bytes.
 rc=0; got=$(wcase ubuntu:24.04 "$FIX_LEGACY" "/apt-scout __write-harness tui-seam" 2>&1) || true
-backup=$(printf '%s\n' "$got" | grep -o 'OK backup=/var/backups/apt-scout/[^ ]* via=tui-seam' | head -1)
-if [ "$rc" -eq 0 ] \
-  && [ -n "$backup" ] \
+backup=$(printf '%s\n' "$got" | grep -o 'OK backup=/var/backups/apt-scout/[^ ]* via=tui-seam' | head -1 || true)
+if [ -n "$backup" ] \
   && printf '%s\n' "$got" | grep -qx 'rc=0' \
   && printf '%s\n' "$got" | grep -qx 'backups=yes' \
   && printf '%s\n' "$got" | grep -qx 'same=no'; then
@@ -1096,7 +1095,7 @@ if [ "$rc" -eq 0 ] \
   # backup id is the run's real clock and the assertion reads it from the line rather than pinning it.
   pass "W34 tui seam -> $backup, the writer's backup with its manifest"
 else
-  fail "W34 tui seam -> exit $rc: $(echo "$got" | tail -8)"
+  fail "W34 tui seam -> $(echo "$got" | tail -8)"
 fi
 
 exit $status
