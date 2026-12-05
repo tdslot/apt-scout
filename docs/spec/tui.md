@@ -27,7 +27,7 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   into a plan stay the writer's, never the TUI's.
   The first checked mirror in rank order MUST be the primary (active URI); other checked mirrors MUST
   be written as commented `alternative` lines (see Apply).
-- `TUI-6` (partial: move, toggle and quit ship; `Tab` focus, `Enter`, `Insert`, `Delete`, `r` and `?` do not)
+- `TUI-6` (partial: move, toggle, `Enter` and quit ship; `Tab` focus, `Insert`, `Delete`, `r` and `?` do not)
   The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted).
   - `Up`/`Down`: move in the focused section. `Left`/`Right`: switch tab/page within a section
     (e.g. the `-updates` and `-security` detail tabs) or collapse/expand details.
@@ -41,9 +41,13 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   - `Delete`/`Del` (last milestone): remove the highlighted entry from the list (asks to
     confirm; only affects the current run, never apt files).
   - `r`: re-probe. `?`: help.
-- `TUI-7` (planned) Zero-effort flow: defaults MUST be right, so pressing `Enter` through the flow MUST
+- `TUI-7` Zero-effort flow: defaults MUST be right, so pressing `Enter` through the flow MUST
   save the best fresh mirror among the existing candidates.
   The TUI SHOULD keep the step count minimal, but MUST never hide information the user needs.
+  The plan is built **before** the confirmation dialog and the dialog shows that plan, not a description of one:
+  the files, the old URI and the new one, and the backup path the write will create. A keystroke confirms a plan
+  that already exists and is already on screen, which is what keeps the privilege rule intact — the key carries no
+  data, because the data was read and validated before the key was pressed (docs/threat-model.md, A10).
   Base path (3 steps):
   1. Mirror table with the `Recommended` mirror pre-checked and a one-line summary of what will
      change; `Enter` continues.
@@ -59,8 +63,8 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   warnings (e.g. only http, lag near `MAX_LAG`, different country), a custom mirror failed its probe,
   no fresh mirror found, the write failed (show the reason and the state of the backup, which is
   untouched).
-- `TUI-9` (planned) Every dialog MUST show its available keys in a footer bar.
-- `TUI-10` (planned) Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the
+- `TUI-9` Every dialog MUST show its available keys in a footer bar.
+- `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
   the `sudo apt-scout --tui` line.
   Every other Apply rule below holds unchanged.

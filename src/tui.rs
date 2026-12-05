@@ -90,21 +90,75 @@ impl Model<'_> {
     fn len(&self) -> usize {
         self.entries.len() + self.rejected.len()
     }
-
-    /// The key a row is remembered by: its URL, already escaped where the facts were built.
-    ///
-    /// A row is not keyed by its position: a refused row joining the table would move every
-    /// position below it and print one mirror's facts beside another mirror's checkbox.
-    fn key_of(&self, row: usize) -> Option<&str> {
-        self.facts.get(row).map(|facts| facts.url.as_str())
-    }
 }
 
+/// What a keystroke asks the run to do.
+///
+/// `commit` takes no arguments, so a key cannot carry data: it selects between two options a key is
+/// allowed to select, and the plan it confirms was built and shown before it was pressed
+/// (docs/threat-model.md, A10). Only `src/main.rs` implements this, so `tui.rs` never names the
+/// writer and the seam is structural rather than a rule someone has to remember.
+pub trait Driver {
+    /// Build the plan a confirmation would write, for the chosen rows in rank order.
+    fn prepare(&mut self, chosen: &[usize]) -> Prepared;
+    /// Write the plan `prepare` built. No arguments: there is nothing for a key to pass.
+    fn commit(&mut self) -> Committed;
+    /// Whether this uid may write at all.
+    fn root(&self) -> bool;
+    /// The line a refused non-root run prints, so the copy runs the same mode.
+    fn sudo_line(&self) -> String;
+}
+
+/// The plan a confirmation would write, as the lines that describe it, or why there is none.
+pub enum Prepared {
+    Plan {
+        lines: Vec<String>,
+    },
+    /// A refusal carries the exit code the plain run would have used for the same answer.
+    Refused {
+        lines: Vec<String>,
+        exit: u8,
+    },
+}
+
+/// What a confirmation did.
+pub enum Committed {
+    Written {
+        lines: Vec<String>,
+    },
+    Refused {
+        lines: Vec<String>,
+        exit: u8,
+    },
+    /// Non-root: the run prints the line that repeats it under `sudo` and exits 3, as the plain run does.
+    NotRoot {
+        line: String,
+    },
+}
+
+/// The screen the keys act on. The confirmation accepts no toggle, so nothing the plan describes can
+/// change while it is open and the plan cannot go stale.
+#[derive(Clone)]
+pub enum Screen {
+    Table,
+    Confirm {
+        lines: Vec<String>,
+    },
+    Result {
+        lines: Vec<String>,
+        exit: u8,
+        /// Whether a write landed. A terminal that breaks afterwards must not turn that into a
+        /// failed run (security audit of PR #162).
+        landed: bool,
+    },
+}
 /// What the keys have changed so far: where the cursor is, and which mirrors are checked.
 pub struct State {
     pub cursor: Option<usize>,
-    /// The checked mirrors by URL, so the set cannot hold one mirror twice.
-    pub checked: BTreeSet<String>,
+    /// The checked rows by **index**, never by a display string: `control_free` is not injective,
+    /// so a lookup by escaped URL could tick one row and prepare another (security audit of
+    /// PR #162). The entries are fixed when the model is built, so an index is stable for the run.
+    pub checked: BTreeSet<usize>,
 }
 
 impl State {
@@ -114,9 +168,8 @@ impl State {
         let mut checked = BTreeSet::new();
         if let Some(first) = model.entries.first()
             && first.recommended
-            && let Some(key) = model.key_of(0)
         {
-            checked.insert(key.to_string());
+            checked.insert(0);
         }
         Self { cursor, checked }
     }
@@ -126,10 +179,8 @@ impl State {
         self.cursor.filter(|row| *row < model.entries.len())
     }
 
-    fn is_checked(&self, model: &Model<'_>, row: usize) -> bool {
-        model
-            .key_of(row)
-            .is_some_and(|key| self.checked.contains(key))
+    fn is_checked(&self, _model: &Model<'_>, row: usize) -> bool {
+        self.checked.contains(&row)
     }
 
     /// `Space` on a refused row changes nothing: TUI-4 says such a row is not checkable.
@@ -137,11 +188,8 @@ impl State {
         let Some(row) = self.accepted(model) else {
             return;
         };
-        let Some(key) = model.key_of(row) else {
-            return;
-        };
-        if !self.checked.remove(key) {
-            self.checked.insert(key.to_string());
+        if !self.checked.remove(&row) {
+            self.checked.insert(row);
         }
     }
 
@@ -221,9 +269,43 @@ fn table_rows(model: &Model<'_>, state: &State) -> Vec<Row<'static>> {
     out
 }
 
-/// One frame: the ranked table, the refused rows after it, the panel of the highlighted row, and
-/// the footer of keys. Separate from [`run`] so a `TestBackend` can render it without a terminal.
-pub fn draw(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: &str) {
+/// One frame: the screen the keys act on.
+pub fn draw(
+    frame: &mut Frame,
+    model: &Model<'_>,
+    state: &State,
+    screen: &Screen,
+    list_source: &str,
+) {
+    match screen {
+        Screen::Table => draw_table(frame, model, state, list_source),
+        Screen::Confirm { lines } => draw_dialog(frame, " Apply changes? ", lines, CONFIRM_KEYS),
+        Screen::Result { lines, .. } => draw_dialog(frame, " Result ", lines, RESULT_KEYS),
+    }
+}
+
+/// The dialog footer: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
+const CONFIRM_KEYS: &str = "Enter write  ·  Esc back";
+const RESULT_KEYS: &str = "Enter quit";
+
+/// A dialog: a bordered box of already-composed lines, cut with an ellipsis rather than clipped, and
+/// a footer naming the keys that work on this screen.
+fn draw_dialog(frame: &mut Frame, title: &str, lines: &[String], keys: &str) {
+    let area = frame.area();
+    let inner = usize::from(area.width.saturating_sub(2));
+    let body: Vec<Line> = lines
+        .iter()
+        .map(|line| Line::from(clip(line, inner)))
+        .collect();
+    let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
+    frame.render_widget(
+        Paragraph::new(body).block(Block::bordered().title(title)),
+        areas[0],
+    );
+    frame.render_widget(Paragraph::new(keys.to_string()), areas[1]);
+}
+
+fn draw_table(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: &str) {
     let area = frame.area();
     // The panel's own width, minus the two border cells, is what a fact has to fit in.
     let inner = usize::from(area.width.saturating_sub(2));
@@ -428,10 +510,118 @@ impl Drop for Session {
     }
 }
 
+/// What a key did to the screen.
+enum Route {
+    Stay(Screen),
+    Quit,
+}
+
+/// One key on one screen, as a pure state transition. Separate from [`run`] so the flow is testable
+/// without a terminal: the keys, the driver's answers and the screen that follows are a unit that
+/// needs no TTY (docs/spec/tui.md, TUI-7).
+fn route(
+    screen: &Screen,
+    key: KeyCode,
+    ctrl: bool,
+    model: &Model<'_>,
+    state: &mut State,
+    driver: &mut dyn Driver,
+) -> Route {
+    match screen {
+        Screen::Table => match key {
+            KeyCode::Char('q') | KeyCode::Esc => Route::Quit,
+            KeyCode::Char('c') if ctrl => Route::Quit,
+            KeyCode::Down | KeyCode::Char('j') => {
+                state.move_by(model, 1);
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                state.move_by(model, -1);
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Char(' ') => {
+                state.toggle(model);
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Enter => {
+                let (primary, alternatives) = primary_and_alternatives(model, state);
+                let mut chosen: Vec<usize> = Vec::new();
+                if let Some(primary) = primary {
+                    chosen.push(primary);
+                    chosen.extend(alternatives);
+                }
+                Route::Stay(match driver.prepare(&chosen) {
+                    Prepared::Plan { lines } => Screen::Confirm { lines },
+                    Prepared::Refused { lines, exit } => Screen::Result {
+                        lines,
+                        exit,
+                        landed: false,
+                    },
+                })
+            }
+            _ => Route::Stay(Screen::Table),
+        },
+        // The dialog accepts no toggle: nothing the plan describes can change under it, so the plan
+        // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7).
+        Screen::Confirm { .. } => match key {
+            KeyCode::Enter => {
+                let committed = if driver.root() {
+                    driver.commit()
+                } else {
+                    Committed::NotRoot {
+                        line: driver.sudo_line(),
+                    }
+                };
+                let (lines, exit, landed) = match committed {
+                    Committed::Written { lines } => (lines, 0, true),
+                    Committed::Refused { lines, exit } => (lines, exit, false),
+                    // The plain run prints this line and exits 3, so the TUI's last screen repeats it and
+                    // the process leaves with the same code (docs/spec/tui.md, TUI-7 step 2).
+                    Committed::NotRoot { line } => (vec![line], 3, false),
+                };
+                Route::Stay(Screen::Result {
+                    lines,
+                    exit,
+                    landed,
+                })
+            }
+            KeyCode::Esc => Route::Stay(Screen::Table),
+            KeyCode::Char('c') if ctrl => Route::Quit,
+            _ => Route::Stay(screen.clone()),
+        },
+        Screen::Result { .. } => match key {
+            KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => Route::Quit,
+            KeyCode::Char('c') if ctrl => Route::Quit,
+            _ => Route::Stay(screen.clone()),
+        },
+    }
+}
+
+/// How a TUI session ended.
+///
+/// A write that has already landed outranks a terminal that broke afterwards: the exit code is the
+/// write's outcome, and the terminal error is reported beside it rather than in place of it
+/// (security audit of PR #162).
+pub struct Ended {
+    pub exit: u8,
+    pub error: Option<io::Error>,
+    /// A write landed before the terminal failed, if it failed at all.
+    pub landed: bool,
+}
+
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
 /// read or draw error, and a panic (the hook restores before it chains to the previous one).
-pub fn run(model: &Model<'_>, list_source: &str) -> io::Result<()> {
-    let mut session = Session::start()?;
+pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> Ended {
+    let mut session = match Session::start() {
+        Ok(session) => session,
+        Err(error) => {
+            return Ended {
+                exit: 1,
+                error: Some(error),
+                landed: false,
+            };
+        }
+    };
     let hooks = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
@@ -440,42 +630,71 @@ pub fn run(model: &Model<'_>, list_source: &str) -> io::Result<()> {
         hooks(info);
     }));
     let mut state = State::new(model);
-    let outcome = loop {
-        if let Err(error) = session
+    let mut screen = Screen::Table;
+    let mut exit = 0;
+    let mut landed = false;
+    let mut error: Option<io::Error> = None;
+    loop {
+        if let Err(draw_error) = session
             .terminal
-            .draw(|frame| draw(frame, model, &state, list_source))
+            .draw(|frame| draw(frame, model, &state, &screen, list_source))
         {
-            break Err(error);
+            error = Some(draw_error);
+            break;
         }
-        match event::read() {
-            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
-                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Ok(()),
-                KeyCode::Down | KeyCode::Char('j') => state.move_by(model, 1),
-                KeyCode::Up | KeyCode::Char('k') => state.move_by(model, -1),
-                KeyCode::Char(' ') => state.toggle(model),
-                _ => {}
-            },
+        let quit = match event::read() {
+            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
+                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                match route(&screen, key.code, ctrl, model, &mut state, driver) {
+                    Route::Stay(next) => {
+                        if let Screen::Result {
+                            exit: code,
+                            landed: wrote,
+                            ..
+                        } = &next
+                        {
+                            exit = *code;
+                            landed = *wrote;
+                        }
+                        screen = next;
+                        false
+                    }
+                    Route::Quit => true,
+                }
+            }
             Ok(Event::Resize(width, height)) => {
                 session.terminal.resize(Rect::new(0, 0, width, height)).ok();
+                false
             }
-            Ok(_) => {}
-            Err(error) => break Err(error),
+            Ok(_) => false,
+            Err(read_error) => {
+                error = Some(read_error);
+                break;
+            }
+        };
+        if quit {
+            break;
         }
-    };
+    }
     session.restore();
-    outcome
+    Ended {
+        exit,
+        error,
+        landed,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Entry, FALLBACK_AREA, Model, RejectedRow, State, area_of, clip, draw,
-        primary_and_alternatives, scheme_of,
+        CONFIRM_KEYS, Committed, Driver, Entry, FALLBACK_AREA, Model, Prepared, RejectedRow, Route,
+        Screen, State, area_of, clip, draw, draw_dialog, primary_and_alternatives, route,
+        scheme_of,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyCode;
     use ratatui::crossterm::terminal::WindowSize;
 
     fn entries() -> Vec<Entry> {
@@ -547,7 +766,7 @@ mod tests {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, state, LIST))
+            .draw(|frame| draw(frame, model, state, &Screen::Table, LIST))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -800,5 +1019,272 @@ mod tests {
         let (primary, alternatives) = primary_and_alternatives(&model, &state);
         assert_eq!(primary, None);
         assert!(alternatives.is_empty());
+    }
+
+    /// A driver that records what the flow asked of it and never writes.
+    struct FakeDriver {
+        root: bool,
+        prepared_with: Vec<usize>,
+        commits: usize,
+        plan: Vec<String>,
+    }
+
+    impl Driver for FakeDriver {
+        fn prepare(&mut self, chosen: &[usize]) -> Prepared {
+            self.prepared_with = chosen.to_vec();
+            Prepared::Plan {
+                lines: self.plan.clone(),
+            }
+        }
+
+        fn commit(&mut self) -> Committed {
+            self.commits += 1;
+            Committed::Written {
+                lines: vec![String::from("wrote nothing in this test")],
+            }
+        }
+
+        fn root(&self) -> bool {
+            self.root
+        }
+
+        fn sudo_line(&self) -> String {
+            String::from("sudo apt-scout --tui")
+        }
+    }
+
+    fn fake(root: bool) -> FakeDriver {
+        FakeDriver {
+            root,
+            prepared_with: Vec::new(),
+            commits: 0,
+            plan: vec![String::from(
+                "  sources.list  http://a.example  ->  http://b.example",
+            )],
+        }
+    }
+
+    /// `Enter` on the table asks the driver to build a plan for exactly the checked rows, in rank
+    /// order, and the screen that follows is the confirmation (docs/spec/tui.md, TUI-7).
+    #[test]
+    fn enter_on_the_table_prepares_the_plan_for_the_checked_rows() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 1);
+        state.toggle(&model);
+        let mut driver = fake(true);
+        let route = route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        );
+        assert_eq!(
+            driver.prepared_with,
+            vec![0, 1],
+            "primary first, then alternatives"
+        );
+        match route {
+            Route::Stay(Screen::Confirm { lines }) => assert_eq!(lines, driver.plan),
+            _ => panic!("Enter on the table must open the confirmation"),
+        }
+    }
+
+    /// A non-root uid confirms the same plan and writes nothing: the writer is never called, and the
+    /// screen prints the line that runs the same mode under `sudo` (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn a_non_root_confirmation_never_calls_the_writer() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(false);
+        let confirm = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Result { lines, .. }) => {
+                assert_eq!(lines, vec![String::from("sudo apt-scout --tui")]);
+            }
+            _ => panic!("a confirmation must land on the result screen"),
+        }
+        assert_eq!(
+            driver.commits, 0,
+            "a non-root run must never reach the writer"
+        );
+    }
+
+    /// The dialog takes no toggle: the plan on screen cannot go stale while it is open.
+    #[test]
+    fn the_confirmation_accepts_no_toggle() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        let checked_before = state.checked.clone();
+        let mut driver = fake(true);
+        let confirm = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        match route(
+            &confirm,
+            KeyCode::Char(' '),
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Confirm { lines }) => {
+                assert_eq!(lines, vec![String::from("a plan")])
+            }
+            _ => panic!("Space on the confirmation must change nothing"),
+        }
+        assert_eq!(state.checked, checked_before);
+    }
+
+    /// Every dialog names the keys it has, and only those (docs/spec/tui.md, TUI-9).
+    #[test]
+    fn a_dialog_footer_names_its_keys() {
+        let backend = TestBackend::new(80, 12);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| {
+                draw_dialog(
+                    frame,
+                    " Apply changes? ",
+                    &[String::from("a plan")],
+                    CONFIRM_KEYS,
+                )
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+        }
+        assert!(text.contains("Apply changes?"), "{text}");
+        assert!(text.contains("Enter write"), "{text}");
+        assert!(text.contains("Esc back"), "{text}");
+    }
+
+    /// Two mirrors whose escaped display URLs collide must stay two rows: checking one prepares its
+    /// own index, not the other's (security audit of PR #162 — `control_free` is not injective).
+    #[test]
+    fn a_colliding_display_url_does_not_check_the_other_row() {
+        let entries = vec![
+            Entry {
+                host: String::from("a.example"),
+                country: String::from("LT"),
+                latency_ms: 10,
+                throughput_bps: 1_000_000,
+                lag_secs: 0,
+                verified: true,
+                recommended: false,
+            },
+            Entry {
+                host: String::from("b.example"),
+                country: String::from("LT"),
+                latency_ms: 10,
+                throughput_bps: 1_000_000,
+                lag_secs: 0,
+                verified: true,
+                recommended: false,
+            },
+        ];
+        let facts = vec![
+            DetailFacts {
+                url: String::from("http://collide.example/ubuntu/"),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.1"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: None,
+                same_as: false,
+            },
+            // The same escaped URL for a different row: the collision the string key could not see.
+            DetailFacts {
+                url: String::from("http://collide.example/ubuntu/"),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.2"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: None,
+                same_as: false,
+            },
+        ];
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &[],
+        };
+        let mut state = State::new(&model);
+        assert!(state.checked.is_empty(), "neither row is recommended");
+        state.move_by(&model, 1);
+        state.toggle(&model);
+        let (primary, alternatives) = primary_and_alternatives(&model, &state);
+        assert_eq!(
+            primary,
+            Some(1),
+            "the row under the cursor is the one prepared"
+        );
+        assert!(alternatives.is_empty(), "the colliding row is not checked");
+    }
+
+    /// The wire the exit contract rests on: a confirmation whose writer succeeded lands with exit 0
+    /// and `landed: true`, and nothing else does (security audit of PR #162 — the wiring was untested).
+    #[test]
+    fn a_written_plan_lands_with_exit_zero() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let confirm = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Result { exit, landed, .. }) => {
+                assert_eq!(exit, 0, "a write that returned Ok is a successful run");
+                assert!(landed, "the writer ran, so the run landed");
+            }
+            _ => panic!("a confirmation must land on the result screen"),
+        }
+        assert_eq!(driver.commits, 1);
     }
 }
