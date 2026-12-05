@@ -1255,4 +1255,36 @@ mod tests {
         );
         assert!(alternatives.is_empty(), "the colliding row is not checked");
     }
+
+    /// The wire the exit contract rests on: a confirmation whose writer succeeded lands with exit 0
+    /// and `landed: true`, and nothing else does (security audit of PR #162 — the wiring was untested).
+    #[test]
+    fn a_written_plan_lands_with_exit_zero() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let confirm = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Result { exit, landed, .. }) => {
+                assert_eq!(exit, 0, "a write that returned Ok is a successful run");
+                assert!(landed, "the writer ran, so the run landed");
+            }
+            _ => panic!("a confirmation must land on the result screen"),
+        }
+        assert_eq!(driver.commits, 1);
+    }
 }
