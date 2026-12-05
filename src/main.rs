@@ -1883,6 +1883,22 @@ impl tui::Driver for TuiDriver<'_> {
         self.sudo.clone()
     }
 }
+/// The process exit for a TUI session.
+///
+/// A write that landed keeps its exit code even when the terminal broke afterwards: a wrapper reads a
+/// non-zero code as "nothing happened, try again", and re-running a write that already landed is the
+/// one wrong answer (security audit of PR #162). A terminal failure before anything landed is a failed
+/// run, because nothing else reports it.
+fn tui_exit(ended: &tui::Ended) -> Result<u8, (u8, String)> {
+    if ended.error.is_some() && !ended.landed {
+        return Err((
+            1,
+            String::from("the terminal failed before anything was written"),
+        ));
+    }
+    Ok(ended.exit)
+}
+
 /// The host a TUI row shows: the URL without its scheme, its path or its trailing slash.
 fn host_of(url: &str) -> String {
     url.trim_end_matches('/')
@@ -2781,20 +2797,10 @@ fn run() -> Result<u8, (u8, String)> {
         // The TUI returns the exit code its last screen carried: 0 after a write or a plain result,
         // 3 for a non-root confirmation, the plain run's own code for a refused plan.
         let ended = tui::run(&model, list_source, &mut driver);
-        // The exit code is the write's outcome. A terminal that broke after the write landed is
-        // reported beside that outcome, because a wrapper reads the code as "did the run work"
-        // (security audit of PR #162).
         if let Some(error) = &ended.error {
             eprintln!("apt-scout: the terminal failed: {error}");
         }
-        if ended.error.is_some() && ended.exit == 0 {
-            // Nothing landed and the terminal failed: that is a failed run, not a quiet one.
-            return Err((
-                1,
-                String::from("the terminal failed before anything was written"),
-            ));
-        }
-        return Ok(ended.exit);
+        return tui_exit(&ended);
     }
     report.block({
         let mut header = vec![header_context(
@@ -7429,6 +7435,37 @@ mod tests {
         }
     }
 
+    /// A wrapped run reads the exit code as "did the run work". A write that landed keeps its code
+    /// even when the terminal broke afterwards; a terminal failure before anything landed is a failed
+    /// run, because nothing else reports it (security audit of PR #162).
+    #[test]
+    fn a_landed_write_keeps_its_exit_code_when_the_terminal_breaks() {
+        let landed = tui::Ended {
+            exit: 0,
+            error: Some(io::Error::other("the terminal went away")),
+            landed: true,
+        };
+        assert_eq!(
+            tui_exit(&landed),
+            Ok(0),
+            "a landed write is not a failed run"
+        );
+        let broken = tui::Ended {
+            exit: 0,
+            error: Some(io::Error::other("the terminal went away")),
+            landed: false,
+        };
+        assert!(
+            tui_exit(&broken).is_err(),
+            "a terminal failure before anything landed is a failed run"
+        );
+        let clean = tui::Ended {
+            exit: 3,
+            error: None,
+            landed: false,
+        };
+        assert_eq!(tui_exit(&clean), Ok(3));
+    }
     /// The seam's lines are the CLI's lines: the TUI composes nothing of its own, so a plan shown on
     /// the screen is the plan the report would print (docs/threat-model.md, A10).
     #[test]

@@ -141,8 +141,16 @@ pub enum Committed {
 #[derive(Clone)]
 pub enum Screen {
     Table,
-    Confirm { lines: Vec<String> },
-    Result { lines: Vec<String>, exit: u8 },
+    Confirm {
+        lines: Vec<String>,
+    },
+    Result {
+        lines: Vec<String>,
+        exit: u8,
+        /// Whether a write landed. A terminal that breaks afterwards must not turn that into a
+        /// failed run (security audit of PR #162).
+        landed: bool,
+    },
 }
 /// What the keys have changed so far: where the cursor is, and which mirrors are checked.
 pub struct State {
@@ -544,7 +552,11 @@ fn route(
                 }
                 Route::Stay(match driver.prepare(&chosen) {
                     Prepared::Plan { lines } => Screen::Confirm { lines },
-                    Prepared::Refused { lines, exit } => Screen::Result { lines, exit },
+                    Prepared::Refused { lines, exit } => Screen::Result {
+                        lines,
+                        exit,
+                        landed: false,
+                    },
                 })
             }
             _ => Route::Stay(Screen::Table),
@@ -560,14 +572,18 @@ fn route(
                         line: driver.sudo_line(),
                     }
                 };
-                let (lines, exit) = match committed {
-                    Committed::Written { lines } => (lines, 0),
-                    Committed::Refused { lines, exit } => (lines, exit),
+                let (lines, exit, landed) = match committed {
+                    Committed::Written { lines } => (lines, 0, true),
+                    Committed::Refused { lines, exit } => (lines, exit, false),
                     // The plain run prints this line and exits 3, so the TUI's last screen repeats it and
                     // the process leaves with the same code (docs/spec/tui.md, TUI-7 step 2).
-                    Committed::NotRoot { line } => (vec![line], 3),
+                    Committed::NotRoot { line } => (vec![line], 3, false),
                 };
-                Route::Stay(Screen::Result { lines, exit })
+                Route::Stay(Screen::Result {
+                    lines,
+                    exit,
+                    landed,
+                })
             }
             KeyCode::Esc => Route::Stay(Screen::Table),
             KeyCode::Char('c') if ctrl => Route::Quit,
@@ -589,6 +605,8 @@ fn route(
 pub struct Ended {
     pub exit: u8,
     pub error: Option<io::Error>,
+    /// A write landed before the terminal failed, if it failed at all.
+    pub landed: bool,
 }
 
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
@@ -600,6 +618,7 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> End
             return Ended {
                 exit: 1,
                 error: Some(error),
+                landed: false,
             };
         }
     };
@@ -613,6 +632,7 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> End
     let mut state = State::new(model);
     let mut screen = Screen::Table;
     let mut exit = 0;
+    let mut landed = false;
     let mut error: Option<io::Error> = None;
     loop {
         if let Err(draw_error) = session
@@ -627,8 +647,14 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> End
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 match route(&screen, key.code, ctrl, model, &mut state, driver) {
                     Route::Stay(next) => {
-                        if let Screen::Result { exit: code, .. } = &next {
+                        if let Screen::Result {
+                            exit: code,
+                            landed: wrote,
+                            ..
+                        } = &next
+                        {
                             exit = *code;
+                            landed = *wrote;
                         }
                         screen = next;
                         false
@@ -651,7 +677,11 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> End
         }
     }
     session.restore();
-    Ended { exit, error }
+    Ended {
+        exit,
+        error,
+        landed,
+    }
 }
 
 #[cfg(test)]
