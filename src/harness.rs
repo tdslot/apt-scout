@@ -18,10 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::TuiDriver;
 use crate::apply::{self, APT_DIR, ApplyError, Touched};
 use crate::digest::sha256;
 use crate::fresh::{self, Probed};
 use crate::plan::{Effect, FileState, Plan, PlanError, PlannedWrite, Platform, SourceName, Target};
+use crate::sources::{self, MirrorRoot};
+use crate::tui::{Committed, Driver};
 use crate::verify::{self, SignatureStatus, VerifiedDate};
 
 /// The `now_secs` every case hands `apply::apply`: 2026-11-12T00:00:00Z.
@@ -56,7 +59,7 @@ const SECURITY_SOURCES: &[u8] =
     b"Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: noble-security\nComponents: main universe\n";
 
 /// Every case this build implements; the dispatch in `main` has one arm per entry.
-const CASES: [&str; 10] = [
+const CASES: [&str; 11] = [
     "selftest",
     "apply",
     "apply-pop",
@@ -67,6 +70,7 @@ const CASES: [&str; 10] = [
     "digest-mismatch",
     "prefixed",
     "escaped-list",
+    "tui-seam",
 ];
 
 /// The names `hostile-names` hands the real parsers: the last one must be accepted, the rest not.
@@ -176,6 +180,7 @@ pub fn main(args: Vec<String>) -> Option<ExitCode> {
         "digest-mismatch" => digest_mismatch(),
         "prefixed" => prefixed(),
         "escaped-list" => escaped_list(),
+        "tui-seam" => tui_seam(),
         _ => {
             eprintln!(
                 "error: unknown write-harness case '{name}'; cases are {}",
@@ -299,6 +304,58 @@ fn write_case(case: Case) -> Result<String, Fault> {
         outcome.backup_id.as_str(),
         written_of(&outcome.touched)
     ))
+}
+
+/// The TUI's own write path, exercised as root inside the disposable container: the plan a
+/// `prepare` leaves in the driver is committed through the seam, which must reach the same writer
+/// the CLI uses and leave the same backup behind (docs/spec/tui.md, TUI-10).
+///
+/// The `prepare` half is proven by `the_tui_seam_shows_the_lines_the_cli_would_print`, which
+/// compares the seam's plan with the CLI's byte for byte; what this case adds is that the write
+/// behind `commit()` actually lands.
+fn tui_seam() -> Result<String, Fault> {
+    require_container()?;
+    let plan = plan_for(Case::Apply)?;
+    let baseline = baseline_of(Case::Apply)?;
+    let roots: [MirrorRoot; 0] = [];
+    let inventory = sources::inventory(Path::new(apply::APT_DIR), &roots, false);
+    let mut driver = TuiDriver {
+        root: true,
+        sudo: String::from("sudo apt-scout --tui"),
+        ranked: &[],
+        apt_dir: Path::new(apply::APT_DIR),
+        inventory: &inventory,
+        roots: &roots,
+        platform: Case::Apply.platform(),
+        baseline: baseline.as_ref(),
+        pending: Some(plan),
+    };
+    let lines = match driver.commit() {
+        Committed::Written { lines } => lines,
+        Committed::Refused { lines, .. } => {
+            return Err(Fault::Harness(format!(
+                "the seam refused a plan it was handed: {}",
+                lines.join(" / ")
+            )));
+        }
+        Committed::NotRoot { .. } => {
+            return Err(Fault::Harness(String::from(
+                "the seam reported a non-root uid inside the write container",
+            )));
+        }
+    };
+    let backup = lines
+        .first()
+        .and_then(|line| line.strip_prefix("backup: "))
+        .ok_or_else(|| Fault::Harness(String::from("the seam printed no backup line")))?;
+    let manifest = Path::new(backup).join("MANIFEST");
+    if !manifest.is_file() {
+        return Err(Fault::Harness(format!(
+            "no MANIFEST in the backup the seam reported: {}",
+            manifest.display()
+        )));
+    }
+    Ok(format!("OK backup={backup} via=tui-seam"))
 }
 
 /// The targets one run changed, relative to `/etc/apt`, comma-separated and in change order.
