@@ -1732,7 +1732,8 @@ fn tui_rejected(rejected: &[Rejected]) -> Vec<tui::RejectedRow> {
         .iter()
         .map(|rejected| tui::RejectedRow {
             host: escape::control_free(&rejected.host),
-            kind: escape::control_free(&rejected.kind.label()),
+            // `label()` already escaped the value where it was composed (D93).
+            kind: rejected.kind.label(),
             why: escape::control_free(&rejected.why),
         })
         .collect()
@@ -1833,7 +1834,16 @@ enum Reject {
 
 impl Reject {
     /// The line a reason is grouped under.
+    ///
+    /// The label is escaped at the boundary that owns it: `Reject::Other` carries a string the
+    /// probe composed (`HTTP {code}` today), so this is a mirror-influenced value that reaches the
+    /// terminal in both the grouped section and the `--verbose` listing (D93).
     fn label(&self) -> String {
+        escape::control_free(&self.raw_label())
+    }
+
+    /// The label before escaping, for the one caller that must not escape twice.
+    fn raw_label(&self) -> String {
         match self {
             Reject::NotFound => "404".to_string(),
             Reject::NoDate => "no Date header".to_string(),
@@ -8920,6 +8930,28 @@ mod tests {
         assert_no_control(&lines);
     }
 
+    /// The group label is composed by the probe (`Reject::Other` is `HTTP {code}`), so it is escaped
+    /// with the host and the reason, not trusted because it looks short (D93).
+    #[test]
+    fn the_rejection_label_escapes_what_the_probe_composed() {
+        let rejected = vec![Rejected {
+            host: "m.example".to_string(),
+            kind: Reject::Other("HTTP 4\u{9b}04".to_string()),
+            why: "the server answered with a status".to_string(),
+        }];
+        let section = rejected_section(&rejected, Painter::plain());
+        let detail = rejected_detail(&rejected, Painter::plain());
+        assert_no_control(&section);
+        assert_no_control(&detail);
+        assert!(
+            section
+                .iter()
+                .chain(detail.iter())
+                .any(|line| line.contains("\\x9b")),
+            "the escaped label is invisible: {section:?} {detail:?}"
+        );
+    }
+
     /// The TUI's refused rows carry a host, a short kind and a full reason, all from the probe:
     /// the renderer must be able to trust every one of them.
     #[test]
@@ -8965,6 +8997,7 @@ mod tests {
         "the_planned_diff_escapes_the_bytes_and_both_uris_it_prints",
         "the_as_lookup_note_reference_warning_and_nothing_to_change_line_escape",
         "the_tui_rejected_rows_escape_the_host_the_kind_and_the_reason",
+        "the_rejection_label_escapes_what_the_probe_composed",
     ];
 
     #[test]
