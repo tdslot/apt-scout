@@ -29,6 +29,8 @@ Three properties, each of which is the cheapest version of the rule it keeps:
 
 - **`commit()` takes no arguments.** A key cannot supply bytes because there is no parameter to supply them
   through. The plan waits in the driver's own field, written once by `prepare` and read once by `commit`.
+  The confirmation screen never calls `commit` as a non-root uid at all (`route` checks `root()` first), so the
+  root check inside `commit` is belt-and-braces rather than the mechanism that keeps a key from writing.
 - **`src/tui.rs` never names `apply`.** The module that handles keys cannot reach the writer even by mistake; the
   compiler would need `src/main.rs` to give it a path first.
 - **The plan is built, validated and shown before the confirmation.** The dialog prints the plan's own lines, so
@@ -47,6 +49,6 @@ Three properties, each of which is the cheapest version of the rule it keeps:
 
 ## What it costs
 
-One trait, one implementation of about ninety lines, and a `route` function that had to be separated from the event
-loop to be testable. In exchange the privileged surface of the whole TUI is one file that a reviewer can read in a
-sitting, and the rule is enforced by a signature rather than by review.
+One trait, one implementation of just over a hundred lines, and a `route` function that had to be separated from
+the event loop to be testable. In exchange the privileged surface of the whole TUI is one file that a reviewer can
+  read in a sitting, and the rule is enforced by a signature rather than by review.
