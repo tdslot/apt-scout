@@ -348,7 +348,9 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
 **Status: READY** — D12 closed the Milestone 2 audit, and Milestone 2 is complete on the evidence; the TUI
   chain starts at D13.
 
-- [ ] **D13 — READY; the read-only half is merged as [#149](https://github.com/tdslot/apt-scout/pull/149) in `e99f9a0`.** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
+- [ ] **D13 — READY; the read-only half is [#149](https://github.com/tdslot/apt-scout/pull/149) in `e99f9a0`, the detail
+  panel is [#152](https://github.com/tdslot/apt-scout/pull/152), the selection is [#154](https://github.com/tdslot/apt-scout/pull/154)
+  and the confirmation with the write is [#162](https://github.com/tdslot/apt-scout/pull/162).** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
   cancellation, write result, and terminal restoration.
   As root, confirm validates and writes; as non-root, confirm prints `sudo apt-scout --tui`.
   Landed: `src/tui.rs` draws the ranked table, the detail panel of the highlighted mirror and a footer of keys
@@ -360,10 +362,14 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   facts pin it ([#149](https://github.com/tdslot/apt-scout/pull/149),
   [#152](https://github.com/tdslot/apt-scout/pull/152), [#154](https://github.com/tdslot/apt-scout/pull/154)).
   The panel and the report share `detail_facts`, so a mirror reads the same way in both; the selection is a set of
-  URLs, so a refused row cannot move a checkbox onto another mirror. Landed for TUI-4 and TUI-5: the recommended
-  row is pre-checked and badged, `Space` toggles, refused rows are dimmed with their reason and cannot be checked,
-  and the panel states `primary` and the alternatives. Not landed: the rest of the key map (TUI-6), the flow
-  (TUI-7), the plan's alternative lines and the write (TUI-10).
+  indices, so a refused row cannot move a checkbox onto another mirror.
+  [#154](https://github.com/tdslot/apt-scout/pull/154) ships TUI-4 and TUI-5;
+  [#162](https://github.com/tdslot/apt-scout/pull/162) ships TUI-7 and TUI-10 through a trait
+  whose `commit()` takes no arguments
+  ([ADR-0014](docs/decisions/0014-why-the-tui-reaches-its-writer-through-a-no-argument-commit.md)): the plan is built by
+  the CLI builder, shown before the key, and written by the CLI writer with the run's baseline; a non-root
+  confirmation prints the `sudo` line and exits 3. Not landed: the rest of the key map (TUI-6), the extra steps
+  TUI-8 needs, and a container run of the write through the seam.
   TUI-11 holds: the terminal is restored on every path, and `--tui` with `--list` is refused rather than
   dropping one of the two.
 
@@ -648,6 +654,13 @@ constructed environment to any child.
   arrive with DNS zone-file comment lines before the record, and both readers took the first field of the first line,
   so `;;` became the AS number. The answer parser now reads the first line that is not a comment and the check script
   does the same in `awk`; the parser test pins the comment case and fails without it. [SPEC: docs/spec/pipeline.md]
+
+- [ ] **D95 — OPEN, found while running the Docker matrix on 2026-12-05.** `scripts/docker-test.sh` has no
+  internal watchdog: `timeout N bash scripts/docker-test.sh` kills the shell but not the `docker run` children it
+  started, so a bound hit leaves the script running and the caller gone. Twice today a run outlived its own bound by
+  20 minutes. Fix: the script records each step's start and aborts itself past a per-step ceiling, cleaning the
+  container it started; then a bound hit is the script's own verdict instead of the caller's guess. [SPEC:
+  docs/spec/testing.md]
 
 ## Change log
 
