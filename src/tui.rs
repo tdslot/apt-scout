@@ -90,14 +90,6 @@ impl Model<'_> {
     fn len(&self) -> usize {
         self.entries.len() + self.rejected.len()
     }
-
-    /// The key a row is remembered by: its URL, already escaped where the facts were built.
-    ///
-    /// A row is not keyed by its position: a refused row joining the table would move every
-    /// position below it and print one mirror's facts beside another mirror's checkbox.
-    fn key_of(&self, row: usize) -> Option<&str> {
-        self.facts.get(row).map(|facts| facts.url.as_str())
-    }
 }
 
 /// What a keystroke asks the run to do.
@@ -155,8 +147,10 @@ pub enum Screen {
 /// What the keys have changed so far: where the cursor is, and which mirrors are checked.
 pub struct State {
     pub cursor: Option<usize>,
-    /// The checked mirrors by URL, so the set cannot hold one mirror twice.
-    pub checked: BTreeSet<String>,
+    /// The checked rows by **index**, never by a display string: `control_free` is not injective,
+    /// so a lookup by escaped URL could tick one row and prepare another (security audit of
+    /// PR #162). The entries are fixed when the model is built, so an index is stable for the run.
+    pub checked: BTreeSet<usize>,
 }
 
 impl State {
@@ -166,9 +160,8 @@ impl State {
         let mut checked = BTreeSet::new();
         if let Some(first) = model.entries.first()
             && first.recommended
-            && let Some(key) = model.key_of(0)
         {
-            checked.insert(key.to_string());
+            checked.insert(0);
         }
         Self { cursor, checked }
     }
@@ -178,10 +171,8 @@ impl State {
         self.cursor.filter(|row| *row < model.entries.len())
     }
 
-    fn is_checked(&self, model: &Model<'_>, row: usize) -> bool {
-        model
-            .key_of(row)
-            .is_some_and(|key| self.checked.contains(key))
+    fn is_checked(&self, _model: &Model<'_>, row: usize) -> bool {
+        self.checked.contains(&row)
     }
 
     /// `Space` on a refused row changes nothing: TUI-4 says such a row is not checkable.
@@ -189,11 +180,8 @@ impl State {
         let Some(row) = self.accepted(model) else {
             return;
         };
-        let Some(key) = model.key_of(row) else {
-            return;
-        };
-        if !self.checked.remove(key) {
-            self.checked.insert(key.to_string());
+        if !self.checked.remove(&row) {
+            self.checked.insert(row);
         }
     }
 
@@ -593,10 +581,28 @@ fn route(
     }
 }
 
+/// How a TUI session ended.
+///
+/// A write that has already landed outranks a terminal that broke afterwards: the exit code is the
+/// write's outcome, and the terminal error is reported beside it rather than in place of it
+/// (security audit of PR #162).
+pub struct Ended {
+    pub exit: u8,
+    pub error: Option<io::Error>,
+}
+
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
 /// read or draw error, and a panic (the hook restores before it chains to the previous one).
-pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> io::Result<u8> {
-    let mut session = Session::start()?;
+pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> Ended {
+    let mut session = match Session::start() {
+        Ok(session) => session,
+        Err(error) => {
+            return Ended {
+                exit: 1,
+                error: Some(error),
+            };
+        }
+    };
     let hooks = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
@@ -607,12 +613,14 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> io:
     let mut state = State::new(model);
     let mut screen = Screen::Table;
     let mut exit = 0;
-    let outcome = loop {
-        if let Err(error) = session
+    let mut error: Option<io::Error> = None;
+    loop {
+        if let Err(draw_error) = session
             .terminal
             .draw(|frame| draw(frame, model, &state, &screen, list_source))
         {
-            break Err(error);
+            error = Some(draw_error);
+            break;
         }
         let quit = match event::read() {
             Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
@@ -633,14 +641,17 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> io:
                 false
             }
             Ok(_) => false,
-            Err(error) => break Err(error),
+            Err(read_error) => {
+                error = Some(read_error);
+                break;
+            }
         };
         if quit {
-            break Ok(exit);
+            break;
         }
-    };
+    }
     session.restore();
-    outcome
+    Ended { exit, error }
 }
 
 #[cfg(test)]
@@ -1146,5 +1157,72 @@ mod tests {
         assert!(text.contains("Apply changes?"), "{text}");
         assert!(text.contains("Enter write"), "{text}");
         assert!(text.contains("Esc back"), "{text}");
+    }
+
+    /// Two mirrors whose escaped display URLs collide must stay two rows: checking one prepares its
+    /// own index, not the other's (security audit of PR #162 — `control_free` is not injective).
+    #[test]
+    fn a_colliding_display_url_does_not_check_the_other_row() {
+        let entries = vec![
+            Entry {
+                host: String::from("a.example"),
+                country: String::from("LT"),
+                latency_ms: 10,
+                throughput_bps: 1_000_000,
+                lag_secs: 0,
+                verified: true,
+                recommended: false,
+            },
+            Entry {
+                host: String::from("b.example"),
+                country: String::from("LT"),
+                latency_ms: 10,
+                throughput_bps: 1_000_000,
+                lag_secs: 0,
+                verified: true,
+                recommended: false,
+            },
+        ];
+        let facts = vec![
+            DetailFacts {
+                url: String::from("http://collide.example/ubuntu/"),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.1"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: None,
+                same_as: false,
+            },
+            // The same escaped URL for a different row: the collision the string key could not see.
+            DetailFacts {
+                url: String::from("http://collide.example/ubuntu/"),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.2"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: None,
+                same_as: false,
+            },
+        ];
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &[],
+        };
+        let mut state = State::new(&model);
+        assert!(state.checked.is_empty(), "neither row is recommended");
+        state.move_by(&model, 1);
+        state.toggle(&model);
+        let (primary, alternatives) = primary_and_alternatives(&model, &state);
+        assert_eq!(
+            primary,
+            Some(1),
+            "the row under the cursor is the one prepared"
+        );
+        assert!(alternatives.is_empty(), "the colliding row is not checked");
     }
 }

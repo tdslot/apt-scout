@@ -417,22 +417,30 @@ What the design imposes now so D13 does not have to revisit it:
 - Custom mirror URLs typed in the TUI (docs/spec/apply.md, Custom URLs) are input A4: they are validated and probed
   before the plan is built and reach it only through B4's re-validation.
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
-- The selection TUI-5 adds is a set of *escaped* URLs, so it is a display key and never a URI: a plan is built from
-  the indices `primary_and_alternatives` returns, because minting a URI from that set would carry `\x1b` text into a
-  write.
-- TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the confirmation, so
-  `Enter` on the dialog confirms a plan that already exists and is already on screen. The keystroke still carries no
-  data — it selects between two options a keystroke is allowed to select — and the bytes the writer receives came from
-  the plan builder, not from the key.
+- The selection TUI-5 adds is a set of **row indices**, not of display strings: `State::checked` holds
+  indices and `primary_and_alternatives` returns indices, because `escape::control_free` is not
+  injective — two mirrors can escape to the same text, and a lookup by string would tick one row and
+  prepare another. A URI is never minted from anything the screen holds: the plan takes the probed
+  entry at that index.
+- TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the
+  confirmation, so `Enter` on the dialog confirms a plan that already exists and is already on screen.
+  The keystroke still carries no data — it selects between two options a keystroke is allowed to
+  select — and the bytes the writer receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
-  (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what `build_plan` receives.
-  `State::checked` holds escaped display strings and is used for nothing on the write path — it is not injective, so a
-  lookup by string could pick a different row than the one under the checkbox and write a mirror the screen never
-  showed. The dialog reuses `plan_changes`/`planned_change_lines` with `Painter::plain()` and styles in ratatui, so
-  no second composer exists for root-printed, mirror-controlled bytes; the ellipsis is applied after escaping.
-  The write takes the baseline from the selected probe's `verified_updates` and the clock the run already read, and a
-  plan is rebuilt rather than reused if anything it described changes after the dialog opens. The same holds for the
-  non-root path, which builds the same plan, prints the `sudo apt-scout --tui` line and writes nothing.
+  (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what
+  `build_plan` receives. `State::checked` holds indices and is the only thing the write path reads; no
+  escaped string is ever resolved back into a row, so the mirror written is the mirror the cursor was
+  on. A test builds two rows whose escaped URLs are identical and asserts that checking one prepares
+  that one.
+  The dialog reuses `plan_changes`/`planned_change_lines` with `Painter::plain()` and styles in
+  ratatui, so no second composer exists for root-printed, mirror-controlled bytes; the ellipsis is
+  applied after escaping.
+  The write takes the run's `trusted_baseline` — the same value `Mode::Write` hands the writer — and
+  reads the backup-id clock inside `commit`, immediately before the write, so a terminal left open
+  cannot date a backup to the session's first second. The plan is prepared once and `apply` re-checks
+  every target before and after the write; nothing under the dialog can change what it describes,
+  because the dialog accepts no toggle. The same holds for the non-root path, which builds the same
+  plan, prints the `sudo apt-scout --tui` line and writes nothing.
 - The TUI keeps a root terminal live, so D13's confirmation lands with the surface A10 already names: a
   keystroke stays authorization for one thing and never carries data.
 
@@ -730,7 +738,8 @@ What the write validates before its first byte, and why each check exists:
   which only `verify::region_date` mints, from the bytes `gpgv` accepted (`src/verify.rs:115`), and which reaches the
   writer through `Probed.verified_updates` (`src/fresh.rs:175`), for the selected mirror's `-updates` `InRelease` and
   for the write baseline (3.9, 3.10).
-  If verification is unavailable, the write fails closed, and a restore plan — which carries no mirror at all — is not
+  If verification is unavailable, the write fails closed, and a restore plan — which carries no mirror at all — is
+  not
   held against a baseline.
   S15.
 - **Creation is planned, never incidental.** `create_one` is reached only from the plan's create record
@@ -750,11 +759,13 @@ What the write validates before its first byte, and why each check exists:
   A backup failure aborts before the first write, and no target is left half-written.
   **A removal is authorized by a backup and never by a mirror:** `validate` refuses any write whose effect is a
   removal unless the plan's authority is `Authority::Restore` (`src/plan.rs:227`), because a removal is the one effect
-  a restore can prove from the manifest it re-derived the plan from — the `create` record it is undoing — and a mirror
+  a restore can prove from the manifest it re-derived the plan from — the `create` record it is undoing — and a
+  mirror
   plan never carries one.
   S8, S17.
 - **The write performs no network request of its own, spawns no process, invokes no shell, resolves no command through
-  `PATH`, and reads no environment variable.** The write path's whole import block is `src/apply.rs:10–20` — std file,
+  `PATH`, and reads no environment variable.** The write path's whole import block is `src/apply.rs:10–20` — std
+  file,
   io, unix fs and path, plus `crate::digest`, `crate::fresh`, `crate::manifest`, `crate::plan` and `crate::verify`: no
   `crate::http`, no `ureq`, no `std::process::Command`.
   `rg -n 'crate::http|ureq|process::Command|env::' src/apply.rs src/plan.rs src/manifest.rs src/digest.rs` prints
@@ -838,7 +849,8 @@ Checklist for a human reviewer.
   used to prove — a sentence that cites itself as its own witness proves nothing.
   A later PR re-checks both with the loop that prints every citation in this record beside the line it lands on, both
   ends of a range included —
-  `rg -o '[A-Za-z0-9_./-]+\.(rs|sh|md|yml|toml):[0-9]+([–-][0-9]+)?' docs/threat-model.md | sort -u | while IFS=: read -r f r; do printf '%s\n' "$r" | sed 's/[–-]/\n/g' | while read -r n; do printf '%s:%s\t%s\n' "$f" "$n" "$(sed -n "${n}p" "$f" 2>&1)"; done; done`
+  `rg -o '[A-Za-z0-9_./-]+\.(rs|sh|md|yml|toml):[0-9]+([–-][0-9]+)?' docs/threat-model.md | sort -u | while IFS=:
+  read -r f r; do printf '%s\n' "$r" | sed 's/[–-]/\n/g' | while read -r n; do printf '%s:%s\t%s\n' "$f" "$n" "$(sed -n "${n}p" "$f" 2>&1)"; done; done`
   — and fixes the pair where they disagree; the loop makes the drift visible in one screen, and the judgement of
   whether a line is the named definition stays with the reviewer.
   The pattern names every file class this record cites — `src/*.rs`, `scripts/docker-test.sh`, `AGENTS.md` and
@@ -888,7 +900,8 @@ Checklist for a human reviewer.
   variant that pauses after validation).
   Expected: write aborts on the dev/ino or digest mismatch, target unchanged.
   *Fails when* the write proceeds on the substituted inode.
-- **S7 — `:ro` → `:rw` mount.** Run the write against `/etc/apt` mounted read-only: exit 1 with the OS error verbatim,
+- **S7 — `:ro` → `:rw` mount.** Run the write against `/etc/apt` mounted read-only: exit 1 with the OS error
+  verbatim,
   no temp file left behind, backup directory either absent or untouched, and a second run does not treat the leftover
   as a backup.
   The read-only root is the container's own rootfs and not a bind mount: W10 runs it through `wro`, which adds
@@ -1097,7 +1110,8 @@ State of every delta the rulings in sections 7 and 8 require.
    baseline is the canonical reference when its own `verified_updates` field is `Some`, otherwise the newest candidate
    whose own `verified_updates` field is `Some`, and that a write fails closed when neither exists; and that trusted
    freshness dates are a value only a `Verified` status can construct (`VerifiedDate`).
-   The write-gate types that must still be built by D9 — an unforgeable status and the verified-plan type — exist now,
+   The write-gate types that must still be built by D9 — an unforgeable status and the verified-plan type — exist
+  now,
    and this item quotes the field it names rather than a method: `Probed` and `Reference` carry
    `verified_updates: Option<VerifiedDate>` (`src/fresh.rs:175`, `src/probe.rs:75`), the unforgeable status is
    `SignatureStatus::Verified(VerifiedProof)` with a private field that only `region_date` can fill
@@ -1236,7 +1250,8 @@ State of every delta the rulings in sections 7 and 8 require.
     `apply::tests::a_restore_replaces_before_it_removes` asserts the copy holds the created bytes).
     What actually refuses the second restore is the record-versus-disk rule: the record says `replace` and the target
     is no longer on disk, which is a disagreement `restore::build` refuses in full (`src/restore.rs:332`).
-    The conclusion the sentence drew — refused, not guessed — is unchanged and was always right; only the mechanism is
+    The conclusion the sentence drew — refused, not guessed — is unchanged and was always right; only the
+  mechanism is
     corrected, and the sentence now says the copy exists and names the refusal that does the work.
 17. **APPLIED — no `SPEC.md` text moves; this item records a correction to the record's own description, as item 16
     does.** Section 5's restore paragraph and B5 named `restore::build` as the reader after D10b's PR had made

@@ -2780,7 +2780,21 @@ fn run() -> Result<u8, (u8, String)> {
         };
         // The TUI returns the exit code its last screen carried: 0 after a write or a plain result,
         // 3 for a non-root confirmation, the plain run's own code for a refused plan.
-        return tui::run(&model, list_source, &mut driver).map_err(|e| (1, e.to_string()));
+        let ended = tui::run(&model, list_source, &mut driver);
+        // The exit code is the write's outcome. A terminal that broke after the write landed is
+        // reported beside that outcome, because a wrapper reads the code as "did the run work"
+        // (security audit of PR #162).
+        if let Some(error) = &ended.error {
+            eprintln!("apt-scout: the terminal failed: {error}");
+        }
+        if ended.error.is_some() && ended.exit == 0 {
+            // Nothing landed and the terminal failed: that is a failed run, not a quiet one.
+            return Err((
+                1,
+                String::from("the terminal failed before anything was written"),
+            ));
+        }
+        return Ok(ended.exit);
     }
     report.block({
         let mut header = vec![header_context(
@@ -7462,8 +7476,19 @@ mod tests {
                 panic!("a verified mirror must plan: {lines:?}")
             }
         }
-        // The plan travels inside the driver, so `commit` needs no argument from a key.
-        assert!(driver.pending.is_some());
+        // The bytes the seam would write are the bytes the CLI would write for the same probe: the
+        // plan travels inside the driver, so `commit` needs no argument from a key, and a key cannot
+        // change what is written (security audit of PR #162).
+        let pending = driver.pending.as_ref().expect("prepare kept the plan");
+        assert_eq!(pending.writes().len(), plan.writes().len());
+        for (from_seam, from_cli) in pending.writes().iter().zip(plan.writes()) {
+            assert_eq!(from_seam.target, from_cli.target);
+            assert_eq!(
+                from_seam.new_bytes, from_cli.new_bytes,
+                "the seam changed the bytes"
+            );
+            assert_eq!(from_seam.digest, from_cli.digest);
+        }
     }
 
     /// `commit` before `prepare`, and `commit` as a non-root uid, both refuse: the seam cannot write a
