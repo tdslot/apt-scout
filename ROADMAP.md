@@ -632,7 +632,8 @@ constructed environment to any child.
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
   requirement is either cited as `ADR-####` or moved to a ledger entry, and no requirement is left
   without the fact it needs to be testable. No behavior change. [docs/AGENTS.md, SPEC: docs/spec/AGENTS.md]
-- [x] **D93 — DONE, found by the security audit of [#154](https://github.com/tdslot/apt-scout/pull/154).** The
+- [x] **D93 — DONE as [#159](https://github.com/tdslot/apt-scout/pull/159), found by the security audit of
+  [#154](https://github.com/tdslot/apt-scout/pull/154).** The
   `--verbose` rejection listing printed `Reject::label()` without `escape::control_free`, while the TUI's refused
   rows escaped it. Latent, not live: `Reject::Other` is built as `format!("HTTP {code}")`, which is numeric
   today, so the string carried no mirror text yet — but it was the one place where a future label change would put
@@ -642,7 +643,8 @@ constructed environment to any child.
   stays **40** because one call site moved rather than grew, and `the_rejection_label_escapes_what_the_probe_composed`
   pins it — the test fails if the call is removed. [SPEC: docs/spec/output.md, docs/spec/non-functional.md]
 
-- [ ] **D94 — OPEN, from issue [#151](https://github.com/tdslot/apt-scout/issues/151).** A Team Cymru TXT answer may
+- [x] **D94 — DONE as [#158](https://github.com/tdslot/apt-scout/pull/158), from issue
+  [#151](https://github.com/tdslot/apt-scout/issues/151).** A Team Cymru TXT answer may
   arrive with DNS zone-file comment lines before the record, and both readers took the first field of the first line,
   so `;;` became the AS number. The answer parser now reads the first line that is not a comment and the check script
   does the same in `awk`; the parser test pins the comment case and fails without it. [SPEC: docs/spec/pipeline.md]
