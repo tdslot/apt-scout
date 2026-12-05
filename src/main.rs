@@ -1775,7 +1775,6 @@ struct TuiDriver<'a> {
     roots: &'a [sources::MirrorRoot],
     platform: plan::Platform,
     baseline: Option<&'a verify::VerifiedDate>,
-    now: u64,
     /// The plan `prepare` built. `commit` writes this and takes no arguments, so a key cannot
     /// supply bytes.
     pending: Option<plan::Plan>,
@@ -1840,7 +1839,19 @@ impl tui::Driver for TuiDriver<'_> {
                 exit: 1,
             };
         };
-        match apply::apply(plan, self.baseline, self.now) {
+        // The clock is read at the write, not when the driver was built: a terminal left open for an
+        // hour must not create a backup whose id is the session's first second (Mode::Write does the
+        // same, and `now_secs` is only the backup-id clock).
+        let now = match now_secs() {
+            Ok(now) => now,
+            Err((code, message)) => {
+                return tui::Committed::Refused {
+                    lines: vec![message],
+                    exit: code,
+                };
+            }
+        };
+        match apply::apply(plan, self.baseline, now) {
             Ok(outcome) => {
                 let mut lines = vec![format!(
                     "backup: {}/{}",
@@ -2765,7 +2776,6 @@ fn run() -> Result<u8, (u8, String)> {
             roots: &roots,
             platform,
             baseline: trusted_baseline.as_ref(),
-            now: if root { now_secs()? } else { 0 },
             pending: None,
         };
         // The TUI returns the exit code its last screen carried: 0 after a write or a plain result,
@@ -7444,7 +7454,6 @@ mod tests {
             roots: &hosts,
             platform: plan::Platform::Ubuntu,
             baseline: None,
-            now: 0,
             pending: None,
         };
         match driver.prepare(&[0]) {
@@ -7472,7 +7481,6 @@ mod tests {
             roots: &hosts,
             platform: plan::Platform::Ubuntu,
             baseline: None,
-            now: 0,
             pending: None,
         };
         match nobody.commit() {
@@ -7502,7 +7510,6 @@ mod tests {
             roots: &hosts,
             platform: plan::Platform::Ubuntu,
             baseline: None,
-            now: 0,
             pending: None,
         };
         match driver.prepare(&[]) {
