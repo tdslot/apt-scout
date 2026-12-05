@@ -60,7 +60,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `CLI-4` | `docs/spec/cli.md` | A run given `-n`, `--no-geo` MUST make no geolocation lookups at all. | implemented |
 | `CLI-5` | `docs/spec/cli.md` | `-t`, `--top <N>` MUST show the N best mirrors, five by default. | implemented |
 | `CLI-6` | `docs/spec/cli.md` | `-s`, `--https-only` MUST make the run consider https mirrors only. | implemented |
-| `CLI-7` | `docs/spec/cli.md` | A run given `--tui` MUST draw the ranked table on the terminal, read only, and MUST be a usage error (exit 2) naming the terminal requirement when standard output is not a terminal (ADR-0013). | implemented |
+| `CLI-7` | `docs/spec/cli.md` | A run given `--tui` MUST draw the ranked table, the refused rows and the plan a write would perform on the terminal, and MUST be a usage error (exit 2) naming the terminal requirement when standard output is not a terminal (ADR-0013). | implemented |
 | `CLI-8` | `docs/spec/cli.md` | `-l`, `--list` MUST print the table and the planned change only, and MUST never write, whatever the uid. | implemented |
 | `CLI-9` | `docs/spec/cli.md` | `-y`, `--yes` MUST skip the one confirmation before a write in a root run. | implemented |
 | `CLI-10` | `docs/spec/cli.md` | `-r`, `--restore` MUST restore the newest backup instead of applying a mirror. | implemented |
@@ -70,7 +70,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `CLI-14` | `docs/spec/cli.md` | A non-root `apt-scout` run MUST NOT write apt sources: discovery, ranking, the recommendation with its reason, the one line `sudo apt-scout`, exit 3. | implemented |
 | `CLI-15` | `docs/spec/cli.md` | A root `sudo apt-scout` run MUST write apt sources: the same discovery and recommendation, one confirmation (`--yes` skips it), the write. | implemented |
 | `CLI-16` | `docs/spec/cli.md` | `apt-scout --list` MUST NOT write apt sources, whatever the uid: the ranked table and the change a write would make, exit 0. | implemented |
-| `CLI-17` | `docs/spec/cli.md` | `apt-scout --tui` MUST NOT write apt sources: the TUI is read only, so a root run changes nothing and a non-root run prints no sudo line. | implemented |
+| `CLI-17` | `docs/spec/cli.md` | `apt-scout --tui` MUST write only through the confirmation TUI-7 and TUI-10 define: a root run writes the plan the dialog displayed, and a non-root run writes nothing, prints the `sudo apt-scout --tui` line and exits 3. | implemented |
 | `CLI-18` | `docs/spec/cli.md` | A non-root `apt-scout --restore` run MUST NOT write apt sources: the one line `sudo apt-scout --restore`, exit 3. | implemented |
 | `CLI-19` | `docs/spec/cli.md` | A root `sudo apt-scout --restore` run MUST write apt sources: the newest backup, after one confirmation (`--yes` skips it). | implemented |
 | `CLI-20` | `docs/spec/cli.md` | Every run of the mirror pipeline MUST print the ranked table, then the recommendation and its reason: host, the mirror's own country, how far `behind` it is, speed, `latency` and signature status. | implemented |
