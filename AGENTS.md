@@ -79,7 +79,7 @@ Default section order:
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
 - Chat language: agent talks to the user in Lithuanian; project artifacts stay English
-- Session closeout: every session ends with an `oracle` consultation as orchestrator — the state, what is done,
+- Session end: every session ends with an `oracle` consultation as orchestrator — the state, what is done,
   what is left, and whether a gate needs the human — recorded as the last step before the report. A session that
   ends on the agent's own summary has no auditor.
 - Language: all project artifacts are English only: AGENTS.md, skills, rules, specs, docs, code comments, commit messages, PR text, CLI output, error messages
