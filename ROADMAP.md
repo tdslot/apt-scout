@@ -632,12 +632,16 @@ constructed environment to any child.
   Acceptance: every `because`, `so that`, `Verified from`, `Measured` and dated observation inside a
   requirement is either cited as `ADR-####` or moved to a ledger entry, and no requirement is left
   without the fact it needs to be testable. No behavior change. [docs/AGENTS.md, SPEC: docs/spec/AGENTS.md]
-- [ ] **D93 — OPEN, found by the security audit of [#154](https://github.com/tdslot/apt-scout/pull/154).** The
+- [x] **D93 — DONE in this branch, found by the security audit of [#154](https://github.com/tdslot/apt-scout/pull/154).** The
   `--verbose` rejection listing prints `Reject::label()` without `escape::control_free`, while the TUI's refused
   rows escape it. Latent, not live: `Reject::Other` is built as `format!("HTTP {code}")`, which is numeric today,
   so the string carries no mirror text yet — but it is the one place where a future label change would put an
   unescaped mirror-controlled string into a listing that root can print. Fix: escape it there, bump `ESCAPE_SITES`,
   and pin it next to `the_verbose_rejection_line_escapes_the_reason_it_quotes`. [SPEC: docs/spec/output.md,
+
+  The label is escaped where it is composed now: `Reject::label()` runs `control_free` over the string,
+  so the grouped section, the `--verbose` listing and the TUI all read one escaped value. Pinned by
+  `the_rejection_label_escapes_what_the_probe_composed`, which fails if the call is removed.
   docs/spec/non-functional.md]
 
 - [ ] **D94 — OPEN, from issue [#151](https://github.com/tdslot/apt-scout/issues/151).** A Team Cymru TXT answer may
