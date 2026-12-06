@@ -59,10 +59,14 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
      to undo (`--restore`), and the suggested `sudo apt update`; as a non-root uid,
      `nothing written, run sudo apt-scout --tui`, the files the write would change and the backup
      path it would create. `Enter` exits.
-- `TUI-8` (planned) Extra steps MUST appear only when the user must be informed or decide: selection has
-  warnings (e.g. only http, lag near `MAX_LAG`, different country), a custom mirror failed its probe,
-  no fresh mirror found, the write failed (show the reason and the state of the backup, which is
-  untouched).
+- `TUI-8` (partial: the warnings step and the failed-write screen ship; the custom-mirror and
+  no-fresh-mirror cases arrive with the flows that can reach them) Extra steps MUST appear only when the user
+  must be informed or decide: selection has warnings, a custom mirror failed its probe, no fresh mirror
+  found, the write failed (show the reason and the state of the backup, which is untouched).
+  Three warnings exist, and each names the mirror it is about: an `http` mirror, a lag within a fifth of
+  `MAX_LAG_SECS`, and a mirror in a country other than the run`s. The step appears only when one applies,
+  and it sits between the table and the confirmation, so a warning is read before the plan is confirmed.
+  A failed write says that nothing was written, because the writer refuses before its first byte.
 - `TUI-9` Every dialog MUST show its available keys in a footer bar.
 - `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
