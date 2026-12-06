@@ -327,6 +327,8 @@ fn tui_seam() -> Result<String, Fault> {
         inventory: &inventory,
         roots: &roots,
         platform: Case::Apply.platform(),
+        countries: &std::collections::HashMap::new(),
+        run_country: None,
         baseline: baseline.as_ref(),
         pending: Some(plan),
     };

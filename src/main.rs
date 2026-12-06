@@ -1774,6 +1774,10 @@ struct TuiDriver<'a> {
     inventory: &'a sources::Inventory,
     roots: &'a [sources::MirrorRoot],
     platform: plan::Platform,
+    /// The country the mirror list gave each candidate, and the country this run is for: what the
+    /// warnings are about, read here because the TUI shows facts and decides nothing (TUI-8).
+    countries: &'a std::collections::HashMap<String, Detail>,
+    run_country: Option<&'a str>,
     baseline: Option<&'a verify::VerifiedDate>,
     /// The plan `prepare` built. `commit` writes this and takes no arguments, so a key cannot
     /// supply bytes.
@@ -1811,8 +1815,15 @@ impl tui::Driver for TuiDriver<'_> {
                     None,
                     Painter::plain(),
                 ));
+                // Keyed exactly as the detail map is: a candidate URL carries its trailing slash, and a
+                // trimmed needle misses every key, which is how this warning was once unreachable.
+                let mirror_country = self
+                    .countries
+                    .get(probed.url.as_str())
+                    .map(|detail| detail.country.as_str());
+                let warnings = tui_warnings(probed, mirror_country, self.run_country);
                 self.pending = Some(plan);
-                tui::Prepared::Plan { lines }
+                tui::Prepared::Plan { lines, warnings }
             }
             Ok(None) => tui::Prepared::Refused {
                 lines: vec![String::from(
@@ -1897,6 +1908,41 @@ fn tui_exit(ended: &tui::Ended) -> Result<u8, (u8, String)> {
         ));
     }
     Ok(ended.exit)
+}
+
+/// The warnings a confirmation must show first (docs/spec/tui.md, TUI-8). Each names the mirror it
+/// is about; an empty list is the normal case, and an empty list means no extra step.
+fn tui_warnings(
+    probed: &fresh::Probed,
+    mirror_country: Option<&str>,
+    run_country: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let host = host_of(&probed.url);
+    if probed.url.starts_with("http://") {
+        out.push(format!(
+            "{host} is served over http: a mirror or a network on the path can change what apt downloads"
+        ));
+    }
+    // A fifth of the limit is the margin this warning names: close enough that the next slow week
+    // refuses the mirror, far enough that an ordinary lag stays quiet.
+    let margin = fresh::MAX_LAG_SECS - fresh::MAX_LAG_SECS / 5;
+    if probed.lag_secs > margin {
+        out.push(format!(
+            "{host} is {}h behind, within {}h of the {}h limit",
+            probed.lag_secs / 3600,
+            (fresh::MAX_LAG_SECS - margin) / 3600,
+            fresh::MAX_LAG_SECS / 3600
+        ));
+    }
+    if let (Some(mirror), Some(run)) = (mirror_country, run_country)
+        && !mirror.is_empty()
+        && !run.is_empty()
+        && !mirror.eq_ignore_ascii_case(run)
+    {
+        out.push(format!("{host} is in {mirror}, and this run is for {run}"));
+    }
+    out
 }
 
 /// The host a TUI row shows: the URL without its scheme, its path or its trailing slash.
@@ -2791,6 +2837,8 @@ fn run() -> Result<u8, (u8, String)> {
             inventory: &apt_sources,
             roots: &roots,
             platform,
+            countries: &details,
+            run_country: Some(country_label),
             baseline: trusted_baseline.as_ref(),
             pending: None,
         };
@@ -7500,6 +7548,8 @@ mod tests {
             root: false,
             sudo: String::from("sudo apt-scout --tui"),
             ranked: &ranked,
+            countries: &std::collections::HashMap::new(),
+            run_country: None,
             apt_dir: &apt.0,
             inventory: &inventory,
             roots: &hosts,
@@ -7508,7 +7558,7 @@ mod tests {
             pending: None,
         };
         match driver.prepare(&[0]) {
-            tui::Prepared::Plan { lines } => assert_eq!(lines, expected),
+            tui::Prepared::Plan { lines, .. } => assert_eq!(lines, expected),
             tui::Prepared::Refused { lines, .. } => {
                 panic!("a verified mirror must plan: {lines:?}")
             }
@@ -7538,6 +7588,8 @@ mod tests {
             root: false,
             sudo: String::from("sudo apt-scout --tui"),
             ranked: &[],
+            countries: &std::collections::HashMap::new(),
+            run_country: None,
             apt_dir: std::path::Path::new(apply::APT_DIR),
             inventory: &inventory,
             roots: &hosts,
@@ -7558,6 +7610,53 @@ mod tests {
         }
     }
 
+    /// The country warning is a lookup against a map keyed by the candidate URL verbatim. A trimmed
+    /// needle misses every key, which is how this warning was once unreachable while the spec promised
+    /// it (review of PR #165).
+    #[test]
+    fn a_mirror_in_another_country_is_warned_about_before_the_confirmation() {
+        let apt = TempApt::new("country-warning");
+        apt.write(
+            "sources.list",
+            "deb http://archive.ubuntu.com/ubuntu noble main\n",
+        );
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(&apt.0, &hosts, false);
+        let selected = probed(MIRROR, verify::SignatureStatus::verified_for_test());
+        let mut countries = std::collections::HashMap::new();
+        countries.insert(
+            selected.url.clone(),
+            Detail {
+                country: String::from("Germany"),
+                security_date: None,
+                security_lag: None,
+                redirected_to: None,
+            },
+        );
+        let ranked = vec![selected];
+        let mut driver = TuiDriver {
+            root: false,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: &ranked,
+            countries: &countries,
+            run_country: Some("Lithuania"),
+            apt_dir: &apt.0,
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            pending: None,
+        };
+        match driver.prepare(&[0]) {
+            tui::Prepared::Plan { warnings, .. } => {
+                assert!(
+                    warnings.iter().any(|w| w.contains("is in Germany")),
+                    "the country warning never fired: {warnings:?}"
+                );
+            }
+            tui::Prepared::Refused { lines, .. } => panic!("the fixture must plan: {lines:?}"),
+        }
+    }
     /// Nothing checked is its own answer, not an empty plan.
     #[test]
     fn the_tui_seam_says_when_nothing_is_checked() {
@@ -7567,6 +7666,8 @@ mod tests {
             root: true,
             sudo: String::from("sudo apt-scout --tui"),
             ranked: &[],
+            countries: &std::collections::HashMap::new(),
+            run_country: None,
             apt_dir: std::path::Path::new(apply::APT_DIR),
             inventory: &inventory,
             roots: &hosts,

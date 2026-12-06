@@ -111,14 +111,13 @@ pub trait Driver {
 
 /// The plan a confirmation would write, as the lines that describe it, or why there is none.
 pub enum Prepared {
+    /// A plan to confirm, and whatever the user must read before confirming it (TUI-8).
     Plan {
         lines: Vec<String>,
+        warnings: Vec<String>,
     },
     /// A refusal carries the exit code the plain run would have used for the same answer.
-    Refused {
-        lines: Vec<String>,
-        exit: u8,
-    },
+    Refused { lines: Vec<String>, exit: u8 },
 }
 
 /// What a confirmation did.
@@ -141,6 +140,11 @@ pub enum Committed {
 #[derive(Clone)]
 pub enum Screen {
     Table,
+    /// Extra steps appear only when one is needed (docs/spec/tui.md, TUI-8).
+    Warnings {
+        lines: Vec<String>,
+        warnings: Vec<String>,
+    },
     Confirm {
         lines: Vec<String>,
     },
@@ -279,6 +283,9 @@ pub fn draw(
 ) {
     match screen {
         Screen::Table => draw_table(frame, model, state, list_source),
+        Screen::Warnings { warnings, .. } => {
+            draw_dialog(frame, " Before you confirm ", warnings, WARNINGS_KEYS)
+        }
         Screen::Confirm { lines } => draw_dialog(frame, " Apply changes? ", lines, CONFIRM_KEYS),
         Screen::Result { lines, .. } => draw_dialog(frame, " Result ", lines, RESULT_KEYS),
     }
@@ -287,6 +294,7 @@ pub fn draw(
 /// The dialog footer: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
 const CONFIRM_KEYS: &str = "Enter write  ·  Esc back";
 const RESULT_KEYS: &str = "Enter quit";
+const WARNINGS_KEYS: &str = "Enter continue  ·  Esc back";
 
 /// A dialog: a bordered box of already-composed lines, cut with an ellipsis rather than clipped, and
 /// a footer naming the keys that work on this screen.
@@ -551,7 +559,11 @@ fn route(
                     chosen.extend(alternatives);
                 }
                 Route::Stay(match driver.prepare(&chosen) {
-                    Prepared::Plan { lines } => Screen::Confirm { lines },
+                    Prepared::Plan { lines, warnings } if warnings.is_empty() => {
+                        Screen::Confirm { lines }
+                    }
+                    // A warning is read before the plan is confirmed, never after (TUI-8).
+                    Prepared::Plan { lines, warnings } => Screen::Warnings { lines, warnings },
                     Prepared::Refused { lines, exit } => Screen::Result {
                         lines,
                         exit,
@@ -563,6 +575,14 @@ fn route(
         },
         // The dialog accepts no toggle: nothing the plan describes can change under it, so the plan
         // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7).
+        Screen::Warnings { lines, .. } => match key {
+            KeyCode::Enter => Route::Stay(Screen::Confirm {
+                lines: lines.clone(),
+            }),
+            KeyCode::Esc => Route::Stay(Screen::Table),
+            KeyCode::Char('c') if ctrl => Route::Quit,
+            _ => Route::Stay(screen.clone()),
+        },
         Screen::Confirm { .. } => match key {
             KeyCode::Enter => {
                 let committed = if driver.root() {
@@ -1027,6 +1047,7 @@ mod tests {
         prepared_with: Vec<usize>,
         commits: usize,
         plan: Vec<String>,
+        warnings: Vec<String>,
     }
 
     impl Driver for FakeDriver {
@@ -1034,6 +1055,7 @@ mod tests {
             self.prepared_with = chosen.to_vec();
             Prepared::Plan {
                 lines: self.plan.clone(),
+                warnings: self.warnings.clone(),
             }
         }
 
@@ -1061,6 +1083,7 @@ mod tests {
             plan: vec![String::from(
                 "  sources.list  http://a.example  ->  http://b.example",
             )],
+            warnings: Vec::new(),
         }
     }
 
@@ -1286,5 +1309,71 @@ mod tests {
             _ => panic!("a confirmation must land on the result screen"),
         }
         assert_eq!(driver.commits, 1);
+    }
+
+    /// A warning is an extra step, and an extra step appears only when there is one (TUI-8).
+    #[test]
+    fn a_warning_gets_its_own_step_before_the_confirmation() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        driver.warnings = vec![String::from("mirror.example is served over http")];
+        let mut screen = Screen::Table;
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Warnings { warnings, lines }) => {
+                assert_eq!(warnings.len(), 1);
+                assert_eq!(lines, driver.plan);
+                screen = Screen::Warnings { lines, warnings };
+            }
+            _ => panic!("a plan with a warning must show it first"),
+        }
+        // Enter on the warning continues to the confirmation, with the same plan.
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Confirm { lines }) => assert_eq!(lines, driver.plan),
+            _ => panic!("Enter on a warning must continue to the confirmation"),
+        }
+    }
+
+    /// No warning, no step: the table goes straight to the confirmation.
+    #[test]
+    fn a_plan_without_a_warning_skips_the_extra_step() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("a plan with no warning must go straight to the confirmation"),
+        }
     }
 }
