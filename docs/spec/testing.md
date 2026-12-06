@@ -39,7 +39,9 @@ Later source-write milestones MUST test rewrite, backup, atomic write, `--restor
 messages inside disposable containers with isolated `/etc/apt`; the restore cases are W27–W33 in
 `scripts/docker-test.sh` (a positive restore after a real write, a second restore refused, a
 non-root run that opens no backup, a tampered copy, a target replaced behind the backup's back, and
-the confirmation answered `y` and `n` on standard input).
+the confirmation answered `y` and `n` on standard input). W34 runs the TUI's own write path through
+the seam its confirmation uses, so the one privileged surface the TUI has is exercised in a container
+and not only by unit tests.
 Network answers in automated tests are otherwise injected from fixtures.
 - `TEST-4` (planned) Localization MUST be tested in two layers, and a catalog MUST ship only when both
   pass.
