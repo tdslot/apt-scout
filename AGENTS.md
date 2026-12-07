@@ -115,6 +115,10 @@ When the user requests a durable behavior change, record it here or in the relev
   release build contains it, and nothing but `scripts/docker-test.sh` runs it: the write cases drive one-process write
   scenarios, and case 17 drives `__write-harness escaped-list`, which serves a mirror list from a constant compiled
   into the binary so the escaping is proven end to end without a network and without an environment read.
+- `scripts/tui-demo.sh`: the only way to see the TUI with fixture data, because the binary always reads `/etc/apt`; it builds the
+  static binary and runs it in an `ubuntu` container with a fixture `/etc/apt` mounted read-only, as uid 1000, with a TTY, so
+  nothing it does can write to apt or to the host. `--check` prints what it would run, `--smoke` runs the non-TTY cases
+  (`--version`, and `--tui` exiting 2 with the terminal message) so the launch can be verified without a terminal.
 - `build.rs`: declares that cfg to rustc so a stable toolchain accepts `cfg(apt_scout_write_harness)` in `src/`. It builds nothing else.
 - `src/geo.rs`: optional server country and AS from third-party sources, every failure leaving the answer unknown and the run continuing; parsers pure, tested on anonymised fixtures, answers validated. `src/cymru.rs`: Team Cymru IP-to-ASN lookup over plain DNS TXT (packet builder and answer parser pure and tested; only `lookup` touches the network). `src/sources.rs`: read-only apt source inventory and parsers (legacy and deb822, symlinks refused); `rewrite_source` returns a byte-preserving rewrite plan and performs no filesystem IO
 - `src/tui.rs`: the TUI: a ratatui table of the ranked rows with a checkbox per row, a detail panel for the
