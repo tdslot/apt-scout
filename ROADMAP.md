@@ -378,7 +378,7 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   catalog work, and the TUI's modules join D30b's module split when the catalog work starts, so no string is
   unowned. A TUI that ships before the catalog is not a localization defect, it is the v1 scope D79 ruled.
   [SPEC: docs/spec/cli.md, docs/spec/tui.md, docs/spec/localization.md]
-- [ ] **D14 — BLOCKED by D13.** Add `ratatui::TestBackend` snapshots and coverage of `--tui` as an opt-in mode: no TUI
+- [ ] **D14 — READY; D13's reachable surface is merged ([#149](https://github.com/tdslot/apt-scout/pull/149), [#152](https://github.com/tdslot/apt-scout/pull/152), [#154](https://github.com/tdslot/apt-scout/pull/154), [#162](https://github.com/tdslot/apt-scout/pull/162), [#165](https://github.com/tdslot/apt-scout/pull/165)); what D13 still lists as not landed needs `Insert`/`Delete`, which are D18 and D19.** Add `ratatui::TestBackend` snapshots and coverage of `--tui` as an opt-in mode: no TUI
   without the flag, non-TTY behavior, `--list` and the non-root `sudo` line. [SPEC: docs/spec/cli.md,
   docs/spec/tui.md, docs/spec/testing.md]
 - [ ] **D15 — BLOCKED by D14.** Provide a laptop command/script that builds and launches the TUI against safe

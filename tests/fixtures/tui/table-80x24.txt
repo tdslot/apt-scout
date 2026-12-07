@@ -1,0 +1,24 @@
+┌──────────────────────────────────────────────────────────────────────────────┐
+│    rank host                           country  latency   throughput  lag    │
+│[x] 1    mirror.example  Recommended    LT       21 ms     12.4 MB/s   3h     │
+│[ ] 2    slow.example ?                 DE       88 ms     ?           ahead  │
+│         gone.example                            —         —           404    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Detail ──────────────────────────────────────────────────────────────────────┐
+│mirrors: https://launchpad.net/ubuntu/+archivemirrors                         │
+│http://mirror.example/ubuntu/                                                 │
+│country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)         │
+│scheme: http  latency: 21 ms  throughput: 12.4 MB/s                           │
+│-updates: 2026-11-12 08:29 UTC, 5m lag                                        │
+│-security: no InRelease                                                       │
+│signature: verified                                                           │
+│redirects to mirror.example.net                                               │
+│status: accepted                                                              │
+│selected: primary mirror.example  Recommended · 0 alternatives                │
+└──────────────────────────────────────────────────────────────────────────────┘
+q/Esc quit · ↑↓ move · Space check · Enter review the plan                      

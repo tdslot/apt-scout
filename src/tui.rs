@@ -46,8 +46,9 @@ const HEADERS: [&str; 7] = [
     "throughput",
     "lag",
 ];
-const FOOTER: &str =
-    "q / Esc quit  ·  ↑ ↓ move  ·  Space toggle  ·  read only: this run changes nothing";
+/// The keys the table has. It no longer claims the run changes nothing: since the confirmation landed, a
+/// root run writes the plan the dialog shows (docs/spec/tui.md, TUI-7 and TUI-10).
+const FOOTER: &str = "q/Esc quit · ↑↓ move · Space check · Enter review the plan";
 
 fn lag_cell(secs: i64) -> String {
     if secs < 0 {
@@ -331,11 +332,13 @@ fn draw_table(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: 
     let widths = [
         Constraint::Length(3),
         Constraint::Length(4),
-        Constraint::Percentage(40),
+        // The host column absorbs what the fixed columns leave: `Recommended` shares that cell, and a
+        // percentage cut it to `Recomme` at 80 columns (D14).
+        Constraint::Fill(1),
         Constraint::Length(8),
-        Constraint::Length(10),
-        Constraint::Length(12),
-        Constraint::Length(12),
+        Constraint::Length(9),
+        Constraint::Length(11),
+        Constraint::Length(7),
     ];
     let table = Table::new(table_rows(model, state), widths)
         .header(Row::new(HEADERS).style(Style::default().add_modifier(Modifier::BOLD)))
@@ -867,9 +870,12 @@ mod tests {
         };
         let state = State::new(&model);
         let text = render(&model, &state);
-        assert!(text.contains("q / Esc quit"), "{text}");
-        assert!(text.contains("Space toggle"), "{text}");
-        assert!(text.contains("read only"), "{text}");
+        assert!(text.contains("q/Esc quit"), "{text}");
+        assert!(text.contains("Space check"), "{text}");
+        assert!(
+            !text.contains("read only"),
+            "a footer must not claim the run changes nothing: {text}"
+        );
     }
 
     #[test]
@@ -882,7 +888,7 @@ mod tests {
         let state = State::new(&model);
         let text = render(&model, &state);
         assert!(text.contains("host"), "{text}");
-        assert!(text.contains("q / Esc quit"), "{text}");
+        assert!(text.contains("q/Esc quit"), "{text}");
         assert!(text.contains("no mirror to show"), "{text}");
     }
 
@@ -1375,5 +1381,48 @@ mod tests {
             Route::Stay(Screen::Confirm { .. }) => {}
             _ => panic!("a plan with no warning must go straight to the confirmation"),
         }
+    }
+
+    /// A render helper that returns the frame as text, so a snapshot can compare it whole.
+    fn frame_text(
+        width: u16,
+        height: u16,
+        screen: &Screen,
+        model: &Model<'_>,
+        state: &State,
+    ) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| draw(frame, model, state, screen, LIST))
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
+    /// here as a diff (docs/spec/testing.md, D14).
+    #[test]
+    fn the_table_frame_is_pinned() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let text = frame_text(80, 24, &Screen::Table, &model, &state);
+        assert_eq!(
+            text,
+            include_str!("../tests/fixtures/tui/table-80x24.txt"),
+            "the frame at 80x24 changed; if that is intended, update the fixture"
+        );
     }
 }
