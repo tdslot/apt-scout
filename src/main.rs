@@ -988,6 +988,22 @@ trait Sink {
     fn settle(&mut self, line: &str);
 }
 
+/// A boxed sink is a sink: the run holds one box whichever face the progress has, so the pipeline
+/// is the same code for a terminal line and for a drawn screen (docs/spec/tui.md, TUI-13).
+impl Sink for Box<dyn Sink + Send> {
+    fn rewrite(&mut self, line: &str) {
+        (**self).rewrite(line);
+    }
+
+    fn clear(&mut self) {
+        (**self).clear();
+    }
+
+    fn settle(&mut self, line: &str) {
+        (**self).settle(line);
+    }
+}
+
 /// The one real sink. `\r` returns to the start of the line and `\x1b[K` erases what was there, so a
 /// shorter line never leaves the tail of a longer one behind. A failed write is dropped rather than
 /// turned into an error: progress is a convenience, never a result.
@@ -2580,7 +2596,18 @@ fn run() -> Result<u8, (u8, String)> {
     // docs/spec/output.md: progress is for a person watching the run work, so the sink is inert unless
     // standard error is a terminal. The clock starts here, before the list loads, so the summary
     // spans the four phases it names.
-    let mut progress = Progress::new(StderrSink::new(), io::stderr().is_terminal(), ink);
+    // A --tui run draws the work instead of rewriting one line: the same animation drives both,
+    // so the sink is the only thing that changes (docs/spec/tui.md, TUI-13).
+    let palette = tui::Palette::new(!args.no_color);
+    let sink: Box<dyn Sink + Send> = if args.tui {
+        match tui::Live::start(palette) {
+            Ok(live) => Box::new(live),
+            Err(error) => return Err((1, format!("cannot draw the run: {error}"))),
+        }
+    } else {
+        Box::new(StderrSink::new())
+    };
+    let mut progress = Progress::new(sink, args.tui || io::stderr().is_terminal(), ink);
     let LoadedCandidates {
         found,
         source: list_source,
@@ -2829,6 +2856,9 @@ fn run() -> Result<u8, (u8, String)> {
         // with the reason, and they are not checkable.
         let refused = tui_rejected(&rejected);
         progress.finish(ranked.len(), rejected.len());
+        // The live screen is done: dropping it leaves the alternate screen before the table
+        // enters one, so the two sessions never stack (docs/spec/tui.md, TUI-13).
+        drop(progress);
         let model = tui::Model {
             entries: &entries,
             facts: &facts,

@@ -26,6 +26,7 @@ use ratatui::{Frame, Terminal};
 
 use crate::DetailFacts;
 use crate::fresh;
+use crate::spinner_frame;
 
 /// One mirror as the TUI shows it: a copy of what ranking produced, not a second source of truth.
 pub struct Entry {
@@ -290,6 +291,234 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
         );
     }
     out
+}
+
+/// The live screen a `--tui` run draws **while it works**, before the ranking exists.
+///
+/// It is a `Sink`, so it is driven by the same animation the plain run rewrites one line with:
+/// every frame that would overwrite a line on standard error becomes a redrawn screen. Nothing here
+/// decides what the run does — the phases and counts come from the run (docs/spec/tui.md, TUI-13).
+pub struct Live {
+    terminal: Terminal<CrosstermBackend<Stdout>>,
+    palette: Palette,
+    line: String,
+    notes: Vec<String>,
+    frame: usize,
+    started: std::time::Instant,
+}
+
+impl Live {
+    /// Enter the alternate screen and hide the cursor. The table's own session starts later, and
+    /// this one is gone by then, so the two never stack.
+    pub fn start(palette: Palette) -> io::Result<Self> {
+        let mut stdout = io::stdout();
+        execute!(
+            stdout,
+            EnterAlternateScreen,
+            ratatui::crossterm::cursor::Hide
+        )?;
+        let terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+        Ok(Self {
+            terminal,
+            palette,
+            line: String::from("starting…"),
+            notes: Vec::new(),
+            frame: 0,
+            started: std::time::Instant::now(),
+        })
+    }
+
+    /// The frames per second the spinner turns at: the plain run's own interval, so the two faces
+    /// of the same animation cannot drift.
+    const SPIN_PERIOD: u64 = 100;
+
+    fn draw(&mut self) -> io::Result<()> {
+        let (stage, done, total) = split_stage(&self.line);
+        let elapsed = self.started.elapsed().as_secs();
+        let notes = self.notes.clone();
+        let frame = self.frame;
+        let palette = self.palette;
+        self.frame = self.frame.wrapping_add(1);
+        self.terminal.draw(|f| {
+            live_frame(
+                f,
+                &LiveView {
+                    palette,
+                    stage: &stage,
+                    done,
+                    total,
+                    notes: &notes,
+                    frame,
+                    elapsed,
+                },
+            );
+        })?;
+        Ok(())
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = execute!(
+            self.terminal.backend_mut(),
+            ratatui::crossterm::cursor::Show
+        );
+        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
+    }
+}
+
+impl super::Sink for Live {
+    fn rewrite(&mut self, line: &str) {
+        self.line = line.to_string();
+        let _ = self.draw();
+    }
+
+    fn clear(&mut self) {
+        let _ = self.draw();
+    }
+
+    fn settle(&mut self, line: &str) {
+        self.notes.push(line.to_string());
+        if self.notes.len() > 8 {
+            self.notes.remove(0);
+        }
+        let _ = self.draw();
+    }
+}
+
+/// A phase line as its parts: the text with the spinner and the trailing count removed, and the
+/// count when the line carries one. `probing 40 mirrors… 12/40` becomes (`probing 40 mirrors…`, 12,
+/// 40). A line with no count is a phase with no end in sight, and the bar animates instead.
+fn split_stage(line: &str) -> (String, usize, usize) {
+    let mut text = line.trim();
+    // The spinner glyph is the first character and a space.
+    if let Some(rest) = text.split_once(' ').map(|(_, rest)| rest) {
+        text = rest.trim();
+    }
+    let mut done = 0;
+    let mut total = 0;
+    if let Some((head, tail)) = text.rsplit_once(' ')
+        && let Some((left, right)) = tail.split_once('/')
+        && let (Ok(d), Ok(t)) = (left.parse::<usize>(), right.parse::<usize>())
+    {
+        done = d;
+        total = t;
+        text = head.trim();
+    }
+    (text.to_string(), done, total)
+}
+
+/// What one frame of the live screen draws: the phase, the count, the settled lines, and how far
+/// the spinner has turned.
+pub struct LiveView<'a> {
+    palette: Palette,
+    stage: &'a str,
+    done: usize,
+    total: usize,
+    notes: &'a [String],
+    frame: usize,
+    elapsed: u64,
+}
+
+/// One frame of the live screen: a title, the phase, a bar, the lines that have already settled,
+/// and a footer that says what the keys will be once the table is there.
+fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
+    let LiveView {
+        palette,
+        stage,
+        done,
+        total,
+        notes,
+        frame,
+        elapsed,
+    } = *view;
+    let (palette, stage, done, total, notes, frame, elapsed) =
+        (palette, stage, done, total, notes, frame, elapsed);
+    let area = f.area();
+    let bar = progress_bar(area.width.saturating_sub(4) as usize, done, total, frame);
+    let areas = ratatui::layout::Layout::vertical([
+        ratatui::layout::Constraint::Length(3),
+        ratatui::layout::Constraint::Length(2),
+        ratatui::layout::Constraint::Min(3),
+        ratatui::layout::Constraint::Length(1),
+    ])
+    .split(area);
+    let title = Line::from(vec![
+        Span::styled(" apt-scout ", palette.accent().add_modifier(Modifier::BOLD)),
+        Span::styled("· working ", palette.quiet()),
+        Span::styled(format!("{elapsed}s "), palette.quiet()),
+    ]);
+    f.render_widget(
+        ratatui::widgets::Paragraph::new(title).block(ratatui::widgets::Block::bordered()),
+        areas[0],
+    );
+    let phase = Line::from(vec![
+        Span::styled(
+            spinner_frame(std::time::Duration::from_millis(
+                frame as u64 * Live::SPIN_PERIOD,
+            ))
+            .to_string(),
+            palette.accent(),
+        ),
+        Span::raw(" "),
+        Span::styled(stage.to_string(), Style::new().add_modifier(Modifier::BOLD)),
+    ]);
+    f.render_widget(ratatui::widgets::Paragraph::new(phase), areas[1]);
+    let mut body: Vec<Line> = vec![Line::from(Span::styled(bar, palette.good()))];
+    body.push(Line::raw(""));
+    for note in notes {
+        let (mark, colour) = if note.contains("stale") || note.contains("rejected") {
+            ("✗", palette.bad())
+        } else if note.contains("warning") {
+            ("!", palette.warn())
+        } else {
+            ("✓", palette.good())
+        };
+        body.push(Line::from(vec![
+            Span::styled(format!("{mark} "), colour),
+            Span::styled(
+                clip(note, area.width.saturating_sub(6) as usize),
+                Style::new(),
+            ),
+        ]));
+    }
+    f.render_widget(
+        ratatui::widgets::Paragraph::new(body).block(ratatui::widgets::Block::bordered()),
+        areas[2],
+    );
+    let footer = if total > 0 {
+        format!(
+            "{done}/{total}  ·  Ctrl-C stops the run  ·  nothing is written until the plan is confirmed"
+        )
+    } else {
+        String::from("Ctrl-C stops the run  ·  nothing is written until the plan is confirmed")
+    };
+    f.render_widget(
+        ratatui::widgets::Paragraph::new(Span::styled(footer, palette.quiet())),
+        areas[3],
+    );
+}
+
+/// A bar of `width` cells: filled in proportion when the total is known, and a travelling block
+/// when it is not, so a phase with no count still moves.
+fn progress_bar(width: usize, done: usize, total: usize, frame: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if total == 0 {
+        let pos = frame % width.max(1);
+        let mut bar = String::new();
+        for i in 0..width {
+            bar.push(if i == pos { '█' } else { '░' });
+        }
+        return bar;
+    }
+    let filled = (done.min(total) * width) / total.max(1);
+    let mut bar = String::new();
+    for i in 0..width {
+        bar.push(if i < filled { '█' } else { '░' });
+    }
+    bar
 }
 
 /// The colours the TUI uses, and the one place `--no-color` reaches it.
@@ -874,9 +1103,10 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_KEYS, Committed, Driver, Entry, FALLBACK_AREA, Model, NEAR_LAG_SECS, Palette,
-        Prepared, RejectedRow, Route, Screen, State, Tone, area_of, clip, draw, draw_dialog,
-        lag_cell, primary_and_alternatives, route, scheme_of,
+        CONFIRM_KEYS, Committed, Driver, Entry, FALLBACK_AREA, LiveView, Model, NEAR_LAG_SECS,
+        Palette, Prepared, RejectedRow, Route, Screen, State, Tone, area_of, clip, draw,
+        draw_dialog, lag_cell, live_frame, primary_and_alternatives, progress_bar, route,
+        scheme_of, split_stage,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -1723,6 +1953,76 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The live screen reads a phase line apart: the count is what the bar fills to, and the rest
+    /// is the phase's own text (docs/spec/tui.md, TUI-13).
+    #[test]
+    fn a_phase_line_is_read_apart_from_its_count() {
+        let (stage, done, total) = split_stage("⠋ probing 40 mirrors… 12/40");
+        assert_eq!(stage, "probing 40 mirrors…");
+        assert_eq!((done, total), (12, 40));
+        let (stage, done, total) = split_stage("⠙ verifying the reference");
+        assert_eq!(stage, "verifying the reference");
+        assert_eq!((done, total), (0, 0));
+        let (stage, done, total) = split_stage("⠹ reading 3 sources");
+        assert_eq!(stage, "reading 3 sources");
+        assert_eq!((done, total), (0, 0));
+    }
+
+    /// The bar is filled in proportion, and a phase with no count still moves.
+    #[test]
+    fn the_bar_fills_and_moves() {
+        assert_eq!(progress_bar(4, 0, 4, 0), "░░░░");
+        assert_eq!(progress_bar(4, 2, 4, 0), "██░░");
+        assert_eq!(progress_bar(4, 4, 4, 0), "████");
+        assert_eq!(progress_bar(4, 0, 0, 0), "█░░░");
+        assert_eq!(progress_bar(4, 0, 0, 1), "░█░░");
+        assert_eq!(progress_bar(0, 1, 2, 0), "");
+    }
+
+    /// The live frame holds the phase, the bar, the count and the newest settled lines.
+    #[test]
+    fn the_live_frame_shows_the_phase_the_bar_and_the_newest_lines() {
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        let notes: Vec<String> = (4..12)
+            .map(|i| format!("mirror{i}.example verified"))
+            .collect();
+        terminal
+            .draw(|f| {
+                live_frame(
+                    f,
+                    &LiveView {
+                        palette: Palette::off(),
+                        stage: "probing mirrors",
+                        done: 3,
+                        total: 9,
+                        notes: &notes,
+                        frame: 0,
+                        elapsed: 4,
+                    },
+                )
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        assert!(
+            text.contains("probing mirrors"),
+            "the phase is named: {text}"
+        );
+        assert!(text.contains("3/9"), "the count is on the footer: {text}");
+        assert!(
+            text.contains("mirror11.example"),
+            "the newest lines are kept: {text}"
+        );
+        assert!(text.contains('█'), "the bar is filled: {text}");
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
