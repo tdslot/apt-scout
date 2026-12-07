@@ -77,8 +77,12 @@ if [ "$smoke" = yes ]; then
 fi
 mkdir -p target/tui-demo
 echo "building $binary ..."
+# The build runs as the host user, not root: a root build leaves root-owned files in target/, and the
+# one thing this script must not need is sudo to clean up after itself (review of #168).
 docker run --rm --platform "$platform" -v "$PWD":/src -w /src \
+  -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -e CARGO_TARGET_DIR=/src/target/tui-demo -e CARGO_HOME=/src/target/docker-cargo \
+  -e RUSTUP_HOME=/src/target/docker-rustup \
   "$builder" sh -c '
     set -e
     # The cross image carries a toolchain but not this target, so the installer always runs; it is a
