@@ -1942,7 +1942,12 @@ fn tui_warnings(
     {
         out.push(format!("{host} is in {mirror}, and this run is for {run}"));
     }
-    out
+    // The escaping boundary: these lines are composed here from a mirror host and a country name, and
+    // the dialog only clips. A host that carried a control character would otherwise reach the terminal
+    // (decision 0008: every composed line goes through the same function).
+    out.into_iter()
+        .map(|line| escape::control_free(&line))
+        .collect()
 }
 
 /// The host a TUI row shows: the URL without its scheme, its path or its trailing slash.
@@ -7610,6 +7615,26 @@ mod tests {
         }
     }
 
+    /// A warning is composed from a mirror host, and the dialog only clips: without the escape
+    /// boundary a host carrying a control character would reach the terminal (D93's class, #165).
+    #[test]
+    fn a_warning_escapes_a_control_character_in_the_host() {
+        let hostile = probed(
+            "http://evil\u{7}.example/ubuntu/",
+            verify::SignatureStatus::verified_for_test(),
+        );
+        let warnings = tui_warnings(&hostile, None, None);
+        assert!(
+            !warnings.is_empty(),
+            "the hostile mirror must earn a warning"
+        );
+        for line in &warnings {
+            assert!(
+                !line.contains('\u{7}'),
+                "a control character reached a dialog line: {line:?}"
+            );
+        }
+    }
     /// The country warning is a lookup against a map keyed by the candidate URL verbatim. A trimmed
     /// needle misses every key, which is how this warning was once unreachable while the spec promised
     /// it (review of PR #165).
@@ -9391,11 +9416,12 @@ mod tests {
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 40;
+    const ESCAPE_SITES: usize = 41;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
         "the_tui_entry_escapes_the_country_it_shows",
+        "a_warning_escapes_a_control_character_in_the_host",
         "the_geolocation_note_escapes_what_the_source_answered",
         "the_fallback_warning_escapes_both_of_its_arguments",
         "the_error_line_escapes_the_message_it_prints",
