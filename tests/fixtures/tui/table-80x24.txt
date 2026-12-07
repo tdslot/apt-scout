@@ -1,8 +1,8 @@
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│    rank host                           country  latency   throughput  lag    │
-│[x] 1    mirror.example  Recommended    LT       21 ms     12.4 MB/s   3h     │
-│[ ] 2    slow.example ?                 DE       88 ms     ?           ahead  │
-│         gone.example                            —         —           404    │
+│    rank host                         country  latency   throughput  lag      │
+│[x] 1    mirror.example  Recommended  LT       21 ms     12.4 MB/s   3h       │
+│[ ] 2    slow.example ?               DE       88 ms     ?           ahead    │
+│         gone.example                          —         —           404      │
 │                                                                              │
 │                                                                              │
 │                                                                              │

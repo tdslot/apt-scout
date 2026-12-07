@@ -19,12 +19,13 @@ use ratatui::crossterm::terminal::{
 };
 use ratatui::crossterm::terminal::{WindowSize, window_size};
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::Line;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
 
 use crate::DetailFacts;
+use crate::fresh;
 
 /// One mirror as the TUI shows it: a copy of what ranking produced, not a second source of truth.
 pub struct Entry {
@@ -55,10 +56,17 @@ fn lag_cell(secs: i64) -> String {
         return "ahead".to_string();
     }
     let hours = secs / 3600;
-    if hours < 48 {
+    let span = if hours < 48 {
         format!("{hours}h")
     } else {
         format!("{}d", hours / 24)
+    };
+    // The word that keeps a yellow row readable without colour: a fifth of the limit is the
+    // margin the confirmation warns about, and this is the same fact on the table (TUI-12).
+    if secs > NEAR_LAG_SECS {
+        format!("{span} near")
+    } else {
+        span
     }
 }
 
@@ -235,19 +243,28 @@ fn host_cell(entry: &Entry) -> String {
 
 /// One table row per mirror: accepted rows numbered from one, refused rows after them with no
 /// number, no measurements and the reason they are missing.
-fn table_rows(model: &Model<'_>, state: &State) -> Vec<Row<'static>> {
+fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'static>> {
     let mut out: Vec<Row<'static>> = model
         .entries
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            let mark = if state.is_checked(model, index) {
-                "[x]"
+            let checked = state.is_checked(model, index);
+            // The colour repeats what the row already says in words.
+            let tone = if entry.recommended {
+                palette.good()
+            } else if entry.needs_attention() {
+                palette.warn()
             } else {
-                "[ ]"
+                Style::new()
             };
+            let mark = if checked { "[x]" } else { "[ ]" };
             Row::new(vec![
-                Cell::from(mark),
+                Cell::from(mark).style(if checked {
+                    palette.good().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new()
+                }),
                 Cell::from((index + 1).to_string()),
                 Cell::from(host_cell(entry)),
                 Cell::from(entry.country.clone()),
@@ -255,6 +272,7 @@ fn table_rows(model: &Model<'_>, state: &State) -> Vec<Row<'static>> {
                 Cell::from(throughput_cell(entry.throughput_bps)),
                 Cell::from(lag_cell(entry.lag_secs)),
             ])
+            .style(tone)
         })
         .collect();
     for rejected in model.rejected {
@@ -268,10 +286,76 @@ fn table_rows(model: &Model<'_>, state: &State) -> Vec<Row<'static>> {
                 Cell::from("—"),
                 Cell::from(rejected.kind.clone()),
             ])
-            .style(Style::default().add_modifier(Modifier::DIM)),
+            .style(palette.bad().add_modifier(Modifier::DIM)),
         );
     }
     out
+}
+
+/// The colours the TUI uses, and the one place `--no-color` reaches it.
+///
+/// Colour is never the only signal: every row it tints also says the same thing in a word (a refusal
+/// kind, `http`, `ahead`), so a terminal without colour loses nothing (docs/spec/tui.md, TUI-12).
+#[derive(Clone, Copy)]
+pub struct Palette {
+    on: bool,
+}
+
+impl Palette {
+    pub const fn new(on: bool) -> Self {
+        Self { on }
+    }
+
+    /// What `--no-color` selects: every style is the default, and the layout is untouched. Named for
+    /// the tests, which pin the frame in both modes; a run passes `new(!no_color)`.
+    #[cfg(test)]
+    pub const fn off() -> Self {
+        Self { on: false }
+    }
+
+    const fn paint(&self, colour: Color) -> Style {
+        if self.on {
+            Style::new().fg(colour)
+        } else {
+            Style::new()
+        }
+    }
+
+    fn good(&self) -> Style {
+        self.paint(Color::Green)
+    }
+
+    fn warn(&self) -> Style {
+        self.paint(Color::Yellow)
+    }
+
+    fn bad(&self) -> Style {
+        self.paint(Color::Red)
+    }
+
+    fn accent(&self) -> Style {
+        self.paint(Color::Cyan)
+    }
+
+    fn quiet(&self) -> Style {
+        if self.on {
+            Style::new().add_modifier(Modifier::DIM)
+        } else {
+            Style::new()
+        }
+    }
+}
+
+/// The lag that earns the yellow tint: the same fifth of the limit the confirmation warns about,
+/// so a row cannot be yellow and unwarned.
+const NEAR_LAG_SECS: i64 = fresh::MAX_LAG_SECS - fresh::MAX_LAG_SECS / 5;
+
+impl Entry {
+    /// A row within a fifth of the limit: yellow, and the lag cell says `near` in the same frame,
+    /// so the tint is never the only signal (docs/spec/tui.md, TUI-12).
+    fn needs_attention(&self) -> bool {
+        self.lag_secs > NEAR_LAG_SECS
+    }
 }
 
 /// One frame: the screen the keys act on.
@@ -281,15 +365,38 @@ pub fn draw(
     state: &State,
     screen: &Screen,
     list_source: &str,
+    palette: Palette,
 ) {
     match screen {
-        Screen::Table => draw_table(frame, model, state, list_source),
-        Screen::Warnings { warnings, .. } => {
-            draw_dialog(frame, " Before you confirm ", warnings, WARNINGS_KEYS)
+        Screen::Table => draw_table(frame, model, state, list_source, palette),
+        Screen::Warnings { warnings, .. } => draw_dialog(
+            frame,
+            " Before you confirm ",
+            warnings,
+            WARNINGS_KEYS,
+            Tone::Warn,
+            palette,
+        ),
+        Screen::Confirm { lines } => draw_dialog(
+            frame,
+            " Apply changes? ",
+            lines,
+            CONFIRM_KEYS,
+            Tone::Plan,
+            palette,
+        ),
+        Screen::Result { lines, .. } => {
+            draw_dialog(frame, " Result ", lines, RESULT_KEYS, Tone::Plan, palette)
         }
-        Screen::Confirm { lines } => draw_dialog(frame, " Apply changes? ", lines, CONFIRM_KEYS),
-        Screen::Result { lines, .. } => draw_dialog(frame, " Result ", lines, RESULT_KEYS),
     }
+}
+
+/// What a dialog's lines mean, which is what decides their colour: a warning is yellow, a plan's
+/// added and removed lines are green and red, and anything else is plain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Warn,
+    Plan,
 }
 
 /// The dialog footer: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
@@ -299,22 +406,60 @@ const WARNINGS_KEYS: &str = "Enter continue  ·  Esc back";
 
 /// A dialog: a bordered box of already-composed lines, cut with an ellipsis rather than clipped, and
 /// a footer naming the keys that work on this screen.
-fn draw_dialog(frame: &mut Frame, title: &str, lines: &[String], keys: &str) {
+fn draw_dialog(
+    frame: &mut Frame,
+    title: &str,
+    lines: &[String],
+    keys: &str,
+    tone: Tone,
+    palette: Palette,
+) {
     let area = frame.area();
     let inner = usize::from(area.width.saturating_sub(2));
     let body: Vec<Line> = lines
         .iter()
-        .map(|line| Line::from(clip(line, inner)))
+        .map(|line| Line::styled(clip(line, inner), dialog_style(line, tone, palette)))
         .collect();
     let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     frame.render_widget(
-        Paragraph::new(body).block(Block::bordered().title(title)),
+        Paragraph::new(body).block(Block::bordered().title(Span::styled(
+            title,
+            palette.accent().add_modifier(Modifier::BOLD),
+        ))),
         areas[0],
     );
-    frame.render_widget(Paragraph::new(keys.to_string()), areas[1]);
+    frame.render_widget(
+        Paragraph::new(Span::styled(keys.to_string(), palette.quiet())),
+        areas[1],
+    );
 }
 
-fn draw_table(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: &str) {
+/// A line's colour: a warning is yellow whatever it says, a plan's added and removed lines are green
+/// and red, and every other line keeps the terminal's own colour.
+fn dialog_style(line: &str, tone: Tone, palette: Palette) -> Style {
+    match tone {
+        Tone::Warn => palette.warn(),
+        Tone::Plan => {
+            if line.starts_with('+') {
+                palette.good()
+            } else if line.starts_with('-') {
+                palette.bad()
+            } else if line.contains("nothing was written") {
+                palette.warn()
+            } else {
+                Style::new()
+            }
+        }
+    }
+}
+
+fn draw_table(
+    frame: &mut Frame,
+    model: &Model<'_>,
+    state: &State,
+    list_source: &str,
+    palette: Palette,
+) {
     let area = frame.area();
     // The panel's own width, minus the two border cells, is what a fact has to fit in.
     let inner = usize::from(area.width.saturating_sub(2));
@@ -338,10 +483,11 @@ fn draw_table(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: 
         Constraint::Length(8),
         Constraint::Length(9),
         Constraint::Length(11),
-        Constraint::Length(7),
+        // Wide enough for `23h near`, the word a yellow row carries (TUI-12).
+        Constraint::Length(9),
     ];
-    let table = Table::new(table_rows(model, state), widths)
-        .header(Row::new(HEADERS).style(Style::default().add_modifier(Modifier::BOLD)))
+    let table = Table::new(table_rows(model, state, palette), widths)
+        .header(Row::new(HEADERS).style(palette.accent().add_modifier(Modifier::BOLD)))
         .block(Block::bordered())
         .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
     let mut table_state = TableState::default();
@@ -349,10 +495,14 @@ fn draw_table(frame: &mut Frame, model: &Model<'_>, state: &State, list_source: 
     frame.render_stateful_widget(table, areas[0], &mut table_state);
     let body: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(
-        Paragraph::new(body).block(Block::bordered().title(" Detail ")),
+        Paragraph::new(body)
+            .block(Block::bordered().title(Span::styled(" Detail ", palette.accent()))),
         areas[1],
     );
-    frame.render_widget(Paragraph::new(FOOTER), areas[2]);
+    frame.render_widget(
+        Paragraph::new(Span::styled(FOOTER, palette.quiet())),
+        areas[2],
+    );
 }
 
 /// Cut `text` to `width` characters, marking the cut with an ellipsis. A panel that clipped
@@ -634,7 +784,12 @@ pub struct Ended {
 
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
 /// read or draw error, and a panic (the hook restores before it chains to the previous one).
-pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> Ended {
+pub fn run(
+    model: &Model<'_>,
+    list_source: &str,
+    driver: &mut dyn Driver,
+    palette: Palette,
+) -> Ended {
     let mut session = match Session::start() {
         Ok(session) => session,
         Err(error) => {
@@ -660,7 +815,7 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> End
     loop {
         if let Err(draw_error) = session
             .terminal
-            .draw(|frame| draw(frame, model, &state, &screen, list_source))
+            .draw(|frame| draw(frame, model, &state, &screen, list_source, palette))
         {
             error = Some(draw_error);
             break;
@@ -710,9 +865,9 @@ pub fn run(model: &Model<'_>, list_source: &str, driver: &mut dyn Driver) -> End
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_KEYS, Committed, Driver, Entry, FALLBACK_AREA, Model, Prepared, RejectedRow, Route,
-        Screen, State, area_of, clip, draw, draw_dialog, primary_and_alternatives, route,
-        scheme_of,
+        CONFIRM_KEYS, Committed, Driver, Entry, FALLBACK_AREA, Model, NEAR_LAG_SECS, Palette,
+        Prepared, RejectedRow, Route, Screen, State, Tone, area_of, clip, draw, draw_dialog,
+        lag_cell, primary_and_alternatives, route, scheme_of,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -789,7 +944,7 @@ mod tests {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, state, &Screen::Table, LIST))
+            .draw(|frame| draw(frame, model, state, &Screen::Table, LIST, Palette::off()))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -1203,6 +1358,8 @@ mod tests {
                     " Apply changes? ",
                     &[String::from("a plan")],
                     CONFIRM_KEYS,
+                    Tone::Plan,
+                    Palette::off(),
                 )
             })
             .expect("draw");
@@ -1394,7 +1551,7 @@ mod tests {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, state, screen, LIST))
+            .draw(|frame| draw(frame, model, state, screen, LIST, Palette::off()))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -1407,6 +1564,121 @@ mod tests {
         text
     }
 
+    /// The foreground a cell is drawn in, by the row that contains `needle`: the tint is pinned at
+    /// the cell the row actually paints, not merely present somewhere in the frame (TUI-12).
+    fn fg_of_row(width: u16, height: u16, palette: Palette, needle: &str) -> ratatui::style::Color {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        terminal
+            .draw(|frame| draw(frame, &model, &state, &Screen::Table, LIST, palette))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        for y in 0..buffer.area.height {
+            let mut text = String::new();
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            if text.contains(needle) {
+                return buffer[(12, y)].fg;
+            }
+        }
+        panic!("no row contains {needle:?}");
+    }
+
+    /// Green is the recommended row's own tint, not the checked mark's: the cell this reads is the
+    /// host's, and the mark sits in column 1 (review of #170, P1-1).
+    #[test]
+    fn the_recommended_row_is_green_at_its_own_cells() {
+        assert_eq!(
+            fg_of_row(80, 24, Palette::new(true), "mirror.example  Recommended"),
+            ratatui::style::Color::Green
+        );
+    }
+
+    /// Yellow is required by TUI-12 and the row says `near` in the same frame, so a terminal without
+    /// colour loses nothing (review of #170, P1-2 and P2-3).
+    #[test]
+    fn a_row_near_the_limit_is_yellow_and_says_near() {
+        let mut rows = entries();
+        rows[0].recommended = false;
+        rows[0].lag_secs = NEAR_LAG_SECS + 1;
+        let facts = facts();
+        let rejected = rejected();
+        let model = Model {
+            entries: &rows,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let text = frame_of(&model, &Screen::Table, Palette::new(true));
+        assert!(text.contains("near"), "the lag cell must say near: {text}");
+        assert_eq!(
+            fg_at(&model, &Screen::Table, Palette::new(true), "mirror.example"),
+            ratatui::style::Color::Yellow
+        );
+        assert_eq!(lag_cell(NEAR_LAG_SECS + 1), "19h near");
+        assert_eq!(lag_cell(NEAR_LAG_SECS), "19h");
+    }
+
+    /// Render a model and return the frame as text, one line per screen row.
+    fn frame_of(model: &Model<'_>, screen: &Screen, palette: Palette) -> String {
+        let state = State::new(model);
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| draw(frame, model, &state, screen, LIST, palette))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// The foreground of the cell at column 12 on the row that contains `needle`.
+    fn fg_at(
+        model: &Model<'_>,
+        screen: &Screen,
+        palette: Palette,
+        needle: &str,
+    ) -> ratatui::style::Color {
+        let state = State::new(model);
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| draw(frame, model, &state, screen, LIST, palette))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        for y in 0..buffer.area.height {
+            let mut text = String::new();
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            if text.contains(needle) {
+                return buffer[(12, y)].fg;
+            }
+        }
+        panic!("no row contains {needle:?}");
+    }
+
+    /// A refused row is red, and red is the whole signal it carries besides its kind.
+    #[test]
+    fn the_refused_row_is_red() {
+        assert_eq!(
+            fg_of_row(80, 24, Palette::new(true), "gone.example"),
+            ratatui::style::Color::Red
+        );
+    }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
     #[test]
