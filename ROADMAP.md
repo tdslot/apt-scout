@@ -384,12 +384,23 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   `build_plan` error text. Both sit on root-owned paths, so severity is low, but the rule is D93's: escape at the
   boundary that composes the string. Fix both, move `ESCAPE_SITES`, register the pinning tests, and quote a mutation
   for each. [SPEC: docs/spec/output.md, docs/spec/apply.md]
-- [ ] **D14 — READY; D13's reachable surface is merged ([#149](https://github.com/tdslot/apt-scout/pull/149), [#152](https://github.com/tdslot/apt-scout/pull/152), [#154](https://github.com/tdslot/apt-scout/pull/154), [#162](https://github.com/tdslot/apt-scout/pull/162), [#165](https://github.com/tdslot/apt-scout/pull/165)); what D13 still lists as not landed needs `Insert`/`Delete`, which are D18 and D19.** Add `ratatui::TestBackend` snapshots and coverage of `--tui` as an opt-in mode: no TUI
-  without the flag, non-TTY behavior, `--list` and the non-root `sudo` line. [SPEC: docs/spec/cli.md,
-  docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D15 — BLOCKED by D14.** Provide a laptop command/script that builds and launches the TUI against safe
-  fixture/mock data, without touching host apt files; document how the user inspects it.
-  Then verify program runtime in local Ubuntu Docker emulation. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [ ] **D97 — the table on a narrow terminal.** The security pass on #166 found that `Constraint::Fill(1)` on the host column
+  takes only what the fixed columns leave, so below roughly 48 columns the host cell collapses to nothing while the
+  selection is still a row index: at that width the checked row does not name its mirror. Display only — the confirmation
+  dialog prints the full mirror — but the fix is a `Min` on the host column and a second pinned frame at a narrow size, so
+  the regression is a diff next time. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
+  `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
+  fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
+  claimed the run changes nothing (false since the confirmation landed) and `Recommended` was clipped to `Recomme` at
+  80 columns; both are fixed in the same PR. The `--tui` opt-in coverage D14 names already existed in `tests/cli.rs`.
+  Security verdict PASS WITH NOTES; the one P2 (`Fill(1)` collapsing below roughly 48 columns) is recorded as D97.
+- [x] **D15 — DONE as [#168](https://github.com/tdslot/apt-scout/pull/168).** `scripts/tui-demo.sh` builds the
+  static binary as the host user and runs it in an `ubuntu` container with a fixture `/etc/apt` mounted read-only as
+  uid 1000, so the TUI shows fixture data and nothing can be written or owned by root. `--check` prints the command
+  and the four-point checklist, `--smoke` runs the two non-TTY cases (`PASS --version: apt-scout 1.1.1`, `PASS --tui
+  without a terminal exits 2 and names the terminal`), and the live container run printed the rewrite plan for the
+  fixture sources. D16 is the visual inspection; nothing here claims visual acceptance.
 - [ ] **D16 — BLOCKED by D15.** User visually inspects the laptop terminal UI; capture feedback and fix accepted
   issues.
   Do not claim visual acceptance until user confirms.
