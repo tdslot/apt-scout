@@ -261,7 +261,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
             let mark = if checked { "[x]" } else { "[ ]" };
             Row::new(vec![
                 Cell::from(mark).style(if checked {
-                    palette.good().add_modifier(Modifier::BOLD)
+                    palette.good().patch(palette.bold())
                 } else {
                     Style::new()
                 }),
@@ -286,7 +286,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
                 Cell::from("—"),
                 Cell::from(rejected.kind.clone()),
             ])
-            .style(palette.bad().add_modifier(Modifier::DIM)),
+            .style(palette.bad().patch(palette.quiet())),
         );
     }
     out
@@ -316,6 +316,16 @@ impl Palette {
     const fn paint(&self, colour: Color) -> Style {
         if self.on {
             Style::new().fg(colour)
+        } else {
+            Style::new()
+        }
+    }
+
+    /// Bold and dim obey the same gate as a colour: `--no-color` means every style the
+    /// terminal default, not every *colour* (docs/spec/tui.md, TUI-12; security pass on #170).
+    const fn bold(&self) -> Style {
+        if self.on {
+            Style::new().add_modifier(Modifier::BOLD)
         } else {
             Style::new()
         }
@@ -422,10 +432,9 @@ fn draw_dialog(
         .collect();
     let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     frame.render_widget(
-        Paragraph::new(body).block(Block::bordered().title(Span::styled(
-            title,
-            palette.accent().add_modifier(Modifier::BOLD),
-        ))),
+        Paragraph::new(body).block(
+            Block::bordered().title(Span::styled(title, palette.accent().patch(palette.bold()))),
+        ),
         areas[0],
     );
     frame.render_widget(
@@ -487,7 +496,7 @@ fn draw_table(
         Constraint::Length(9),
     ];
     let table = Table::new(table_rows(model, state, palette), widths)
-        .header(Row::new(HEADERS).style(palette.accent().add_modifier(Modifier::BOLD)))
+        .header(Row::new(HEADERS).style(palette.accent().patch(palette.bold())))
         .block(Block::bordered())
         .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
     let mut table_state = TableState::default();
@@ -1678,6 +1687,42 @@ mod tests {
             fg_of_row(80, 24, Palette::new(true), "gone.example"),
             ratatui::style::Color::Red
         );
+    }
+    /// `--no-color` paints nothing: no foreground, and no bold or dim either — the first version of
+    /// this test checked only the foreground, which is how a `DIM` survived the palette off
+    /// (security pass on #170). The one exception is the cursor's highlight, which is how the user
+    /// sees where the cursor is.
+    #[test]
+    fn no_color_paints_every_cell_the_same() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        terminal
+            .draw(|frame| draw(frame, &model, &state, &Screen::Table, LIST, Palette::off()))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                let cell = &buffer[(x, y)];
+                assert_eq!(
+                    cell.fg,
+                    ratatui::style::Color::Reset,
+                    "a cell was painted with the palette off at {x},{y}"
+                );
+                let allowed = ratatui::style::Modifier::REVERSED;
+                let extra = cell.modifier.difference(allowed);
+                assert!(
+                    extra.is_empty(),
+                    "a modifier survived the palette off at {x},{y}: {extra:?}"
+                );
+            }
+        }
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).

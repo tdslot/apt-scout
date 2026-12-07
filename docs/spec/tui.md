@@ -79,4 +79,6 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   lines are green and red.
   Each tinted row also carries the same fact in a word in the same frame, so a terminal without
   colour loses nothing.
-  `--no-color` MUST make every style the terminal default and MUST NOT move a cell.
+  `--no-color`, or `NO_COLOR` in the environment, MUST make every style the terminal default and
+  MUST NOT move a cell; the one exception is the cursors own highlight, which is how the user sees
+  where the cursor is and is not decoration.
