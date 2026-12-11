@@ -309,8 +309,9 @@ pub struct Live {
 }
 
 impl Live {
-    /// Enter the alternate screen and hide the cursor. The table's own session starts later, and
-    /// this one is gone by then, so the two never stack.
+    /// Draw the run in place on the terminal the user is already looking at: no alternate screen, and
+    /// the cursor stays visible, because this phase has no input loop and a Ctrl-C kills the process
+    /// without a `Drop`. The table opens its own session later, after this one is gone.
     pub fn start(palette: Palette) -> io::Result<Self> {
         let mut stdout = io::stdout();
         // The normal screen, not the alternate one, and a cursor that stays visible: this phase has
