@@ -350,14 +350,18 @@ impl Live {
                 },
             );
         })?;
+        // `Terminal::draw` hides the cursor on every frame, and this phase has no input loop that
+        // would ever show it again: it is shown here, after each frame, and again on drop.
+        self.terminal.show_cursor()?;
         Ok(())
     }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
-        // Nothing to restore: the cursor was never hidden and the screen was never swapped. What is
-        // left is the frame, and the table clears it in the session it opens next.
+        // The last frame hid the cursor before this ran, so it is shown here. The screen is not
+        // swapped back because it was never swapped away, and no raw mode was set.
+        let _ = self.terminal.show_cursor();
     }
 }
 
@@ -2006,6 +2010,26 @@ mod tests {
         assert_eq!(progress_bar(0, 1, 2), "");
     }
 
+    /// `Terminal::draw` hides the cursor on every frame, and a unit test cannot observe a real
+    /// terminal, so this reads the source: the live screen must show the cursor after a frame and
+    /// again on drop. It exists because that fix was once lost in a rewrite and only a security
+    /// pass noticed (PR #171).
+    #[test]
+    fn the_live_screen_shows_the_cursor_after_a_frame_and_on_drop() {
+        let source = include_str!("tui.rs");
+        let live = source.split("impl Live {").nth(1).expect("the live impl");
+        let live = &live[..live.find("impl Drop for Live").expect("the drop")];
+        assert!(
+            live.contains("self.terminal.show_cursor()"),
+            "the live screen must show the cursor after a frame"
+        );
+        let drop_impl = source.split("impl Drop for Live").nth(1).expect("the drop");
+        let drop_impl = &drop_impl[..drop_impl.find('}').expect("a body")];
+        assert!(
+            drop_impl.contains("show_cursor"),
+            "the drop must show the cursor the last frame hid"
+        );
+    }
     /// The live frame holds the phase, the bar, the count and the newest settled lines.
     #[test]
     fn the_live_frame_shows_the_phase_the_bar_and_the_newest_lines() {
