@@ -80,5 +80,15 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   Each tinted row also carries the same fact in a word in the same frame, so a terminal without
   colour loses nothing.
   `--no-color`, or `NO_COLOR` in the environment, MUST make every style the terminal default and
-  MUST NOT move a cell; the one exception is the cursors own highlight, which is how the user sees
+  MUST NOT move a cell; the one exception is the cursor's own highlight, which is how the user sees
   where the cursor is and is not decoration.
+- `TUI-13` A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is
+  in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines
+  that have already settled, each with a mark that matches its colour.
+  The screen MUST report the same phase text the plain run writes to
+  standard error, so the two faces cannot report different phases or different counts.
+  Nothing on this screen MAY animate: no spinner turns, no bar travels and no frame is redrawn on a
+  timer, so the screen changes when a phase or a count changes and never while the run is idle
+  (DESIGN.md, motion rule).
+  Nothing on this screen may claim a write: the ranking
+  and the confirmation come after it.
