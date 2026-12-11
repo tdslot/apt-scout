@@ -2849,7 +2849,10 @@ fn run() -> Result<u8, (u8, String)> {
         };
         // The TUI returns the exit code its last screen carried: 0 after a write or a plain result,
         // 3 for a non-root confirmation, the plain run's own code for a refused plan.
-        let ended = tui::run(&model, list_source, &mut driver);
+        // The same switch the plain report obeys: the flag or the environment (docs/spec/tui.md,
+        // TUI-12), so a terminal setup that asked for no colour gets none from either face.
+        let palette = tui::Palette::new(!args.no_color && !no_color_from_env());
+        let ended = tui::run(&model, list_source, &mut driver, palette);
         if let Some(error) = &ended.error {
             eprintln!("apt-scout: the terminal failed: {error}");
         }

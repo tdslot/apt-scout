@@ -73,3 +73,12 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   the `sudo apt-scout --tui` line.
   Every other Apply rule below holds unchanged.
 - `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
+- `TUI-12` The TUI MUST colour what it draws, and colour MUST never be the only signal: a recommended
+  row is green, a row within a fifth of `MAX_LAG_SECS` is yellow, a refused row is red and dim, a
+  checked row's mark is green, a warning dialog's lines are yellow, and a plan's added and removed
+  lines are green and red.
+  Each tinted row also carries the same fact in a word in the same frame, so a terminal without
+  colour loses nothing.
+  `--no-color`, or `NO_COLOR` in the environment, MUST make every style the terminal default and
+  MUST NOT move a cell; the one exception is the cursors own highlight, which is how the user sees
+  where the cursor is and is not decoration.
