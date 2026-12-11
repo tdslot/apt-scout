@@ -2856,8 +2856,9 @@ fn run() -> Result<u8, (u8, String)> {
         // with the reason, and they are not checkable.
         let refused = tui_rejected(&rejected);
         progress.finish(ranked.len(), rejected.len());
-        // The live screen is done: dropping it leaves the alternate screen before the table
-        // enters one, so the two sessions never stack (docs/spec/tui.md, TUI-13).
+        // Finish joins the animation thread (Ticker::stop), so the only reference left to the sink is
+        // this one: dropping it here runs the sink's own cleanup before the table opens its session,
+        // which is what keeps the two from stacking (docs/spec/tui.md, TUI-13).
         drop(progress);
         let model = tui::Model {
             entries: &entries,
@@ -4621,6 +4622,21 @@ mod tests {
         );
     }
 
+    /// The live screen is dropped before the table opens its session, and this is the property that
+    /// makes that true: `finish` joins the animation thread, so the sink has exactly one owner left
+    /// when the caller drops the progress (review of #171).
+    #[test]
+    fn finishing_the_progress_leaves_the_sink_with_one_owner() {
+        let mut progress = Progress::new(TracingSink(Trace::default()), true, Painter::plain());
+        progress.phase(String::from("probing 2 mirrors… 0/2"));
+        progress.probe(1, 2);
+        progress.finish(1, 1);
+        assert_eq!(
+            std::sync::Arc::strong_count(&progress.sink),
+            1,
+            "the animation thread still holds the sink, so its cleanup could run after the table opens"
+        );
+    }
     #[test]
     fn both_sources_failing_names_both_reasons() {
         let net = Canned(vec![

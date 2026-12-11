@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::crossterm::terminal::{WindowSize, window_size};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -313,10 +313,13 @@ impl Live {
     /// this one is gone by then, so the two never stack.
     pub fn start(palette: Palette) -> io::Result<Self> {
         let mut stdout = io::stdout();
+        // The normal screen, not the alternate one, and a cursor that stays visible: this phase has
+        // no input loop, so Ctrl-C kills the process and a Drop never runs. A screen the user cannot
+        // leave would be worse than a stale frame on the screen they are already on (review of #171).
         execute!(
             stdout,
-            EnterAlternateScreen,
-            ratatui::crossterm::cursor::Hide
+            ratatui::crossterm::cursor::MoveTo(0, 0),
+            Clear(ClearType::FromCursorDown)
         )?;
         let terminal = Terminal::new(CrosstermBackend::new(stdout))?;
         Ok(Self {
@@ -336,10 +339,12 @@ impl Live {
     fn draw(&mut self) -> io::Result<()> {
         let (stage, done, total) = split_stage(&self.line);
         let elapsed = self.started.elapsed().as_secs();
-        let notes = self.notes.clone();
         let frame = self.frame;
         let palette = self.palette;
         self.frame = self.frame.wrapping_add(1);
+        // The frame borrows the notes: at ten frames a second a clone per frame is a copy of the
+        // whole list the user is already looking at.
+        let notes = &self.notes;
         self.terminal.draw(|f| {
             live_frame(
                 f,
@@ -348,7 +353,7 @@ impl Live {
                     stage: &stage,
                     done,
                     total,
-                    notes: &notes,
+                    notes: notes.as_slice(),
                     frame,
                     elapsed,
                 },
@@ -360,11 +365,8 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        let _ = execute!(
-            self.terminal.backend_mut(),
-            ratatui::crossterm::cursor::Show
-        );
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
+        // Nothing to restore: the cursor was never hidden and the screen was never swapped. What is
+        // left is the frame, and the table clears it in the session it opens next.
     }
 }
 
@@ -471,13 +473,10 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
     let mut body: Vec<Line> = vec![Line::from(Span::styled(bar, palette.good()))];
     body.push(Line::raw(""));
     for note in notes {
-        let (mark, colour) = if note.contains("stale") || note.contains("rejected") {
-            ("✗", palette.bad())
-        } else if note.contains("warning") {
-            ("!", palette.warn())
-        } else {
-            ("✓", palette.good())
-        };
+        // A neutral mark for every settled line: the line's own words say what happened, and a mark
+        // guessed from prose (`contains("stale")`) would be a claim about a fact this screen does not
+        // have (review of #171, P2).
+        let (mark, colour) = ("·", palette.quiet());
         body.push(Line::from(vec![
             Span::styled(format!("{mark} "), colour),
             Span::styled(
@@ -517,7 +516,10 @@ fn progress_bar(width: usize, done: usize, total: usize, frame: usize) -> String
         }
         return bar;
     }
-    let filled = (done.min(total) * width) / total.max(1);
+    // u64 arithmetic: `done * width` in usize is the one product on this screen that can
+    // overflow for an input the run should never have, and a panic here would be the crash
+    // the run cannot afford.
+    let filled = ((done.min(total) as u64 * width as u64) / total.max(1) as u64) as usize;
     let mut bar = String::new();
     for i in 0..width {
         bar.push(if i < filled { '█' } else { '░' });
