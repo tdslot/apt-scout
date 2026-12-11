@@ -25,6 +25,7 @@ use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
 
 use crate::DetailFacts;
+use crate::escape;
 use crate::fresh;
 use crate::spinner_frame;
 
@@ -368,8 +369,11 @@ impl Drop for Live {
 }
 
 impl super::Sink for Live {
+    /// The escaping boundary for this screen: every line it holds was composed somewhere else
+    /// (a mirror host, a refusal reason), and the screen only draws it, so it is escaped here
+    /// rather than trusting the caller (decision 0008; security pass on #170).
     fn rewrite(&mut self, line: &str) {
-        self.line = line.to_string();
+        self.line = escape::control_free(line);
         let _ = self.draw();
     }
 
@@ -378,7 +382,7 @@ impl super::Sink for Live {
     }
 
     fn settle(&mut self, line: &str) {
-        self.notes.push(line.to_string());
+        self.notes.push(escape::control_free(line));
         if self.notes.len() > 8 {
             self.notes.remove(0);
         }
@@ -1955,6 +1959,23 @@ mod tests {
         }
     }
 
+    /// A line the live screen is handed is escaped where the screen takes it, so a hostile host
+    /// cannot reach the terminal even if a caller forgot (security pass on #170).
+    #[test]
+    fn the_live_screen_escapes_the_lines_it_is_handed() {
+        // The transformation the sink applies, without the terminal: `Live::rewrite` and
+        // `Live::settle` both pass through the same function.
+        let hostile = "evil\u{7}.example is served over http";
+        let clean = crate::escape::control_free(hostile);
+        assert!(
+            !clean.contains('\u{7}'),
+            "a control character survived: {clean:?}"
+        );
+        assert!(
+            clean.contains("evil"),
+            "the host must still be read: {clean:?}"
+        );
+    }
     /// The live screen reads a phase line apart: the count is what the bar fills to, and the rest
     /// is the phase's own text (docs/spec/tui.md, TUI-13).
     #[test]
