@@ -27,7 +27,6 @@ use ratatui::{Frame, Terminal};
 use crate::DetailFacts;
 use crate::escape;
 use crate::fresh;
-use crate::spinner_frame;
 
 /// One mirror as the TUI shows it: a copy of what ranking produced, not a second source of truth.
 pub struct Entry {
@@ -333,10 +332,6 @@ impl Live {
         })
     }
 
-    /// The frames per second the spinner turns at: the plain run's own interval, so the two faces
-    /// of the same animation cannot drift.
-    const SPIN_PERIOD: u64 = 100;
-
     fn draw(&mut self) -> io::Result<()> {
         let (stage, done, total) = split_stage(&self.line);
         let elapsed = self.started.elapsed().as_secs();
@@ -393,13 +388,21 @@ impl super::Sink for Live {
     }
 }
 
+/// Whether a character is one frame of the run spinner: the Braille block, which is the only
+/// spinner the run writes. A phase text that begins with a letter is left alone.
+fn is_spinner(c: char) -> bool {
+    let code = c as u32;
+    (0x2800..=0x28ff).contains(&code)
+}
 /// A phase line as its parts: the text with the spinner and the trailing count removed, and the
 /// count when the line carries one. `probing 40 mirrors… 12/40` becomes (`probing 40 mirrors…`, 12,
 /// 40). A line with no count is a phase with no end in sight, and the bar animates instead.
 fn split_stage(line: &str) -> (String, usize, usize) {
     let mut text = line.trim();
-    // The spinner glyph is the first character and a space.
-    if let Some(rest) = text.split_once(' ').map(|(_, rest)| rest) {
+    // A spinner glyph, when the run still writes one, is one character from the Braille block
+    // followed by a space. It is recognised by its code point, not by "the first word": a phase
+    // whose first word is `probing` must keep it (review of #172).
+    if let Some(rest) = text.strip_prefix(is_spinner) {
         text = rest.trim();
     }
     let mut done = 0;
@@ -460,13 +463,9 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
         areas[0],
     );
     let phase = Line::from(vec![
-        Span::styled(
-            spinner_frame(std::time::Duration::from_millis(
-                frame as u64 * Live::SPIN_PERIOD,
-            ))
-            .to_string(),
-            palette.accent(),
-        ),
+        // A static mark, not a turning spinner: the screen moves when a line arrives, never on a
+        // timer (DESIGN.md, motion rule; docs/spec/tui.md, TUI-13).
+        Span::styled("▸", palette.accent()),
         Span::raw(" "),
         Span::styled(stage.to_string(), Style::new().add_modifier(Modifier::BOLD)),
     ]);
@@ -1978,6 +1977,17 @@ mod tests {
             clean.contains("evil"),
             "the host must still be read: {clean:?}"
         );
+    }
+    /// A phase line with no spinner glyph keeps its first word: `probing 40 mirrors… 12/40` is a
+    /// phase whose text starts with `probing`, and stripping the first word would lose it
+    /// (review of #172).
+    #[test]
+    fn a_phase_without_a_spinner_keeps_its_first_word() {
+        let (stage, done, total) = split_stage("probing 40 mirrors… 12/40");
+        assert_eq!(stage, "probing 40 mirrors…");
+        assert_eq!((done, total), (12, 40));
+        let (stage, _, _) = split_stage("verifying the reference");
+        assert_eq!(stage, "verifying the reference");
     }
     /// The live screen reads a phase line apart: the count is what the bar fills to, and the rest
     /// is the phase's own text (docs/spec/tui.md, TUI-13).

@@ -85,7 +85,10 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
 - `TUI-13` A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is
   in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines
   that have already settled, each with a mark that matches its colour.
-  The screen MUST be driven by the same animation and the same phase text the plain run writes to
+  The screen MUST report the same phase text the plain run writes to
   standard error, so the two faces cannot report different phases or different counts.
-  A phase without a count MUST still move, and nothing on this screen may claim a write: the ranking
+  Nothing on this screen MAY animate: no spinner turns, no bar travels and no frame is redrawn on a
+  timer, so the screen changes when a phase or a count changes and never while the run is idle
+  (DESIGN.md, motion rule).
+  Nothing on this screen may claim a write: the ranking
   and the confirmation come after it.
