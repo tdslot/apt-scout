@@ -303,7 +303,6 @@ pub struct Live {
     palette: Palette,
     line: String,
     notes: Vec<String>,
-    frame: usize,
     started: std::time::Instant,
 }
 
@@ -327,7 +326,6 @@ impl Live {
             palette,
             line: String::from("starting…"),
             notes: Vec::new(),
-            frame: 0,
             started: std::time::Instant::now(),
         })
     }
@@ -335,10 +333,8 @@ impl Live {
     fn draw(&mut self) -> io::Result<()> {
         let (stage, done, total) = split_stage(&self.line);
         let elapsed = self.started.elapsed().as_secs();
-        let frame = self.frame;
         let palette = self.palette;
-        self.frame = self.frame.wrapping_add(1);
-        // The frame borrows the notes: at ten frames a second a clone per frame is a copy of the
+        // The frame borrows the notes: a clone per frame would copy the whole list the user is
         // whole list the user is already looking at.
         let notes = &self.notes;
         self.terminal.draw(|f| {
@@ -350,7 +346,6 @@ impl Live {
                     done,
                     total,
                     notes: notes.as_slice(),
-                    frame,
                     elapsed,
                 },
             );
@@ -419,14 +414,14 @@ fn split_stage(line: &str) -> (String, usize, usize) {
 }
 
 /// What one frame of the live screen draws: the phase, the count, the settled lines, and how far
-/// the spinner has turned.
+/// What one frame of the live screen draws: the phase, the count, the settled lines, and how long
+/// the run has been working.
 pub struct LiveView<'a> {
     palette: Palette,
     stage: &'a str,
     done: usize,
     total: usize,
     notes: &'a [String],
-    frame: usize,
     elapsed: u64,
 }
 
@@ -439,13 +434,10 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
         done,
         total,
         notes,
-        frame,
         elapsed,
     } = *view;
-    let (palette, stage, done, total, notes, frame, elapsed) =
-        (palette, stage, done, total, notes, frame, elapsed);
     let area = f.area();
-    let bar = progress_bar(area.width.saturating_sub(4) as usize, done, total, frame);
+    let bar = progress_bar(area.width.saturating_sub(4) as usize, done, total);
     let areas = ratatui::layout::Layout::vertical([
         ratatui::layout::Constraint::Length(3),
         ratatui::layout::Constraint::Length(2),
@@ -504,17 +496,14 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
 
 /// A bar of `width` cells: filled in proportion when the total is known, and a travelling block
 /// when it is not, so a phase with no count still moves.
-fn progress_bar(width: usize, done: usize, total: usize, frame: usize) -> String {
+fn progress_bar(width: usize, done: usize, total: usize) -> String {
     if width == 0 {
         return String::new();
     }
     if total == 0 {
-        let pos = frame % width.max(1);
-        let mut bar = String::new();
-        for i in 0..width {
-            bar.push(if i == pos { '█' } else { '░' });
-        }
-        return bar;
+        // No count is no bar: an empty track, not a block travelling along it. Nothing on this
+        // screen animates (docs/spec/tui.md, TUI-13).
+        return "░".repeat(width);
     }
     // u64 arithmetic: `done * width` in usize is the one product on this screen that can
     // overflow for an input the run should never have, and a panic here would be the crash
@@ -2007,12 +1996,14 @@ mod tests {
     /// The bar is filled in proportion, and a phase with no count still moves.
     #[test]
     fn the_bar_fills_and_moves() {
-        assert_eq!(progress_bar(4, 0, 4, 0), "░░░░");
-        assert_eq!(progress_bar(4, 2, 4, 0), "██░░");
-        assert_eq!(progress_bar(4, 4, 4, 0), "████");
-        assert_eq!(progress_bar(4, 0, 0, 0), "█░░░");
-        assert_eq!(progress_bar(4, 0, 0, 1), "░█░░");
-        assert_eq!(progress_bar(0, 1, 2, 0), "");
+        assert_eq!(progress_bar(4, 0, 4), "░░░░");
+        assert_eq!(progress_bar(4, 2, 4), "██░░");
+        assert_eq!(progress_bar(4, 4, 4), "████");
+        // No count is an empty track, never a travelling block: nothing animates (TUI-13).
+        assert_eq!(progress_bar(4, 0, 0), "░░░░");
+        assert_eq!(progress_bar(4, 4, 4), "████");
+        assert_eq!(progress_bar(4, 9, 4), "████");
+        assert_eq!(progress_bar(0, 1, 2), "");
     }
 
     /// The live frame holds the phase, the bar, the count and the newest settled lines.
@@ -2033,7 +2024,6 @@ mod tests {
                         done: 3,
                         total: 9,
                         notes: &notes,
-                        frame: 0,
                         elapsed: 4,
                     },
                 )
