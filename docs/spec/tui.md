@@ -73,22 +73,22 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   the `sudo apt-scout --tui` line.
   Every other Apply rule below holds unchanged.
 - `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
-- `TUI-12` The TUI MUST colour what it draws, and colour MUST never be the only signal: a recommended
-  row is green, a row within a fifth of `MAX_LAG_SECS` is yellow, a refused row is red and dim, a
-  checked row's mark is green, a warning dialog's lines are yellow, and a plan's added and removed
-  lines are green and red.
-  Each tinted row also carries the same fact in a word in the same frame, so a terminal without
-  colour loses nothing.
-  `--no-color`, or `NO_COLOR` in the environment, MUST make every style the terminal default and
-  MUST NOT move a cell; the one exception is the cursor's own highlight, which is how the user sees
-  where the cursor is and is not decoration.
+- `TUI-12` The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the
+  only signal: every tinted row also carries the same fact in a word in the same frame, so a
+  terminal without colour loses nothing.
+  The tokens are `Canvas`, `Rule`, `Body`, `Secondary`, `Orange`, `Mint`, `Ice`, `CursorFill`,
+  `Caution` and `Error`, each with one meaning and never a second (`DESIGN.md` records the table).
+  Each token MUST carry an exact colour, a 256-colour value and a sixteen-colour fallback, chosen
+  from what the terminal reports, and a terminal with no colour MUST be given no style at all.
+  `--no-color` or an empty-or-set `NO_COLOR` MUST select that last path and MUST NOT move a cell;
+  the one exception is the cursor highlight, which is how the user sees where the cursor is.
 - `TUI-13` A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is
   in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines
   that have already settled, each with a mark that matches its colour.
   The screen MUST report the same phase text the plain run writes to
   standard error, so the two faces cannot report different phases or different counts.
-  Nothing on this screen MAY animate: no spinner turns, no bar travels and no frame is redrawn on a
-  timer, so the screen changes when a phase or a count changes and never while the run is idle
-  (DESIGN.md, motion rule).
+  A spinner MAY turn while the run is working, driven by the run's own animation, and it MUST
+  stop the moment the run stops: no other motion is allowed, so no bar travels, no decoration moves
+  on its own and nothing is redrawn once the ranking exists (`DESIGN.md`, motion rule).
   Nothing on this screen may claim a write: the ranking
   and the confirmation come after it.

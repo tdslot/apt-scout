@@ -158,7 +158,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `TUI-9` | `docs/spec/tui.md` | Every dialog MUST show its available keys in a footer bar. | planned |
 | `TUI-10` | `docs/spec/tui.md` | Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints the `sudo apt-scout --tui` line. | planned |
 | `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | implemented |
-| `TUI-12` | `docs/spec/tui.md` | The TUI MUST colour what it draws, and colour MUST never be the only signal: a recommended row is green, a row within a fifth of `MAX_LAG_SECS` is yellow, a refused row is red and dim, a checked row's mark is green, a warning dialog's lines are yellow, and a plan's added and removed lines are green and red. | implemented |
+| `TUI-12` | `docs/spec/tui.md` | The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the only signal: every tinted row also carries the same fact in a word in the same frame, so a terminal without colour loses nothing. | implemented |
 | `TUI-13` | `docs/spec/tui.md` | A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines that have already settled, each with a mark that matches its colour. | implemented |
 
 A row that claims `implemented` is a claim about shipped code, and `ROADMAP.md`
