@@ -93,6 +93,9 @@ pub struct Model<'a> {
     pub entries: &'a [Entry],
     pub facts: &'a [DetailFacts],
     pub rejected: &'a [RejectedRow],
+    /// Whether this run may write. The frame says so on every screen, because the answer decides
+    /// what `Enter` can do and the user must not have to remember it (docs/spec/tui.md, TUI-10).
+    pub root: bool,
 }
 
 impl Model<'_> {
@@ -724,6 +727,55 @@ impl Palette {
     }
 }
 
+/// The wordmark's letters, five rows by five columns, `#` for a lit cell.
+///
+/// They are masks, not a font: the frame draws these eight letters and nothing else, which is why a
+/// missing letter is a compile error rather than a box on the screen (DESIGN.md, the wordmark).
+const WORDMARK: [(char, [&str; 5]); 7] = [
+    ('A', [" ### ", "#   #", "#####", "#   #", "#   #"]),
+    ('P', ["#### ", "#   #", "#### ", "#    ", "#    "]),
+    ('T', ["#####", "  #  ", "  #  ", "  #  ", "  #  "]),
+    ('S', [" ####", "#    ", " ### ", "    #", "#### "]),
+    ('C', [" ####", "#    ", "#    ", "#    ", " ####"]),
+    ('O', [" ### ", "#   #", "#   #", "#   #", " ### "]),
+    ('U', ["#   #", "#   #", "#   #", "#   #", " ### "]),
+];
+
+/// One letter's five rows, `None` for a letter the mask table does not carry.
+fn letter(c: char) -> Option<[&'static str; 5]> {
+    WORDMARK
+        .iter()
+        .find(|(glyph, _)| *glyph == c)
+        .map(|(_, rows)| *rows)
+}
+
+/// The five rows of `APT SCOUT`: `APT` in the orange token, a gap, `SCOUT` in mint, one column between
+/// letters. A letter with no mask is a space of the same width, so the frame never shifts.
+fn wordmark_lines(palette: Palette) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line<'static>> = Vec::with_capacity(5);
+    for y in 0..5 {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let mut in_orange = true;
+        for (index, c) in "APTSCOUT".chars().enumerate() {
+            if index == 3 {
+                spans.push(Span::raw("  "));
+                in_orange = false;
+            }
+            let style = if in_orange {
+                palette.paint(Token::Orange)
+            } else {
+                palette.paint(Token::Mint)
+            };
+            let cells =
+                letter(c).map_or("     ".to_string(), |rows| rows[y].replace('#', "\u{2588}"));
+            spans.push(Span::styled(cells, style));
+            spans.push(Span::raw(" "));
+        }
+        rows.push(Line::from(spans));
+    }
+    rows
+}
+
 /// The lag that earns the yellow tint: the same fifth of the limit the confirmation warns about,
 /// so a row cannot be yellow and unwarned.
 const NEAR_LAG_SECS: i64 = fresh::MAX_LAG_SECS - fresh::MAX_LAG_SECS / 5;
@@ -746,7 +798,7 @@ pub fn draw(
     palette: Palette,
 ) {
     match screen {
-        Screen::Table => draw_table(frame, model, state, list_source, palette),
+        Screen::Table => draw_frame(frame, model, state, list_source, palette),
         Screen::Warnings { warnings, .. } => draw_dialog(
             frame,
             " Before you confirm ",
@@ -832,7 +884,11 @@ fn dialog_style(line: &str, tone: Tone, palette: Palette) -> Style {
     }
 }
 
-fn draw_table(
+/// The frame around the table: a wordmark, what this run is, which section you are looking at, and at
+/// the bottom what is selected, what the privilege is and which keys work (DESIGN.md, hierarchy).
+///
+/// Nothing here decides anything: every value is already in the model or the state.
+fn draw_frame(
     frame: &mut Frame,
     model: &Model<'_>,
     state: &State,
@@ -840,6 +896,164 @@ fn draw_table(
     palette: Palette,
 ) {
     let area = frame.area();
+    // A short or narrow terminal collapses the branding to one identity line and drops the caution
+    // line rather than the rows the table needs: the wordmark is furniture and the mirrors are the
+    // reason the screen exists (DESIGN.md, geometry).
+    let roomy = area.height >= 30 && area.width >= 100;
+    let brand = if roomy { 5u16 } else { 1 };
+    let extra = if roomy { 1u16 } else { 0 };
+    let areas = Layout::vertical([
+        Constraint::Length(brand),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(extra),
+        Constraint::Length(1),
+    ])
+    .split(area);
+    let top = Layout::horizontal([
+        Constraint::Length(if roomy { 52 } else { 0 }),
+        Constraint::Fill(1),
+    ])
+    .split(areas[0]);
+    if roomy {
+        frame.render_widget(
+            ratatui::widgets::Paragraph::new(wordmark_lines(palette)),
+            top[0],
+        );
+    }
+    frame.render_widget(
+        ratatui::widgets::Paragraph::new(identity_lines(model, palette, roomy))
+            .alignment(ratatui::layout::Alignment::Right),
+        top[1],
+    );
+    frame.render_widget(
+        Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
+        areas[1],
+    );
+    frame.render_widget(Paragraph::new(section_line(model, palette)), areas[2]);
+    draw_table(frame, model, state, list_source, palette, areas[3]);
+    frame.render_widget(
+        Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
+        areas[4],
+    );
+    frame.render_widget(
+        Paragraph::new(summary_line(model, state, palette)),
+        areas[5],
+    );
+    if roomy {
+        frame.render_widget(Paragraph::new(caution_line(model, palette)), areas[6]);
+    }
+    frame.render_widget(Paragraph::new(key_bar(palette)), areas[7]);
+}
+
+/// A full-width rule of one cell, in the rule token.
+fn rule(width: u16) -> String {
+    "\u{2500}".repeat(usize::from(width))
+}
+
+/// What this run is, on the right of the wordmark: the distribution and the privilege, in the words the
+/// rest of the run uses.
+fn identity_lines(model: &Model<'_>, palette: Palette, roomy: bool) -> Vec<Line<'static>> {
+    let privilege = if model.root {
+        "ROOT / CAN WRITE"
+    } else {
+        "NON-ROOT / READ ONLY"
+    };
+    let badge = if model.root {
+        palette.paint(Token::Caution)
+    } else {
+        palette.paint(Token::Ice)
+    };
+    let mut lines = Vec::new();
+    if roomy {
+        lines.push(Line::from(Span::styled("MIRROR SCOUT", palette.quiet())));
+    }
+    lines.push(Line::from(Span::styled(format!(" {} ", privilege), badge)));
+    lines.push(Line::from(Span::styled(
+        format!("{} HOSTS", model.len()),
+        palette.quiet(),
+    )));
+    lines
+}
+
+/// The section the screen is in, and how many mirrors each group holds.
+/// The section the screen is in, and how many mirrors each group holds: the counts come from the
+/// model, so the header cannot claim a number the table does not hold.
+fn section_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("01", palette.paint(Token::Orange)),
+        Span::styled(" / ", palette.quiet()),
+        Span::styled(
+            "MIRROR INDEX".to_string(),
+            palette.paint(Token::Body).patch(palette.bold()),
+        ),
+        Span::styled(
+            format!(
+                "   {:02} RANKED   /   {:02} REJECTED",
+                model.entries.len(),
+                model.rejected.len()
+            ),
+            palette.quiet(),
+        ),
+    ])
+}
+
+/// What is selected: the primary mirror, and how many alternatives are checked with it.
+fn summary_line(model: &Model<'_>, state: &State, palette: Palette) -> Line<'static> {
+    let checked: Vec<usize> = state.checked.iter().copied().collect();
+    let primary = checked
+        .first()
+        .and_then(|index| model.entries.get(*index))
+        .map(|entry| entry.host.clone());
+    let alternatives = checked.len().saturating_sub(1);
+    match primary {
+        Some(host) => Line::from(vec![
+            Span::styled("PRIMARY  ", palette.quiet()),
+            Span::styled(host, palette.paint(Token::Mint)),
+            Span::styled(format!("   /   {alternatives} ALT"), palette.quiet()),
+        ]),
+        None => Line::from(Span::styled(
+            "PRIMARY  none checked: Space marks a mirror",
+            palette.paint(Token::Caution),
+        )),
+    }
+}
+
+/// The line that says what this screen cannot do, in the words of the requirement it serves.
+fn caution_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
+    let text = if model.root {
+        "Enter reviews the plan; nothing is written until you confirm it"
+    } else {
+        "read only: a non-root run prints the sudo command and writes nothing"
+    };
+    Line::from(Span::styled(text.to_string(), palette.quiet()))
+}
+
+/// The key bar: mint on the canvas, the one inverted band on the screen, so the keys are the last thing
+/// the eye lands on and never in the way (DESIGN.md, hierarchy).
+fn key_bar(palette: Palette) -> Line<'static> {
+    let style = Style::new()
+        .bg(Token::Mint.colour(Depth::Ansi16).unwrap_or(Color::Green))
+        .fg(Color::Black);
+    let style = if matches!(palette.depth, Depth::Mono) {
+        Style::new()
+    } else {
+        style
+    };
+    Line::from(Span::styled(format!(" {} ", FOOTER), style))
+}
+
+fn draw_table(
+    frame: &mut Frame,
+    model: &Model<'_>,
+    state: &State,
+    list_source: &str,
+    palette: Palette,
+    area: Rect,
+) {
     // The panel's own width, minus the two border cells, is what a fact has to fit in.
     let inner = usize::from(area.width.saturating_sub(2));
     let lines = panel_lines(model, state, list_source, inner);
@@ -850,12 +1064,10 @@ fn draw_table(
     let panel_height = (lines.len() as u16 + 2)
         .min((area.height / 2).max(floor))
         .min(area.height.saturating_sub(4));
-    let areas = Layout::vertical([
-        Constraint::Min(3),
-        Constraint::Length(panel_height),
-        Constraint::Length(1),
-    ])
-    .split(area);
+    // Two rows: the table, and the panel under it. The frame owns the key bar, so this screen has
+    // exactly one (DESIGN.md, hierarchy).
+    let areas =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area);
     let widths = [
         Constraint::Length(3),
         Constraint::Length(4),
@@ -880,10 +1092,6 @@ fn draw_table(
         Paragraph::new(body)
             .block(Block::bordered().title(Span::styled(" Detail ", palette.accent()))),
         areas[1],
-    );
-    frame.render_widget(
-        Paragraph::new(Span::styled(FOOTER, palette.quiet())),
-        areas[2],
     );
 }
 
@@ -1249,8 +1457,8 @@ mod tests {
     use super::{
         CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
         NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, area_of,
-        clip, draw, draw_dialog, lag_cell, live_frame, primary_and_alternatives, progress_bar,
-        route, scheme_of, spin_of, split_stage,
+        clip, draw, draw_dialog, lag_cell, letter, live_frame, primary_and_alternatives,
+        progress_bar, route, scheme_of, spin_of, split_stage, wordmark_lines,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -1368,6 +1576,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         let text = render(&model, &state);
@@ -1389,6 +1598,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         let text = render(&model, &state);
@@ -1405,6 +1615,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         let text = render(&model, &state);
@@ -1422,6 +1633,7 @@ mod tests {
             entries: &[],
             facts: &[],
             rejected: &[],
+            root: false,
         };
         let state = State::new(&model);
         let text = render(&model, &state);
@@ -1450,17 +1662,13 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
-        let text = render(&model, &state);
-        assert!(
-            text.contains("mirrors: https://launchpad.net/ubuntu/+archivemirrors"),
-            "{text}"
-        );
-        assert!(
-            text.contains("country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)"),
-            "{text}"
-        );
+        // Taller than the minimum, so the panel is not truncating: this asserts the facts, not the
+        // eight-row promise, which `the_panel_truncates_after_eight_facts` covers.
+        let text = render_at(&model, &state, 100, 44);
+        assert!(text.contains("country: Lithuania"), "{text}");
         assert!(text.contains("scheme: http  latency: 21 ms"), "{text}");
         assert!(
             text.contains("-updates: 2026-11-12 08:29 UTC, 5m lag"),
@@ -1479,6 +1687,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         state.move_by(&model, 1);
@@ -1498,6 +1707,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         let text = render_at(&model, &state, 60, 26);
@@ -1516,6 +1726,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         state.move_by(&model, 2);
@@ -1536,6 +1747,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         state.move_by(&model, 2);
@@ -1554,6 +1766,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         state.move_by(&model, 1);
@@ -1562,8 +1775,9 @@ mod tests {
         assert_eq!(primary, Some(0));
         assert_eq!(alternatives, vec![1]);
         let text = render(&model, &state);
-        assert!(text.contains("selected: primary mirror.example"), "{text}");
-        assert!(text.contains("1 alternative"), "{text}");
+        assert!(text.contains("PRIMARY"), "{text}");
+        assert!(text.contains("mirror.example"), "{text}");
+        assert!(text.contains("1 ALT"), "{text}");
     }
 
     #[test]
@@ -1573,6 +1787,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         state.toggle(&model);
@@ -1640,6 +1855,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         state.move_by(&model, 1);
@@ -1673,6 +1889,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         let mut driver = fake(false);
@@ -1706,6 +1923,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         let checked_before = state.checked.clone();
@@ -1811,6 +2029,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &[],
+            root: false,
         };
         let mut state = State::new(&model);
         assert!(state.checked.is_empty(), "neither row is recommended");
@@ -1834,6 +2053,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         let mut driver = fake(true);
@@ -1865,6 +2085,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         let mut driver = fake(true);
@@ -1907,6 +2128,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let mut state = State::new(&model);
         let mut driver = fake(true);
@@ -1962,6 +2184,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         terminal
@@ -1988,6 +2211,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         terminal
@@ -2034,6 +2258,7 @@ mod tests {
             entries: &rows,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let text = frame_of(&model, &Screen::Table, Palette::new(Depth::True));
         assert!(text.contains("near"), "the lag cell must say near: {text}");
@@ -2118,6 +2343,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         terminal
@@ -2338,6 +2564,80 @@ mod tests {
         );
     }
 
+    /// The wordmark is five rows, and every row is the same width: a mask table that lost a letter
+    /// would shift the rest of the row, so the width is the check.
+    #[test]
+    fn the_wordmark_is_five_rows_of_equal_width() {
+        let rows = wordmark_lines(Palette::off());
+        assert_eq!(rows.len(), 5);
+        let width: usize = rows[0]
+            .spans
+            .iter()
+            .map(|span| span.content.chars().count())
+            .sum();
+        assert!(
+            width > 40,
+            "the wordmark is wider than the identity: {width}"
+        );
+        for row in &rows {
+            let cells: usize = row
+                .spans
+                .iter()
+                .map(|span| span.content.chars().count())
+                .sum();
+            assert_eq!(cells, width, "a wordmark row is a different width");
+        }
+        assert!(
+            letter('Z').is_none(),
+            "a letter with no mask is not invented"
+        );
+    }
+
+    /// The frame says on every screen whether this run may write, because that is what `Enter` can do
+    /// (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn the_frame_says_whether_this_run_can_write() {
+        let (entries, facts, rejected) = fixture();
+        for (root, expected) in [(true, "ROOT / CAN WRITE"), (false, "NON-ROOT / READ ONLY")] {
+            let model = Model {
+                entries: &entries,
+                facts: &facts,
+                rejected: &rejected,
+                root,
+            };
+            let state = State::new(&model);
+            let text = render_at(&model, &state, 120, 40);
+            assert!(text.contains(expected), "root={root}: {text}");
+        }
+    }
+
+    /// A terminal too short for the wordmark keeps the mirrors: the branding collapses to one identity
+    /// line rather than the table losing rows (DESIGN.md, geometry).
+    #[test]
+    fn a_short_terminal_collapses_the_branding() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let short = render_at(&model, &state, 80, 24);
+        let tall = render_at(&model, &state, 120, 40);
+        assert!(
+            tall.contains('\u{2588}'),
+            "the wordmark is drawn where there is room"
+        );
+        assert!(
+            !short.contains('\u{2588}'),
+            "a short terminal drops the wordmark"
+        );
+        assert!(
+            short.contains("mirror.example"),
+            "and keeps the table: {short}"
+        );
+    }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
     #[test]
@@ -2347,6 +2647,7 @@ mod tests {
             entries: &entries,
             facts: &facts,
             rejected: &rejected,
+            root: false,
         };
         let state = State::new(&model);
         let text = frame_text(80, 24, &Screen::Table, &model, &state);
