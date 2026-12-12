@@ -39,14 +39,16 @@ pub struct Entry {
     pub recommended: bool,
 }
 
-const HEADERS: [&str; 7] = [
-    "",
-    "rank",
-    "host",
-    "country",
-    "latency",
-    "throughput",
-    "lag",
+/// The columns, in the order the Afterglow table prints them: the cursor and the checkbox, the rank, the
+/// host, the country, the link, the latency, the speed with its bar, the lag, the AS, the signature, and
+/// the verdict in words (DESIGN.md, the table).
+const HEADERS: [&str; 11] = [
+    "", "#", "HOST", "CC", "LINK", "LATENCY", "MB/s", "BEHIND", "AS", "VERIFIED", "REC",
+];
+/// The same columns without the country, the scheme and the AS: what a terminal under a hundred columns
+/// can hold and still show the host, the numbers and the verdict (DESIGN.md, the table).
+const COMPACT_HEADERS: [&str; 8] = [
+    "", "#", "HOST", "LATENCY", "MB/s", "BEHIND", "VERIFIED", "REC",
 ];
 /// The keys the table has. It no longer claims the run changes nothing: since the confirmation landed, a
 /// root run writes the plan the dialog shows (docs/spec/tui.md, TUI-7 and TUI-10).
@@ -247,13 +249,65 @@ fn host_cell(entry: &Entry) -> String {
 
 /// One table row per mirror: accepted rows numbered from one, refused rows after them with no
 /// number, no measurements and the reason they are missing.
-fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'static>> {
+/// A bar of ten cells for a mirror's measured speed against the fastest ranked one: `round(10 × speed /
+/// fastest)`, and empty when either is unknown. It is a picture of the number beside it, never a ranking
+/// score: the rank is the rank (DESIGN.md, the table).
+fn speed_bar(bps: u64, fastest: u64) -> String {
+    if bps == 0 || fastest == 0 {
+        return String::new();
+    }
+    let filled =
+        ((bps as u128 * 10 + u128::from(fastest) / 2) / u128::from(fastest)).min(10) as usize;
+    let mut bar = String::new();
+    for i in 0..10 {
+        bar.push(if i < filled { '\u{2588}' } else { '\u{2591}' });
+    }
+    bar
+}
+
+/// The scheme a mirror is served over, from its URL: the run already rejected anything else.
+fn scheme_cell(url: &str) -> &'static str {
+    // The scheme the URL actually carries: a value with neither is unknown, not http.
+    if url.starts_with("https://") {
+        "HTTPS"
+    } else if url.starts_with("http://") {
+        "HTTP"
+    } else {
+        "?"
+    }
+}
+
+/// The AS a mirror sits in, when the run was told it: `same` when it is the server's own.
+fn as_cell(facts: Option<&DetailFacts>) -> String {
+    // `unknown` is the run's word for an answer it did not get, and an AS is not
+    // invented here: the cell repeats the run's own answer, shortened to the number.
+    let label = facts.map_or("unknown", |facts| facts.as_label.as_str());
+    match label.split_whitespace().next() {
+        Some(word) if word != "unknown" => word.to_string(),
+        _ => String::from("?"),
+    }
+}
+
+/// Whether the mirror's own `InRelease` verified. The probe has two outcomes here; an unknown is
+/// reported as `?` by the panel, never as a yes.
+fn verified_cell(entry: &Entry) -> &'static str {
+    if entry.verified { "yes" } else { "no" }
+}
+
+fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) -> Vec<Row<'static>> {
+    let fastest = model
+        .entries
+        .iter()
+        .map(|entry| entry.throughput_bps)
+        .max()
+        .unwrap_or(0);
     let mut out: Vec<Row<'static>> = model
         .entries
         .iter()
         .enumerate()
         .map(|(index, entry)| {
             let checked = state.is_checked(model, index);
+            let focused = state.cursor == Some(index);
             // The colour repeats what the row already says in words.
             let tone = if entry.recommended {
                 palette.good()
@@ -263,39 +317,84 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
                 Style::new()
             };
             let mark = if checked { "[x]" } else { "[ ]" };
-            Row::new(vec![
-                Cell::from(mark).style(if checked {
+            // The cursor is a solid marker and a filled row, not reverse video: reverse is reserved for
+            // the key bar, and a marker survives a terminal that renders reverse badly (DESIGN.md).
+            let cursor = if focused { "\u{258c}" } else { " " };
+            let facts = model.facts.get(index);
+            let mut cells = vec![
+                Cell::from(format!("{cursor}{mark}")).style(if checked {
                     palette.good().patch(palette.bold())
                 } else {
                     Style::new()
                 }),
-                Cell::from((index + 1).to_string()),
+                Cell::from(format!("{:02}", index + 1)),
                 Cell::from(host_cell(entry)),
-                Cell::from(entry.country.clone()),
-                Cell::from(format!("{} ms", entry.latency_ms)),
-                Cell::from(throughput_cell(entry.throughput_bps)),
-                Cell::from(lag_cell(entry.lag_secs)),
-            ])
-            .style(if tone == Style::new() {
+            ];
+            if bars {
+                // Only a terminal this wide can hold the Afterglow table: the country, the scheme and the
+                // AS move into the inspector before the host or the numbers give up a cell.
+                cells.push(Cell::from(entry.country.clone()));
+                cells.push(Cell::from(scheme_cell(
+                    facts.map_or("", |facts| facts.url.as_str()),
+                )));
+            }
+            cells.push(Cell::from(format!("{} ms", entry.latency_ms)));
+            cells.push(Cell::from(format!(
+                "{} {}",
+                throughput_cell(entry.throughput_bps),
+                if bars {
+                    speed_bar(entry.throughput_bps, fastest)
+                } else {
+                    String::new()
+                }
+            )));
+            cells.push(Cell::from(lag_cell(entry.lag_secs)));
+            if bars {
+                cells.push(Cell::from(as_cell(facts)));
+            }
+            cells.push(Cell::from(verified_cell(entry)));
+            cells.push(Cell::from(if entry.recommended {
+                "Recommended"
+            } else {
+                ""
+            }));
+            Row::new(cells).style(if focused {
+                // The fill marks the cursor; the tone still says what the row is, so a warned mirror
+                // under the cursor keeps its caution colour.
+                tone.patch(
+                    Style::new().bg(Token::CursorFill
+                        .colour(palette.depth)
+                        .unwrap_or(Color::Reset)),
+                )
+            } else if tone == Style::new() {
                 palette.body()
             } else {
                 tone
             })
         })
         .collect();
+    // The refused rows join after the ranked ones: no checkbox, no rank, the host dimmed and the reason
+    // in the error token, because a refusal is a fact and not a decoration (TUI-4). The row has the same
+    // number of cells as the table it joins, or its reason lands under the wrong header.
     for rejected in model.rejected {
-        out.push(
-            Row::new(vec![
-                Cell::from(""),
-                Cell::from(""),
-                Cell::from(rejected.host.clone()),
-                Cell::from(""),
-                Cell::from("—"),
-                Cell::from("—"),
-                Cell::from(rejected.kind.clone()),
-            ])
-            .style(palette.bad().patch(palette.dim())),
-        );
+        let mut cells = vec![
+            Cell::from("  -"),
+            Cell::from("--"),
+            Cell::from(rejected.host.clone()).style(palette.bad().patch(palette.dim())),
+        ];
+        if bars {
+            cells.push(Cell::from(""));
+            cells.push(Cell::from(""));
+        }
+        cells.push(Cell::from(""));
+        cells.push(Cell::from(""));
+        cells.push(Cell::from(""));
+        if bars {
+            cells.push(Cell::from(""));
+        }
+        cells.push(Cell::from(rejected.kind.clone()).style(palette.bad()));
+        cells.push(Cell::from(rejected.why.clone()).style(palette.bad()));
+        out.push(Row::new(cells).style(palette.dim()));
     }
     out
 }
@@ -1068,22 +1167,42 @@ fn draw_table(
     // exactly one (DESIGN.md, hierarchy).
     let areas =
         Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area);
-    let widths = [
-        Constraint::Length(3),
-        Constraint::Length(4),
-        // The host column absorbs what the fixed columns leave: `Recommended` shares that cell, and a
-        // percentage cut it to `Recomme` at 80 columns (D14).
-        Constraint::Fill(1),
-        Constraint::Length(8),
-        Constraint::Length(9),
-        Constraint::Length(11),
-        // Wide enough for `23h near`, the word a yellow row carries (TUI-12).
-        Constraint::Length(9),
-    ];
-    let table = Table::new(table_rows(model, state, palette), widths)
-        .header(Row::new(HEADERS).style(palette.accent().patch(palette.bold())))
-        .block(Block::bordered().style(palette.canvas()))
-        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    // Below a hundred columns the bar goes before the number does (DESIGN.md, the table).
+    let bars = area.width >= 100;
+    let widths: Vec<Constraint> = if bars {
+        vec![
+            Constraint::Length(5),
+            Constraint::Length(3),
+            Constraint::Fill(1),
+            Constraint::Length(6),
+            Constraint::Length(6),
+            Constraint::Length(8),
+            Constraint::Length(20),
+            Constraint::Length(8),
+            Constraint::Length(6),
+            Constraint::Length(9),
+            Constraint::Length(12),
+        ]
+    } else {
+        vec![
+            Constraint::Length(5),
+            Constraint::Length(3),
+            Constraint::Fill(1),
+            Constraint::Length(8),
+            Constraint::Length(9),
+            Constraint::Length(9),
+            Constraint::Length(9),
+            Constraint::Length(12),
+        ]
+    };
+    let headers: Vec<&str> = if bars {
+        HEADERS.to_vec()
+    } else {
+        COMPACT_HEADERS.to_vec()
+    };
+    let table = Table::new(table_rows(model, state, palette, bars), widths)
+        .header(Row::new(headers).style(palette.accent().patch(palette.bold())))
+        .block(Block::bordered().style(palette.canvas()));
     let mut table_state = TableState::default();
     table_state.select(state.cursor);
     frame.render_stateful_widget(table, areas[0], &mut table_state);
@@ -1458,7 +1577,7 @@ mod tests {
         CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
         NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, WORDMARK,
         area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame, primary_and_alternatives,
-        progress_bar, route, scheme_of, spin_of, split_stage, wordmark_lines,
+        progress_bar, route, scheme_of, speed_bar, spin_of, split_stage, wordmark_lines,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -1637,7 +1756,7 @@ mod tests {
         };
         let state = State::new(&model);
         let text = render(&model, &state);
-        assert!(text.contains("host"), "{text}");
+        assert!(text.contains("HOST"), "{text}");
         assert!(text.contains("q/Esc quit"), "{text}");
         assert!(text.contains("no mirror to show"), "{text}");
     }
@@ -2209,7 +2328,10 @@ mod tests {
                 text.push_str(buffer[(x, y)].symbol());
             }
             if text.contains(needle) {
-                return buffer[(12, y)].clone();
+                // The cell the needle starts in, not a column picked by hand: the table
+                // has eleven columns now and their widths depend on the terminal (review of #179).
+                let offset = text.find(needle).unwrap_or(0) as u16;
+                return buffer[(offset.min(buffer.area.width.saturating_sub(1)), y)].clone();
             }
         }
         panic!("no row contains {needle:?}");
@@ -2236,7 +2358,8 @@ mod tests {
                 text.push_str(buffer[(x, y)].symbol());
             }
             if text.contains(needle) {
-                return buffer[(12, y)].fg;
+                let offset = text.find(needle).unwrap_or(0) as u16;
+                return buffer[(offset.min(buffer.area.width.saturating_sub(1)), y)].fg;
             }
         }
         panic!("no row contains {needle:?}");
@@ -2247,12 +2370,7 @@ mod tests {
     #[test]
     fn the_recommended_row_is_green_at_its_own_cells() {
         assert_eq!(
-            fg_of_row(
-                80,
-                24,
-                Palette::new(Depth::True),
-                "mirror.example  Recommended"
-            ),
+            fg_of_row(80, 24, Palette::new(Depth::True), "mirror.example"),
             Token::Mint.colour(Depth::True).expect("mint"),
         );
     }
@@ -2326,7 +2444,8 @@ mod tests {
                 text.push_str(buffer[(x, y)].symbol());
             }
             if text.contains(needle) {
-                return buffer[(12, y)].fg;
+                let offset = text.find(needle).unwrap_or(0) as u16;
+                return buffer[(offset.min(buffer.area.width.saturating_sub(1)), y)].fg;
             }
         }
         panic!("no row contains {needle:?}");
@@ -2659,6 +2778,37 @@ mod tests {
             short.contains("mirror.example"),
             "and keeps the table: {short}"
         );
+    }
+    /// The speed bar is a picture of the number beside it, ten cells against the fastest ranked mirror, and
+    /// empty when either speed is unknown: it is never a ranking score (DESIGN.md, the table).
+    #[test]
+    fn the_speed_bar_is_proportional_and_never_a_score() {
+        assert_eq!(speed_bar(112_700_000, 112_700_000), "██████████");
+        assert_eq!(speed_bar(0, 100), "");
+        assert_eq!(speed_bar(50, 0), "");
+        let half = speed_bar(50, 100);
+        assert_eq!(half.chars().filter(|cell| *cell == '█').count(), 5);
+        assert_eq!(speed_bar(200, 100), "██████████");
+    }
+    /// At a hundred columns the table shows every column, and the bar is ten cells beside its number:
+    /// the first version gave the column nineteen cells for a twenty-cell cell and clipped the bar.
+    #[test]
+    fn the_wide_table_shows_every_column_and_a_ten_cell_bar() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 120, 40);
+        for header in ["CC", "LINK", "AS", "VERIFIED", "HOST", "LATENCY"] {
+            assert!(text.contains(header), "{header} is missing: {text}");
+        }
+        // The fastest row's bar is full: ten filled cells, none clipped.
+        let bar = "\u{2588}".repeat(10);
+        assert!(text.contains(&bar), "the bar is not ten cells: {text}");
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
