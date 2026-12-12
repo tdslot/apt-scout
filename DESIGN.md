@@ -7,8 +7,8 @@ requirement it serves.
 
 ## Purpose
 
-Four decisions were made once, so they are not remade per screen: 16-colour ANSI only, a dense screen, motion
-only when the data changed, and information over decoration.
+Four decisions were made once, so they are not remade per screen: ten colour tokens that degrade by what the
+terminal reports, a dense screen, motion only while the run is working, and information over decoration.
 A screen that follows this file is finished before it is drawn; a screen that does not follow it is a design
 argument in the review.
 
@@ -35,7 +35,7 @@ gets no style at all (`docs/spec/tui.md`, TUI-12).
 | `Orange` | `#FF8548` | 209 | `Red` | APT, section numbers, the focused section |
 | `Mint` | `#54FFBF` | 86 | `Green` | SCOUT, checked, verified, the key bar |
 | `Ice` | `#61DAFA` | 81 | `Cyan` | data bars, the active pocket, a dialog frame |
-| `CursorFill` | `#123B38` | 23 | `DarkGray` | the fill behind the cursor row |
+| `CursorFill` | `#123B38` | 23 | `Blue` | the fill behind the cursor row |
 | `Caution` | `#FFD070` | 222 | `Yellow` | unverified, lag, a root context |
 | `Error` | `#FF727E` | 210 | `LightRed` | a rejection, a removal, a failure |
 

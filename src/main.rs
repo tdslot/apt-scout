@@ -4652,6 +4652,23 @@ mod tests {
         );
     }
 
+    /// A piped run draws nothing: the animation starts only where a person is watching, and the sink
+    /// is inert otherwise (docs/spec/output.md). It is the one path `--tui` no longer needs, so it is
+    /// pinned here (review of #177).
+    #[test]
+    fn a_progress_without_a_terminal_writes_nothing() {
+        let trace = Trace::default();
+        let mut progress = Progress::new(TracingSink(trace.clone()), false, Painter::plain());
+        progress.phase(String::from("reading the mirror list"));
+        progress.probe(1, 2);
+        progress.finish(1, 1);
+        assert!(
+            trace.lines().is_empty(),
+            "a run with no terminal must write no progress: {:?}",
+            trace.lines()
+        );
+    }
+
     /// The live screen is dropped before the table opens its session, and this is the property that
     /// makes that true: `finish` joins the animation thread, so the sink has exactly one owner left
     /// when the caller drops the progress (review of #171).

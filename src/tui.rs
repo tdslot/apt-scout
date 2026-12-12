@@ -291,7 +291,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
                 Cell::from("—"),
                 Cell::from(rejected.kind.clone()),
             ])
-            .style(palette.bad()),
+            .style(palette.bad().patch(palette.dim())),
         );
     }
     out
@@ -622,7 +622,7 @@ impl Token {
             Token::Orange => ((0xFF, 0x85, 0x48), 209, Color::Red),
             Token::Mint => ((0x54, 0xFF, 0xBF), 86, Color::Green),
             Token::Ice => ((0x61, 0xDA, 0xFA), 81, Color::Cyan),
-            Token::CursorFill => ((0x12, 0x3B, 0x38), 23, Color::DarkGray),
+            Token::CursorFill => ((0x12, 0x3B, 0x38), 23, Color::Blue),
             Token::Caution => ((0xFF, 0xD0, 0x70), 222, Color::Yellow),
             Token::Error => ((0xFF, 0x72, 0x7E), 210, Color::LightRed),
         }
@@ -654,7 +654,8 @@ impl Palette {
         Self { depth }
     }
 
-    /// What `--no-color` selects: every style is the default, and the layout is untouched.
+    /// The no-colour palette, for the tests that pin the frame in both modes: a run reaches it
+    /// through `new(Depth::for_term(.., .., false))` after `--no-color` or `NO_COLOR`.
     #[cfg(test)]
     pub const fn off() -> Self {
         Self { depth: Depth::Mono }
@@ -710,10 +711,15 @@ impl Palette {
     }
 
     fn quiet(&self) -> Style {
+        self.paint(Token::Secondary)
+    }
+
+    /// De-emphasis, gated like a colour: a refused row is red and dimmed, and neither survives
+    /// `--no-color` (docs/spec/tui.md, TUI-12).
+    fn dim(&self) -> Style {
         match self.depth {
             Depth::Mono => Style::new(),
-            Depth::Ansi16 => self.paint(Token::Secondary),
-            _ => Style::new().fg(Token::Secondary.colour(self.depth).unwrap_or(Color::Gray)),
+            _ => Style::new().add_modifier(Modifier::DIM),
         }
     }
 }
@@ -1943,6 +1949,37 @@ mod tests {
 
     /// The foreground a cell is drawn in, by the row that contains `needle`: the tint is pinned at
     /// the cell the row actually paints, not merely present somewhere in the frame (TUI-12).
+    fn cell_of_row(
+        width: u16,
+        height: u16,
+        palette: Palette,
+        needle: &str,
+    ) -> ratatui::buffer::Cell {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        terminal
+            .draw(|frame| draw(frame, &model, &state, &Screen::Table, LIST, palette))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        for y in 0..buffer.area.height {
+            let mut text = String::new();
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            if text.contains(needle) {
+                return buffer[(12, y)].clone();
+            }
+        }
+        panic!("no row contains {needle:?}");
+    }
+
     fn fg_of_row(width: u16, height: u16, palette: Palette, needle: &str) -> ratatui::style::Color {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
@@ -2060,10 +2097,12 @@ mod tests {
 
     /// A refused row is red, and red is the whole signal it carries besides its kind.
     #[test]
-    fn the_refused_row_is_red() {
-        assert_eq!(
-            fg_of_row(80, 24, Palette::new(Depth::True), "gone.example"),
-            Token::Error.colour(Depth::True).expect("error"),
+    fn the_refused_row_is_red_and_dimmed() {
+        let cell = cell_of_row(80, 24, Palette::new(Depth::True), "gone.example");
+        assert_eq!(cell.fg, Token::Error.colour(Depth::True).expect("error"));
+        assert!(
+            cell.modifier.contains(ratatui::style::Modifier::DIM),
+            "a refused row is de-emphasised, and AGENTS.md promises it: {cell:?}"
         );
     }
     /// `--no-color` paints nothing: no foreground, and no bold or dim either — the first version of
@@ -2265,15 +2304,18 @@ mod tests {
                 "{token:?} paints nothing in mono"
             );
         }
-        // No two tokens share a name, so a role can never be read as another role.
-        let mut seen = Vec::new();
-        for token in Token::ALL {
-            let exact = token.colour(Depth::True).expect("truecolor");
-            assert!(
-                !seen.contains(&exact),
-                "{token:?} repeats another token's colour"
-            );
-            seen.push(exact);
+        // Two roles must stay apart on every path, not only the one where they cannot collide: a
+        // divider and a cursor fill that read the same in sixteen colours is one role too many.
+        for depth in [Depth::True, Depth::Ansi256, Depth::Ansi16] {
+            let mut seen: Vec<ratatui::style::Color> = Vec::new();
+            for token in Token::ALL {
+                let colour = token.colour(depth).expect("a colour");
+                assert!(
+                    !seen.contains(&colour),
+                    "{token:?} repeats another token colour at {depth:?}: {colour:?}"
+                );
+                seen.push(colour);
+            }
         }
     }
 
