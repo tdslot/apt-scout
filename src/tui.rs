@@ -273,7 +273,11 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
                 Cell::from(throughput_cell(entry.throughput_bps)),
                 Cell::from(lag_cell(entry.lag_secs)),
             ])
-            .style(tone)
+            .style(if tone == Style::new() {
+                palette.body()
+            } else {
+                tone
+            })
         })
         .collect();
     for rejected in model.rejected {
@@ -287,7 +291,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
                 Cell::from("—"),
                 Cell::from(rejected.kind.clone()),
             ])
-            .style(palette.bad().patch(palette.quiet())),
+            .style(palette.bad()),
         );
     }
     out
@@ -342,6 +346,7 @@ impl Live {
                 f,
                 &LiveView {
                     palette,
+                    spin: spin_of(&self.line),
                     stage: &stage,
                     done,
                     total,
@@ -397,6 +402,13 @@ fn is_spinner(c: char) -> bool {
 /// count when the line carries one. `probing 40 mirrors… 12/40` becomes (`probing 40 mirrors…`, 12,
 /// 40). A line with no count is a phase with no end in sight, and the bar is an empty track:
 /// nothing on this screen moves on its own (docs/spec/tui.md, TUI-13).
+/// The spinner frame at the front of the run's line, when it wrote one: the ticker
+/// hands the screen a fresh frame about ten times a second while the run works, and keeps quiet
+/// once it stops, so the screen animates exactly as long as the run does (TUI-13).
+fn spin_of(line: &str) -> Option<char> {
+    line.trim().chars().next().filter(|c| is_spinner(*c))
+}
+
 fn split_stage(line: &str) -> (String, usize, usize) {
     let mut text = line.trim();
     // A spinner glyph, when the run still writes one, is one character from the Braille block
@@ -428,6 +440,9 @@ pub struct LiveView<'a> {
     total: usize,
     notes: &'a [String],
     elapsed: u64,
+    /// The spinner frame the run wrote into its own line, when it wrote one: the screen turns it,
+    /// so the animation is the run's and stops when the run stops (TUI-13).
+    spin: Option<char>,
 }
 
 /// One frame of the live screen: a title, the phase, a bar, the lines that have already settled,
@@ -440,6 +455,7 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
         total,
         notes,
         elapsed,
+        spin,
     } = *view;
     let area = f.area();
     let bar = progress_bar(area.width.saturating_sub(4) as usize, done, total);
@@ -462,7 +478,10 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
     let phase = Line::from(vec![
         // A static mark, not a turning spinner: the screen moves when a line arrives, never on a
         // timer (DESIGN.md, motion rule; docs/spec/tui.md, TUI-13).
-        Span::styled("▸", palette.accent()),
+        Span::styled(
+            spin.map_or(String::from("▸"), |frame| frame.to_string()),
+            palette.accent(),
+        ),
         Span::raw(" "),
         Span::styled(stage.to_string(), Style::new().add_modifier(Modifier::BOLD)),
     ]);
@@ -520,71 +539,181 @@ fn progress_bar(width: usize, done: usize, total: usize) -> String {
     bar
 }
 
-/// The colours the TUI uses, and the one place `--no-color` reaches it.
+/// How many colours the terminal can show, which is the only thing that decides which
+/// Afterglow value a token becomes (DESIGN.md, colour).
 ///
-/// Colour is never the only signal: every row it tints also says the same thing in a word (a refusal
-/// kind, `http`, `ahead`), so a terminal without colour loses nothing (docs/spec/tui.md, TUI-12).
-#[derive(Clone, Copy)]
-pub struct Palette {
-    on: bool,
+/// Detection is a capability report, never an input: it reaches no decision, no path and no
+/// written byte, so two runs that differ only in the terminal print the same words (TUI-12).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Depth {
+    True,
+    Ansi256,
+    Ansi16,
+    Mono,
 }
 
-/// The colours the TUI uses, and the one place `--no-color` reaches it.
+impl Depth {
+    /// The rule, pure so both branches are asserted without a terminal: `COLORTERM` reading
+    /// `truecolor` or `24bit` in any case means the exact colour; a `TERM` that says `256color`
+    /// means the 256-colour cube; anything else means the sixteen; and no colour at all is what
+    /// `--no-color` or `NO_COLOR` selects.
+    pub fn for_term(colourterm: Option<&str>, term: Option<&str>, colour: bool) -> Self {
+        if !colour {
+            return Depth::Mono;
+        }
+        if let Some(value) = colourterm
+            && (value.eq_ignore_ascii_case("truecolor") || value.eq_ignore_ascii_case("24bit"))
+        {
+            return Depth::True;
+        }
+        match term {
+            Some(value) if value.contains("256color") => Depth::Ansi256,
+            _ => Depth::Ansi16,
+        }
+    }
+}
+
+/// The Afterglow palette by role: one token per meaning, and each token carries the exact colour,
+/// the 256-colour cube value and the sixteen-colour fallback it degrades to.
 ///
-/// Sixteen ANSI colours and nothing else: the palette belongs to the user's terminal, so a truecolor
-/// value here would be a colour their theme cannot follow (DESIGN.md, colour). Every role below is one
-/// of them, and `the_palette_uses_only_the_sixteen_ansi_colours` is the check.
-impl Palette {
-    pub const fn new(on: bool) -> Self {
-        Self { on }
-    }
+/// A role is never chosen by taste and never reused for a second meaning; `the_palette_has_all_four_
+/// `paths_for_every_token` is the check (DESIGN.md, colour; docs/spec/tui.md, TUI-12).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Token {
+    Canvas,
+    /// The single-cell dividers of the frame, which the next screen brings.
+    #[allow(dead_code)]
+    Rule,
+    Body,
+    Secondary,
+    Orange,
+    Mint,
+    Ice,
+    /// The fill behind the cursor row, which the table brings next.
+    #[allow(dead_code)]
+    CursorFill,
+    Caution,
+    Error,
+}
 
-    /// What `--no-color` selects: every style is the default, and the layout is untouched. Named for
-    /// the tests, which pin the frame in both modes; a run passes `new(!no_color)`.
+impl Token {
+    /// Every token, so a test can walk the palette instead of the screens and still cover it.
     #[cfg(test)]
-    pub const fn off() -> Self {
-        Self { on: false }
-    }
+    pub const ALL: [Token; 10] = [
+        Token::Canvas,
+        Token::Rule,
+        Token::Body,
+        Token::Secondary,
+        Token::Orange,
+        Token::Mint,
+        Token::Ice,
+        Token::CursorFill,
+        Token::Caution,
+        Token::Error,
+    ];
 
-    const fn paint(&self, colour: Color) -> Style {
-        if self.on {
-            Style::new().fg(colour)
-        } else {
-            Style::new()
+    /// The exact colour, the cube value and the fallback, in that order.
+    const fn values(self) -> ((u8, u8, u8), u8, Color) {
+        match self {
+            Token::Canvas => ((0x07, 0x0E, 0x14), 232, Color::Black),
+            Token::Rule => ((0x24, 0x40, 0x50), 238, Color::DarkGray),
+            Token::Body => ((0xDF, 0xED, 0xF2), 255, Color::White),
+            Token::Secondary => ((0x93, 0xAE, 0xBD), 109, Color::Gray),
+            Token::Orange => ((0xFF, 0x85, 0x48), 209, Color::Red),
+            Token::Mint => ((0x54, 0xFF, 0xBF), 86, Color::Green),
+            Token::Ice => ((0x61, 0xDA, 0xFA), 81, Color::Cyan),
+            Token::CursorFill => ((0x12, 0x3B, 0x38), 23, Color::DarkGray),
+            Token::Caution => ((0xFF, 0xD0, 0x70), 222, Color::Yellow),
+            Token::Error => ((0xFF, 0x72, 0x7E), 210, Color::LightRed),
         }
     }
 
-    /// Bold and dim obey the same gate as a colour: `--no-color` means every style the
-    /// terminal default, not every *colour* (docs/spec/tui.md, TUI-12; security pass on #170).
-    const fn bold(&self) -> Style {
-        if self.on {
-            Style::new().add_modifier(Modifier::BOLD)
-        } else {
+    /// The colour this token is drawn in at a depth, and `None` where nothing may be painted.
+    pub fn colour(self, depth: Depth) -> Option<Color> {
+        let (rgb, cube, sixteen) = self.values();
+        match depth {
+            Depth::True => Some(Color::Rgb(rgb.0, rgb.1, rgb.2)),
+            Depth::Ansi256 => Some(Color::Indexed(cube)),
+            Depth::Ansi16 => Some(sixteen),
+            Depth::Mono => None,
+        }
+    }
+}
+
+/// The palette: the depth the terminal reported, and the only place a token becomes a style.
+///
+/// Colour is never the only signal: every row it tints also says the same thing in a word (a
+/// refusal kind, `http`, `near`, `ahead`), so a terminal without colour loses nothing (TUI-12).
+#[derive(Clone, Copy)]
+pub struct Palette {
+    depth: Depth,
+}
+
+impl Palette {
+    pub const fn new(depth: Depth) -> Self {
+        Self { depth }
+    }
+
+    /// What `--no-color` selects: every style is the default, and the layout is untouched.
+    #[cfg(test)]
+    pub const fn off() -> Self {
+        Self { depth: Depth::Mono }
+    }
+
+    /// Nothing is painted without a colour depth, modifiers included: `--no-color` means every
+    /// style is the terminal default, not every colour only (security pass on #170).
+    fn paint(&self, token: Token) -> Style {
+        match token.colour(self.depth) {
+            Some(colour) => Style::new().fg(colour),
+            None => Style::new(),
+        }
+    }
+
+    /// The canvas behind everything: the near-black blue the Afterglow frame sits on.
+    fn canvas(&self) -> Style {
+        match Token::Canvas.colour(self.depth) {
+            Some(colour) => Style::new().bg(colour),
+            None => Style::new(),
+        }
+    }
+
+    fn bold(&self) -> Style {
+        if matches!(self.depth, Depth::Mono) {
             Style::new()
+        } else {
+            Style::new().add_modifier(Modifier::BOLD)
         }
     }
 
     fn good(&self) -> Style {
-        self.paint(Color::Green)
+        self.paint(Token::Mint)
     }
 
     fn warn(&self) -> Style {
-        self.paint(Color::Yellow)
+        self.paint(Token::Caution)
     }
 
     fn bad(&self) -> Style {
-        self.paint(Color::Red)
+        self.paint(Token::Error)
     }
 
     fn accent(&self) -> Style {
-        self.paint(Color::Cyan)
+        self.paint(Token::Orange)
+    }
+
+    fn body(&self) -> Style {
+        self.paint(Token::Body)
+    }
+
+    fn ice(&self) -> Style {
+        self.paint(Token::Ice)
     }
 
     fn quiet(&self) -> Style {
-        if self.on {
-            Style::new().add_modifier(Modifier::DIM)
-        } else {
-            Style::new()
+        match self.depth {
+            Depth::Mono => Style::new(),
+            Depth::Ansi16 => self.paint(Token::Secondary),
+            _ => Style::new().fg(Token::Secondary.colour(self.depth).unwrap_or(Color::Gray)),
         }
     }
 }
@@ -666,7 +795,9 @@ fn draw_dialog(
     let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     frame.render_widget(
         Paragraph::new(body).block(
-            Block::bordered().title(Span::styled(title, palette.accent().patch(palette.bold()))),
+            // A dialog is the one place the ice token appears before the inspector does: it is the
+            // frame of a decision, not of a section.
+            Block::bordered().title(Span::styled(title, palette.ice().patch(palette.bold()))),
         ),
         areas[0],
     );
@@ -733,7 +864,7 @@ fn draw_table(
     ];
     let table = Table::new(table_rows(model, state, palette), widths)
         .header(Row::new(HEADERS).style(palette.accent().patch(palette.bold())))
-        .block(Block::bordered())
+        .block(Block::bordered().style(palette.canvas()))
         .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
     let mut table_state = TableState::default();
     table_state.select(state.cursor);
@@ -1110,10 +1241,10 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_KEYS, Committed, Driver, Entry, FALLBACK_AREA, LiveView, Model, NEAR_LAG_SECS,
-        Palette, Prepared, RejectedRow, Route, Screen, State, Tone, area_of, clip, draw,
-        draw_dialog, lag_cell, live_frame, primary_and_alternatives, progress_bar, route,
-        scheme_of, split_stage,
+        CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
+        NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, area_of,
+        clip, draw, draw_dialog, lag_cell, live_frame, primary_and_alternatives, progress_bar,
+        route, scheme_of, spin_of, split_stage,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -1843,8 +1974,13 @@ mod tests {
     #[test]
     fn the_recommended_row_is_green_at_its_own_cells() {
         assert_eq!(
-            fg_of_row(80, 24, Palette::new(true), "mirror.example  Recommended"),
-            ratatui::style::Color::Green
+            fg_of_row(
+                80,
+                24,
+                Palette::new(Depth::True),
+                "mirror.example  Recommended"
+            ),
+            Token::Mint.colour(Depth::True).expect("mint"),
         );
     }
 
@@ -1862,11 +1998,16 @@ mod tests {
             facts: &facts,
             rejected: &rejected,
         };
-        let text = frame_of(&model, &Screen::Table, Palette::new(true));
+        let text = frame_of(&model, &Screen::Table, Palette::new(Depth::True));
         assert!(text.contains("near"), "the lag cell must say near: {text}");
         assert_eq!(
-            fg_at(&model, &Screen::Table, Palette::new(true), "mirror.example"),
-            ratatui::style::Color::Yellow
+            fg_at(
+                &model,
+                &Screen::Table,
+                Palette::new(Depth::True),
+                "mirror.example"
+            ),
+            Token::Caution.colour(Depth::True).expect("caution"),
         );
         assert_eq!(lag_cell(NEAR_LAG_SECS + 1), "19h near");
         assert_eq!(lag_cell(NEAR_LAG_SECS), "19h");
@@ -1921,8 +2062,8 @@ mod tests {
     #[test]
     fn the_refused_row_is_red() {
         assert_eq!(
-            fg_of_row(80, 24, Palette::new(true), "gone.example"),
-            ratatui::style::Color::Red
+            fg_of_row(80, 24, Palette::new(Depth::True), "gone.example"),
+            Token::Error.colour(Depth::True).expect("error"),
         );
     }
     /// `--no-color` paints nothing: no foreground, and no bold or dim either — the first version of
@@ -1978,6 +2119,19 @@ mod tests {
             clean.contains("evil"),
             "the host must still be read: {clean:?}"
         );
+    }
+    /// The screen turns the run's own spinner: a frame the ticker wrote is drawn, and a line with no
+    /// frame keeps the static mark, so a finished run does not spin (docs/spec/tui.md, TUI-13).
+    #[test]
+    fn the_screen_turns_the_run_spinner_and_stops_with_it() {
+        let braille = '⠋';
+        assert_eq!(
+            spin_of(&format!("{braille} probing 40 mirrors… 12/40")),
+            Some(braille)
+        );
+        assert_eq!(spin_of("probing 40 mirrors… 12/40"), None);
+        // A phase whose first character is a letter is never mistaken for a frame.
+        assert_eq!(spin_of("verifying the reference"), None);
     }
     /// A phase line with no spinner glyph keeps its first word: `probing 40 mirrors… 12/40` is a
     /// phase whose text starts with `probing`, and stripping the first word would lose it
@@ -2053,6 +2207,7 @@ mod tests {
                     f,
                     &LiveView {
                         palette: Palette::off(),
+                        spin: None,
                         stage: "probing mirrors",
                         done: 3,
                         total: 9,
@@ -2081,67 +2236,66 @@ mod tests {
         );
         assert!(text.contains('█'), "the bar is filled: {text}");
     }
-    /// DESIGN.md's first rule: sixteen ANSI colours, each with one job. A truecolor value would be a
-    /// palette the user cannot choose and a colour their terminal theme cannot follow.
+    /// The palette has all four paths for every token, and a run with no colour paints nothing:
+    /// the Afterglow table is the contract, and a token that lost one path would render differently
+    /// on a terminal nobody tested (DESIGN.md, colour; docs/spec/tui.md, TUI-12).
     #[test]
-    fn the_palette_uses_only_the_sixteen_ansi_colours() {
-        let allowed = [
-            ratatui::style::Color::Reset,
-            ratatui::style::Color::Green,
-            ratatui::style::Color::Yellow,
-            ratatui::style::Color::Red,
-            ratatui::style::Color::Cyan,
-        ];
-        let (entries, facts, rejected) = fixture();
-        let model = Model {
-            entries: &entries,
-            facts: &facts,
-            rejected: &rejected,
-        };
-        let state = State::new(&model);
-        let screens = [
-            Screen::Table,
-            Screen::Warnings {
-                lines: vec![String::from("a warning")],
-                warnings: Vec::new(),
-            },
-            Screen::Confirm {
-                lines: vec![String::from("+ a plan")],
-            },
-            Screen::Result {
-                lines: vec![String::from("done")],
-                exit: 0,
-                landed: true,
-            },
-        ];
-        for screen in &screens {
-            let backend = TestBackend::new(80, 24);
-            let mut terminal = Terminal::new(backend).expect("test terminal");
-            terminal
-                .draw(|frame| draw(frame, &model, &state, screen, LIST, Palette::new(true)))
-                .expect("draw");
-            let buffer = terminal.backend().buffer();
-            for y in 0..buffer.area.height {
-                for x in 0..buffer.area.width {
-                    let colour = buffer[(x, y)].fg;
-                    assert!(
-                        allowed.contains(&colour),
-                        "a colour outside the sixteen at {x},{y}: {colour:?}"
-                    );
-                }
-            }
-        }
-        // And the source cannot smuggle one in behind a helper: the palette is the only colour source.
-        let source = include_str!("tui.rs");
-        // The needles are built at run time so this test cannot match its own text.
-        for variant in ["Rgb", "Indexed"] {
-            let needle = format!("Color::{variant}");
+    fn the_palette_has_all_four_paths_for_every_token() {
+        for token in Token::ALL {
+            let exact = token.colour(Depth::True).expect("truecolor");
+            let cube = token.colour(Depth::Ansi256).expect("256");
+            let sixteen = token.colour(Depth::Ansi16).expect("16");
             assert!(
-                !source.contains(&needle),
-                "{needle} is not one of the sixteen"
+                matches!(exact, ratatui::style::Color::Rgb(..)),
+                "{token:?} exact"
+            );
+            assert!(
+                matches!(cube, ratatui::style::Color::Indexed(_)),
+                "{token:?} cube"
+            );
+            assert!(
+                !matches!(
+                    sixteen,
+                    ratatui::style::Color::Rgb(..) | ratatui::style::Color::Indexed(_)
+                ),
+                "{token:?} must fall back to a named ANSI colour"
+            );
+            assert!(
+                token.colour(Depth::Mono).is_none(),
+                "{token:?} paints nothing in mono"
             );
         }
+        // No two tokens share a name, so a role can never be read as another role.
+        let mut seen = Vec::new();
+        for token in Token::ALL {
+            let exact = token.colour(Depth::True).expect("truecolor");
+            assert!(
+                !seen.contains(&exact),
+                "{token:?} repeats another token's colour"
+            );
+            seen.push(exact);
+        }
     }
+
+    /// The detection is a pure rule, so both branches are asserted without a terminal.
+    #[test]
+    fn the_depth_follows_the_terminal_and_the_flag() {
+        assert_eq!(
+            Depth::for_term(Some("truecolor"), Some("xterm-256color"), true),
+            Depth::True
+        );
+        assert_eq!(Depth::for_term(Some("24bit"), None, true), Depth::True);
+        assert_eq!(
+            Depth::for_term(None, Some("xterm-256color"), true),
+            Depth::Ansi256
+        );
+        assert_eq!(Depth::for_term(None, Some("xterm"), true), Depth::Ansi16);
+        assert_eq!(
+            Depth::for_term(Some("truecolor"), Some("xterm"), false),
+            Depth::Mono
+        );
+    }
+
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
     #[test]

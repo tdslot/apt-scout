@@ -19,23 +19,29 @@ A change to a colour role, a glyph, or a motion rule is a change to this file in
 
 ## Local Contracts
 
-### Colour: sixteen, and each with one job
+### Colour: ten tokens, each with one job
 
-Only the terminal's sixteen ANSI colours are used, never truecolor: the palette is the user's, and a TUI
-that hardcodes RGB fights the terminal theme it was told to fit.
-Each colour has exactly one meaning, and that meaning is repeated in a word in the same frame
-(`docs/spec/tui.md`, TUI-12).
+The TUI draws from ten tokens, and each token carries three values: the exact Afterglow colour, the
+256-colour cube value, and the sixteen-colour fallback it degrades to.
+The terminal says which one it can show (`COLORTERM`, then `TERM`); a terminal that reports no colour
+gets no style at all (`docs/spec/tui.md`, TUI-12).
 
-| Role | Colour | Carries | The word beside it |
-| --- | --- | --- | --- |
-| accepted | green | a mirror the run recommends or verifies | `Recommended`, `verified` |
-| attention | yellow | close to a refusal, or a warning the user must read | `near`, the warning sentence |
-| refused | red | a mirror that cannot be used, and a failed write | the refusal kind, the writer's message |
-| identity | cyan | titles, headers, the phase the run is in | the title itself |
-| quiet | dim | absence and secondary text, never an error | `—`, the footer |
+| Token | Exact | 256 | 16 | Carries |
+| --- | --- | --- | --- | --- |
+| `Canvas` | `#070E14` | 232 | `Black` | the ground everything sits on |
+| `Rule` | `#244050` | 238 | `DarkGray` | a single-cell divider |
+| `Body` | `#DFEDF2` | 255 | `White` | values, hostnames |
+| `Secondary` | `#93AEBD` | 109 | `Gray` | units, context, an unchecked box |
+| `Orange` | `#FF8548` | 209 | `Red` | APT, section numbers, the focused section |
+| `Mint` | `#54FFBF` | 86 | `Green` | SCOUT, checked, verified, the key bar |
+| `Ice` | `#61DAFA` | 81 | `Cyan` | data bars, the active pocket, a dialog frame |
+| `CursorFill` | `#123B38` | 23 | `DarkGray` | the fill behind the cursor row |
+| `Caution` | `#FFD070` | 222 | `Yellow` | unverified, lag, a root context |
+| `Error` | `#FF727E` | 210 | `LightRed` | a rejection, a removal, a failure |
 
-Reverse video is reserved for the cursor row: it is the only way to see where the cursor is, and it is the
-one style that survives `--no-color` (`docs/spec/tui.md`, TUI-12).
+A token is never chosen by taste and never reused for a second meaning.
+When two tokens could apply, the row says the fact in a word and the colour repeats it: colour is the
+second channel, never the first (`docs/spec/tui.md`, TUI-12).
 
 ### Glyphs: one alphabet
 
@@ -75,12 +81,12 @@ The detail panel shows eight facts before it truncates wherever the terminal has
 it keeps what is left above three rows of table: a table that shows nothing is worse than a panel that
 holds fewer lines (`docs/spec/tui.md`, TUI-4).
 
-### Motion: only what changed
+### Motion: only what the run is doing
 
-Nothing moves unless the data moved.
-There is no idle animation, no spinner that turns while nothing happens, and no frame redrawn on a timer.
-A bar changes when a count changes, a line appears when a mirror settles, and the table is static: it is a
-result, not a process (`docs/spec/tui.md`, TUI-13).
+The one thing that may move is the spinner, and only while the run is working: it turns because the run
+is probing, and it stops the moment the ranking exists.
+Nothing else animates — no bar travels, no decoration moves on its own, and no frame is redrawn once
+the run has finished (`docs/spec/tui.md`, TUI-13).
 
 ## Work Guidance
 

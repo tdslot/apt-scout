@@ -1273,9 +1273,6 @@ struct Progress<S: Sink + Send + 'static> {
     /// Whether probing has named itself yet. The first probing line of a run starts that phase, so the
     /// frame's clock starts with it; the count updates after it are the same phase and are not.
     probing: bool,
-    /// Whether the sink draws its own frames, in which case phases and counts are handed to it as
-    /// they happen instead of through the animation: no timer, so nothing moves while nothing changes.
-    direct: bool,
 }
 
 impl<S: Sink + Send + 'static> Progress<S> {
@@ -1283,27 +1280,12 @@ impl<S: Sink + Send + 'static> Progress<S> {
     /// `enabled` is whether standard error is a terminal: false starts no thread at all, and `ink` is
     /// the run's one painter, so the frame is coloured by the same decision as the report and carries
     /// no gate of its own.
-    /// A progress whose sink draws every frame itself: phases and counts reach it as they happen and
-    /// there is no timer, so the screen changes when the run changes something and never on a clock
-    /// (DESIGN.md; docs/spec/tui.md, TUI-13).
-    fn new_direct(sink: S) -> Self {
-        Progress {
-            sink: Arc::new(Mutex::new(sink)),
-            ticker: None,
-            direct: true,
-            started: Instant::now(),
-            probed: 0,
-            probing: false,
-        }
-    }
-
     fn new(sink: S, enabled: bool, ink: Painter) -> Self {
         let sink = Arc::new(Mutex::new(sink));
         let ticker = enabled.then(|| Ticker::start(Arc::clone(&sink), ink));
         Progress {
             sink,
             ticker,
-            direct: false,
             started: Instant::now(),
             probed: 0,
             probing: false,
@@ -1320,10 +1302,6 @@ impl<S: Sink + Send + 'static> Progress<S> {
     fn phase(&mut self, line: String) {
         if let Some(ticker) = &self.ticker {
             ticker.phase(line);
-        } else if self.direct {
-            // The phase that just ended stays on the screen as a settled line, which is what the
-            // plain run's rewrite would have overwritten.
-            lock(&self.sink).settle(&line);
         }
     }
 
@@ -1331,8 +1309,6 @@ impl<S: Sink + Send + 'static> Progress<S> {
     fn show(&mut self, line: String) {
         if let Some(ticker) = &self.ticker {
             ticker.text(line);
-        } else if self.direct {
-            lock(&self.sink).rewrite(&line);
         }
     }
 
@@ -2632,7 +2608,15 @@ fn run() -> Result<u8, (u8, String)> {
     // spans the four phases it names.
     // A --tui run draws the work instead of rewriting one line: the same animation drives both,
     // so the sink is the only thing that changes (docs/spec/tui.md, TUI-13).
-    let palette = tui::Palette::new(!args.no_color);
+    let palette = tui::Palette::new(tui::Depth::for_term(
+        std::env::var_os("COLORTERM")
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str),
+        std::env::var_os("TERM")
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str),
+        !args.no_color && !no_color_from_env(),
+    ));
     let sink: Box<dyn Sink + Send> = if args.tui {
         match tui::Live::start(palette) {
             Ok(live) => Box::new(live),
@@ -2643,11 +2627,9 @@ fn run() -> Result<u8, (u8, String)> {
     };
     // A drawn screen gets its changes as they happen: no timer, so nothing moves while nothing
     // changes (DESIGN.md, motion rule; docs/spec/tui.md, TUI-13).
-    let mut progress = if args.tui {
-        Progress::new_direct(sink)
-    } else {
-        Progress::new(sink, io::stderr().is_terminal(), ink)
-    };
+    // The animation thread runs for a drawn screen too: it is what turns the spinner while the run
+    // works, and `finish` joins it so the frame stops the moment the ranking exists (TUI-13).
+    let mut progress = Progress::new(sink, args.tui || io::stderr().is_terminal(), ink);
     let LoadedCandidates {
         found,
         source: list_source,
@@ -2922,7 +2904,15 @@ fn run() -> Result<u8, (u8, String)> {
         // 3 for a non-root confirmation, the plain run's own code for a refused plan.
         // The same switch the plain report obeys: the flag or the environment (docs/spec/tui.md,
         // TUI-12), so a terminal setup that asked for no colour gets none from either face.
-        let palette = tui::Palette::new(!args.no_color && !no_color_from_env());
+        let palette = tui::Palette::new(tui::Depth::for_term(
+            std::env::var_os("COLORTERM")
+                .as_deref()
+                .and_then(std::ffi::OsStr::to_str),
+            std::env::var_os("TERM")
+                .as_deref()
+                .and_then(std::ffi::OsStr::to_str),
+            !args.no_color && !no_color_from_env(),
+        ));
         let ended = tui::run(&model, list_source, &mut driver, palette);
         if let Some(error) = &ended.error {
             eprintln!("apt-scout: the terminal failed: {error}");
@@ -4675,30 +4665,6 @@ mod tests {
             std::sync::Arc::strong_count(&progress.sink),
             1,
             "the animation thread still holds the sink, so its cleanup could run after the table opens"
-        );
-    }
-
-    /// The direct progress hands each phase and count to its sink as it happens, with no timer: the
-    /// screen changes because the run changed something (DESIGN.md, motion rule; TUI-13).
-    #[test]
-    fn a_direct_progress_settles_every_phase_without_a_timer() {
-        let trace = Trace::default();
-        let mut progress = Progress::new_direct(TracingSink(trace.clone()));
-        progress.phase(String::from("reading the mirror list"));
-        progress.probe(1, 2);
-        progress.probe(2, 2);
-        progress.reference();
-        progress.finish(1, 1);
-        let seen = trace.lines();
-        assert!(
-            seen.iter()
-                .any(|line| line.contains("settle: reading the mirror list")),
-            "the phase must reach the sink: {seen:?}"
-        );
-        assert!(
-            seen.iter()
-                .any(|line| line.contains("show: probing 2 mirrors… 2/2")),
-            "the count must reach the sink: {seen:?}"
         );
     }
 
