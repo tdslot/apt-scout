@@ -172,8 +172,19 @@ pub enum Screen {
     },
 }
 /// What the keys have changed so far: where the cursor is, and which mirrors are checked.
+/// Which pocket of the highlighted mirror the inspector is showing: the `-updates` suite that decided
+/// the ranking, or the `-security` suite that is reported but does not decide it (TUI-3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pocket {
+    #[default]
+    Updates,
+    Security,
+}
+
 pub struct State {
     pub cursor: Option<usize>,
+    /// The pocket the inspector shows; `Left` and `Right` switch it and nothing else moves.
+    pub pocket: Pocket,
     /// The checked rows by **index**, never by a display string: `control_free` is not injective,
     /// so a lookup by escaped URL could tick one row and prepare another (security audit of
     /// PR #162). The entries are fixed when the model is built, so an index is stable for the run.
@@ -190,7 +201,11 @@ impl State {
         {
             checked.insert(0);
         }
-        Self { cursor, checked }
+        Self {
+            cursor,
+            pocket: Pocket::Updates,
+            checked,
+        }
     }
 
     /// The row under the cursor when it is an accepted mirror, `None` on a refused one.
@@ -1165,8 +1180,15 @@ fn draw_table(
         .min(area.height.saturating_sub(4));
     // Two rows: the table, and the panel under it. The frame owns the key bar, so this screen has
     // exactly one (DESIGN.md, hierarchy).
-    let areas =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area);
+    // A wide terminal puts the inspector beside the table, where the demo puts it; a narrow one keeps
+    // the panel underneath, because a side panel at eighty columns would leave nothing to compare
+    // (DESIGN.md, geometry).
+    let inspector_beside = area.width >= 120;
+    let areas = if inspector_beside {
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(47)]).split(area)
+    } else {
+        Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area)
+    };
     // Below a hundred columns the bar goes before the number does (DESIGN.md, the table).
     let bars = area.width >= 100;
     let widths: Vec<Constraint> = if bars {
@@ -1259,6 +1281,15 @@ fn panel_lines(model: &Model<'_>, state: &State, list_source: &str, width: usize
         return out;
     };
     out.push(clip(&facts.url, width));
+    // The two pockets, with the one being shown marked: `Left` and `Right` switch them, and the
+    // signature below is always scoped to the pocket above it (TUI-3).
+    out.push(clip(
+        &match state.pocket {
+            Pocket::Updates => String::from("[ -updates ]   -security"),
+            Pocket::Security => String::from("  -updates   [ -security ]"),
+        },
+        width,
+    ));
     let same = if facts.same_as {
         " (same as server)"
     } else {
@@ -1411,6 +1442,15 @@ fn route(
             }
             KeyCode::Char(' ') => {
                 state.toggle(model);
+                Route::Stay(Screen::Table)
+            }
+            // The arrows switch the inspector's pocket: they inspect, they never check, and
+            // they never reach the plan (TUI-3, TUI-4).
+            KeyCode::Left | KeyCode::Right => {
+                state.pocket = match state.pocket {
+                    Pocket::Updates => Pocket::Security,
+                    Pocket::Security => Pocket::Updates,
+                };
                 Route::Stay(Screen::Table)
             }
             KeyCode::Enter => {
@@ -1575,9 +1615,10 @@ pub fn run(
 mod tests {
     use super::{
         CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, WORDMARK,
-        area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame, primary_and_alternatives,
-        progress_bar, route, scheme_of, speed_bar, spin_of, split_stage, wordmark_lines,
+        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Route, Screen, State, Token, Tone,
+        WORDMARK, area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame,
+        primary_and_alternatives, progress_bar, route, scheme_of, speed_bar, spin_of, split_stage,
+        wordmark_lines,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -2802,7 +2843,8 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        let text = render_at(&model, &state, 120, 40);
+        // 154 is the demo width: the table keeps 107 columns beside the 47-column inspector.
+        let text = render_at(&model, &state, 154, 40);
         for header in ["CC", "LINK", "AS", "VERIFIED", "HOST", "LATENCY"] {
             assert!(text.contains(header), "{header} is missing: {text}");
         }
@@ -2828,5 +2870,51 @@ mod tests {
             include_str!("../tests/fixtures/tui/table-80x24.txt"),
             "the frame at 80x24 changed; if that is intended, update the fixture"
         );
+    }
+
+    /// The pocket is what the inspector shows, and the arrows switch it without touching the selection:
+    /// `-updates` decides the ranking and `-security` is reported beside it (TUI-3).
+    #[test]
+    fn the_arrows_switch_the_pocket_and_nothing_else() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let checked_before = state.checked.clone();
+        let cursor_before = state.cursor;
+        assert_eq!(state.pocket, Pocket::Updates);
+        let text = render(&model, &state);
+        assert!(text.contains("[ -updates ]"), "{text}");
+        let mut driver = fake(false);
+        let moved = route(
+            &Screen::Table,
+            KeyCode::Right,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        );
+        assert!(matches!(moved, Route::Stay(Screen::Table)));
+        assert_eq!(state.pocket, Pocket::Security);
+        assert_eq!(state.checked, checked_before, "the arrows never check");
+        assert_eq!(
+            state.cursor, cursor_before,
+            "the arrows never move the cursor"
+        );
+        let text = render(&model, &state);
+        assert!(text.contains("[ -security ]"), "{text}");
+        route(
+            &Screen::Table,
+            KeyCode::Left,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        );
+        assert_eq!(state.pocket, Pocket::Updates);
     }
 }
