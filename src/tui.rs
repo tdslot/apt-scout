@@ -706,9 +706,9 @@ fn draw_table(
     // The panel's own width, minus the two border cells, is what a fact has to fit in.
     let inner = usize::from(area.width.saturating_sub(2));
     let lines = panel_lines(model, state, list_source, inner);
-    // The panel keeps at most half the screen: a small terminal must still show a table.
-    // At least eight facts before the panel truncates, and never more than half the screen:
-    // a table that shows nothing is worse than a panel that scrolls (DESIGN.md, density).
+    // At least eight facts (ten rows with the border) before the panel truncates, and never more
+    // than half a screen that is taller than that: a table that shows nothing is worse than a panel
+    // that holds fewer lines (DESIGN.md, density).
     let floor = 10u16.min(area.height.saturating_sub(4));
     let panel_height = (lines.len() as u16 + 2)
         .min((area.height / 2).max(floor))
