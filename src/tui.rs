@@ -2001,7 +2001,7 @@ mod tests {
     /// The bar is filled in proportion, and a phase with no count is an empty track: an unknown
     /// total is not a bar that moves.
     #[test]
-    fn the_bar_fills_and_moves() {
+    fn the_bar_fills_and_an_unknown_total_is_an_empty_track() {
         assert_eq!(progress_bar(4, 0, 4), "░░░░");
         assert_eq!(progress_bar(4, 2, 4), "██░░");
         assert_eq!(progress_bar(4, 4, 4), "████");
