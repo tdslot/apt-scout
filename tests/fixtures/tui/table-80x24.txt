@@ -2,10 +2,10 @@
 ────────────────────────────────────────────────────────────────────────────────
 01 / MIRROR INDEX   02 RANKED   /   01 REJECTED                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│      #   HOST             LATENCY  MB/s      BEHIND    VERIFIED              │
+│      #   HOST             LATENCY  MB/s      BEHIND    VERIFIED  REC         │
 │▌[x]  01  mirror.example   21 ms    12.4 MB/s 3h        yes       Recommended │
 │ [ ]  02  slow.example ?   88 ms    ?         ahead     no                    │
-│  -   --  gone.example                                                        │
+│  -   --  gone.example                                  404       HTTP 404 not│
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘

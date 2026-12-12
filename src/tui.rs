@@ -47,7 +47,9 @@ const HEADERS: [&str; 11] = [
 ];
 /// The same columns without the country, the scheme and the AS: what a terminal under a hundred columns
 /// can hold and still show the host, the numbers and the verdict (DESIGN.md, the table).
-const COMPACT_HEADERS: [&str; 8] = ["", "#", "HOST", "LATENCY", "MB/s", "BEHIND", "VERIFIED", ""];
+const COMPACT_HEADERS: [&str; 8] = [
+    "", "#", "HOST", "LATENCY", "MB/s", "BEHIND", "VERIFIED", "REC",
+];
 /// The keys the table has. It no longer claims the run changes nothing: since the confirmation landed, a
 /// root run writes the plan the dialog shows (docs/spec/tui.md, TUI-7 and TUI-10).
 const FOOTER: &str = "q/Esc quit · ↑↓ move · Space check · Enter review the plan";
@@ -265,10 +267,13 @@ fn speed_bar(bps: u64, fastest: u64) -> String {
 
 /// The scheme a mirror is served over, from its URL: the run already rejected anything else.
 fn scheme_cell(url: &str) -> &'static str {
+    // The scheme the URL actually carries: a value with neither is unknown, not http.
     if url.starts_with("https://") {
         "HTTPS"
-    } else {
+    } else if url.starts_with("http://") {
         "HTTP"
+    } else {
+        "?"
     }
 }
 
@@ -283,7 +288,8 @@ fn as_cell(facts: Option<&DetailFacts>) -> String {
     }
 }
 
-/// Whether the mirror's own `InRelease` verified: three states, and an unknown is not a yes.
+/// Whether the mirror's own `InRelease` verified. The probe has two outcomes here; an unknown is
+/// reported as `?` by the panel, never as a yes.
 fn verified_cell(entry: &Entry) -> &'static str {
     if entry.verified { "yes" } else { "no" }
 }
@@ -367,25 +373,28 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) ->
             })
         })
         .collect();
-    // The refused rows join after the ranked ones: no checkbox, no rank, dimmed host and the reason in
-    // the error token, because a refusal is a fact and not a decoration (TUI-4).
+    // The refused rows join after the ranked ones: no checkbox, no rank, the host dimmed and the reason
+    // in the error token, because a refusal is a fact and not a decoration (TUI-4). The row has the same
+    // number of cells as the table it joins, or its reason lands under the wrong header.
     for rejected in model.rejected {
-        out.push(
-            Row::new(vec![
-                Cell::from("  -"),
-                Cell::from("--"),
-                Cell::from(rejected.host.clone()).style(palette.bad().patch(palette.dim())),
-                Cell::from(""),
-                Cell::from(""),
-                Cell::from(""),
-                Cell::from(""),
-                Cell::from(""),
-                Cell::from(""),
-                Cell::from(rejected.kind.clone()).style(palette.bad()),
-                Cell::from(rejected.why.clone()).style(palette.bad()),
-            ])
-            .style(palette.dim()),
-        );
+        let mut cells = vec![
+            Cell::from("  -"),
+            Cell::from("--"),
+            Cell::from(rejected.host.clone()).style(palette.bad().patch(palette.dim())),
+        ];
+        if bars {
+            cells.push(Cell::from(""));
+            cells.push(Cell::from(""));
+        }
+        cells.push(Cell::from(""));
+        cells.push(Cell::from(""));
+        cells.push(Cell::from(""));
+        if bars {
+            cells.push(Cell::from(""));
+        }
+        cells.push(Cell::from(rejected.kind.clone()).style(palette.bad()));
+        cells.push(Cell::from(rejected.why.clone()).style(palette.bad()));
+        out.push(Row::new(cells).style(palette.dim()));
     }
     out
 }
@@ -1168,7 +1177,7 @@ fn draw_table(
             Constraint::Length(6),
             Constraint::Length(6),
             Constraint::Length(8),
-            Constraint::Length(19),
+            Constraint::Length(20),
             Constraint::Length(8),
             Constraint::Length(6),
             Constraint::Length(9),
@@ -1193,8 +1202,7 @@ fn draw_table(
     };
     let table = Table::new(table_rows(model, state, palette, bars), widths)
         .header(Row::new(headers).style(palette.accent().patch(palette.bold())))
-        .block(Block::bordered().style(palette.canvas()))
-        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+        .block(Block::bordered().style(palette.canvas()));
     let mut table_state = TableState::default();
     table_state.select(state.cursor);
     frame.render_stateful_widget(table, areas[0], &mut table_state);
@@ -2781,6 +2789,26 @@ mod tests {
         let half = speed_bar(50, 100);
         assert_eq!(half.chars().filter(|cell| *cell == '█').count(), 5);
         assert_eq!(speed_bar(200, 100), "██████████");
+    }
+    /// At a hundred columns the table shows every column, and the bar is ten cells beside its number:
+    /// the first version gave the column nineteen cells for a twenty-cell cell and clipped the bar.
+    #[test]
+    fn the_wide_table_shows_every_column_and_a_ten_cell_bar() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 120, 40);
+        for header in ["CC", "LINK", "AS", "VERIFIED", "HOST", "LATENCY"] {
+            assert!(text.contains(header), "{header} is missing: {text}");
+        }
+        // The fastest row's bar is full: ten filled cells, none clipped.
+        let bar = "\u{2588}".repeat(10);
+        assert!(text.contains(&bar), "the bar is not ten cells: {text}");
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
