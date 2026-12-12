@@ -2539,6 +2539,16 @@ fn run() -> Result<u8, (u8, String)> {
             ) + " draws the ranked table instead",
         ));
     }
+    // A run that pre-answered the TUI's own question is refused before the terminal opens. `--restore` is
+    // refused earlier and with its own sentence (CLI-24), so this covers `--yes` alone (CLI-23).
+    if args.tui && args.yes {
+        return Err((
+            2,
+            String::from(
+                "--tui and --yes cannot be combined: the TUI asks for its own confirmation",
+            ),
+        ));
+    }
     // `--tui` draws on standard output, so it needs one that is a terminal: a piped or CI run keeps
     // the plain report and its exit codes instead of a blank screen (docs/spec/cli.md CLI-7).
     if args.tui && !io::stdout().is_terminal() {
