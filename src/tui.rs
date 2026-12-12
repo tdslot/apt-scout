@@ -43,7 +43,7 @@ pub struct Entry {
 /// host, the country, the link, the latency, the speed with its bar, the lag, the AS, the signature, and
 /// the verdict in words (DESIGN.md, the table).
 const HEADERS: [&str; 11] = [
-    "", "#", "HOST", "CC", "LINK", "LATENCY", "MB/s", "BEHIND", "AS", "VERIFIED", "",
+    "", "#", "HOST", "CC", "LINK", "LATENCY", "MB/s", "BEHIND", "AS", "VERIFIED", "REC",
 ];
 /// The same columns without the country, the scheme and the AS: what a terminal under a hundred columns
 /// can hold and still show the host, the numbers and the verdict (DESIGN.md, the table).
