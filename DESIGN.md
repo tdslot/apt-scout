@@ -71,8 +71,9 @@ Two things competing for the same weight is a layout bug, not a style choice.
 Every screen uses its whole height, and a border is drawn only where it separates two things that can be
 confused.
 No decorative blank line, no title that repeats the neighbouring title.
-The detail panel shows at least eight facts before it truncates; the table shows every mirror it can, and the
-refused ones after the ranked ones, unnumbered (`docs/spec/tui.md`, TUI-4).
+The detail panel shows eight facts before it truncates wherever the terminal has room, and on a shorter one
+it keeps what is left above three rows of table: a table that shows nothing is worse than a panel that
+holds fewer lines (`docs/spec/tui.md`, TUI-4).
 
 ### Motion: only what changed
 

@@ -468,7 +468,6 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
     ]);
     f.render_widget(ratatui::widgets::Paragraph::new(phase), areas[1]);
     let mut body: Vec<Line> = vec![Line::from(Span::styled(bar, palette.good()))];
-    body.push(Line::raw(""));
     for note in notes {
         // A neutral mark for every settled line: the line's own words say what happened, and a mark
         // guessed from prose (`contains("stale")`) would be a claim about a fact this screen does not
@@ -530,6 +529,11 @@ pub struct Palette {
     on: bool,
 }
 
+/// The colours the TUI uses, and the one place `--no-color` reaches it.
+///
+/// Sixteen ANSI colours and nothing else: the palette belongs to the user's terminal, so a truecolor
+/// value here would be a colour their theme cannot follow (DESIGN.md, colour). Every role below is one
+/// of them, and `the_palette_uses_only_the_sixteen_ansi_colours` is the check.
 impl Palette {
     pub const fn new(on: bool) -> Self {
         Self { on }
@@ -702,9 +706,12 @@ fn draw_table(
     // The panel's own width, minus the two border cells, is what a fact has to fit in.
     let inner = usize::from(area.width.saturating_sub(2));
     let lines = panel_lines(model, state, list_source, inner);
-    // The panel keeps at most half the screen: a small terminal must still show a table.
+    // Eight facts (ten rows with the border) wherever the terminal has room for them; below that
+    // the panel takes what is left above three rows of table, because a table that shows nothing is
+    // worse than a panel that holds fewer lines (DESIGN.md, density).
+    let floor = 10u16.min(area.height.saturating_sub(4));
     let panel_height = (lines.len() as u16 + 2)
-        .min(area.height / 2)
+        .min((area.height / 2).max(floor))
         .min(area.height.saturating_sub(4));
     let areas = Layout::vertical([
         Constraint::Min(3),
@@ -2073,6 +2080,67 @@ mod tests {
             "the newest lines are kept: {text}"
         );
         assert!(text.contains('█'), "the bar is filled: {text}");
+    }
+    /// DESIGN.md's first rule: sixteen ANSI colours, each with one job. A truecolor value would be a
+    /// palette the user cannot choose and a colour their terminal theme cannot follow.
+    #[test]
+    fn the_palette_uses_only_the_sixteen_ansi_colours() {
+        let allowed = [
+            ratatui::style::Color::Reset,
+            ratatui::style::Color::Green,
+            ratatui::style::Color::Yellow,
+            ratatui::style::Color::Red,
+            ratatui::style::Color::Cyan,
+        ];
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+        };
+        let state = State::new(&model);
+        let screens = [
+            Screen::Table,
+            Screen::Warnings {
+                lines: vec![String::from("a warning")],
+                warnings: Vec::new(),
+            },
+            Screen::Confirm {
+                lines: vec![String::from("+ a plan")],
+            },
+            Screen::Result {
+                lines: vec![String::from("done")],
+                exit: 0,
+                landed: true,
+            },
+        ];
+        for screen in &screens {
+            let backend = TestBackend::new(80, 24);
+            let mut terminal = Terminal::new(backend).expect("test terminal");
+            terminal
+                .draw(|frame| draw(frame, &model, &state, screen, LIST, Palette::new(true)))
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            for y in 0..buffer.area.height {
+                for x in 0..buffer.area.width {
+                    let colour = buffer[(x, y)].fg;
+                    assert!(
+                        allowed.contains(&colour),
+                        "a colour outside the sixteen at {x},{y}: {colour:?}"
+                    );
+                }
+            }
+        }
+        // And the source cannot smuggle one in behind a helper: the palette is the only colour source.
+        let source = include_str!("tui.rs");
+        // The needles are built at run time so this test cannot match its own text.
+        for variant in ["Rgb", "Indexed"] {
+            let needle = format!("Color::{variant}");
+            assert!(
+                !source.contains(&needle),
+                "{needle} is not one of the sixteen"
+            );
+        }
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
