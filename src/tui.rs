@@ -295,7 +295,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette) -> Vec<Row<'st
 
 /// The live screen a `--tui` run draws **while it works**, before the ranking exists.
 ///
-/// It is a `Sink`, so it is driven by the same animation the plain run rewrites one line with:
+/// It is a `Sink`, so it is driven by the same phases the plain run rewrites one line with:
 /// every frame that would overwrite a line on standard error becomes a redrawn screen. Nothing here
 /// decides what the run does — the phases and counts come from the run (docs/spec/tui.md, TUI-13).
 pub struct Live {
@@ -395,7 +395,8 @@ fn is_spinner(c: char) -> bool {
 }
 /// A phase line as its parts: the text with the spinner and the trailing count removed, and the
 /// count when the line carries one. `probing 40 mirrors… 12/40` becomes (`probing 40 mirrors…`, 12,
-/// 40). A line with no count is a phase with no end in sight, and the bar animates instead.
+/// 40). A line with no count is a phase with no end in sight, and the bar is an empty track:
+/// nothing on this screen moves on its own (docs/spec/tui.md, TUI-13).
 fn split_stage(line: &str) -> (String, usize, usize) {
     let mut text = line.trim();
     // A spinner glyph, when the run still writes one, is one character from the Braille block
@@ -498,8 +499,8 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
     );
 }
 
-/// A bar of `width` cells: filled in proportion when the total is known, and a travelling block
-/// when it is not, so a phase with no count still moves.
+/// A bar of `width` cells: filled in proportion when the total is known, and an empty track when it
+/// is not. Nothing here moves on its own (docs/spec/tui.md, TUI-13; DESIGN.md, motion rule).
 fn progress_bar(width: usize, done: usize, total: usize) -> String {
     if width == 0 {
         return String::new();
@@ -1997,9 +1998,10 @@ mod tests {
         assert_eq!((done, total), (0, 0));
     }
 
-    /// The bar is filled in proportion, and a phase with no count still moves.
+    /// The bar is filled in proportion, and a phase with no count is an empty track: an unknown
+    /// total is not a bar that moves.
     #[test]
-    fn the_bar_fills_and_moves() {
+    fn the_bar_fills_and_an_unknown_total_is_an_empty_track() {
         assert_eq!(progress_bar(4, 0, 4), "░░░░");
         assert_eq!(progress_bar(4, 2, 4), "██░░");
         assert_eq!(progress_bar(4, 4, 4), "████");
