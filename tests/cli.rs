@@ -111,6 +111,26 @@ fn help_names_the_two_long_only_flags() {
     }
 }
 
+/// A run that pre-answered a question the TUI asks is refused before the terminal opens: `--yes`
+/// skips the confirmation, and `--restore` replaces the pipeline the ranking comes from. Each has its
+/// own sentence (docs/spec/cli.md, CLI-23 and CLI-24).
+#[test]
+fn tui_and_yes_or_restore_are_usage_errors() {
+    let cases = [
+        ("--yes", "--tui and --yes cannot be combined"),
+        ("--restore", "--tui cannot be combined with --restore"),
+    ];
+    for (flag, expected) in cases {
+        let output = run(&["--tui", flag]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "--tui {flag} must be a usage error"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{flag}: {stderr}");
+    }
+}
 /// The TUI draws the ranked table, so it cannot also be the `--list` preview: the pair is
 /// refused rather than silently dropping one of the two.
 #[test]

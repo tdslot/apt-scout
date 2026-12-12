@@ -348,36 +348,16 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
 **Status: READY** — D12 closed the Milestone 2 audit, and Milestone 2 is complete on the evidence; the TUI
   chain starts at D13.
 
-- [ ] **D13 — READY; the read-only half is [#149](https://github.com/tdslot/apt-scout/pull/149) in `e99f9a0`, the detail
-  panel is [#152](https://github.com/tdslot/apt-scout/pull/152), the selection is [#154](https://github.com/tdslot/apt-scout/pull/154)
-  and the confirmation with the write is [#162](https://github.com/tdslot/apt-scout/pull/162).** Implement the `--tui` core with ranked mirror table, details, selection, confirmation,
-  cancellation, write result, and terminal restoration.
-  As root, confirm validates and writes; as non-root, confirm prints `sudo apt-scout --tui`.
-  Landed: `src/tui.rs` draws the ranked table, the detail panel of the highlighted mirror and a footer of keys
-  with ratatui, restores the terminal on the ordinary path and on a panic, and writes nothing; `--tui` accepts the
-  flag when standard output is a terminal and is a usage error (exit 2) naming the terminal requirement when it is
-  not; the dependency decision is
-  [ADR-0013](docs/decisions/0013-why-the-tui-gets-a-second-dependency-family.md). Unit tests, the `--tui` cases in
-  `tests/cli.rs` (the terminal gate, the `--list` refusal, the help line) and three control-character tests on the
-  facts pin it ([#149](https://github.com/tdslot/apt-scout/pull/149),
-  [#152](https://github.com/tdslot/apt-scout/pull/152), [#154](https://github.com/tdslot/apt-scout/pull/154)).
-  The panel and the report share `detail_facts`, so a mirror reads the same way in both; the selection is a set of
-  indices, so a refused row cannot move a checkbox onto another mirror.
-  [#154](https://github.com/tdslot/apt-scout/pull/154) ships TUI-4 and TUI-5;
-  [#162](https://github.com/tdslot/apt-scout/pull/162) ships TUI-7 and TUI-10 through a trait
-  whose `commit()` takes no arguments
-  ([ADR-0014](docs/decisions/0014-why-the-tui-reaches-its-writer-through-a-no-argument-commit.md)): the plan is built by
-  the CLI builder, shown before the key, and written by the CLI writer with the run's baseline; a non-root
-  confirmation prints the `sudo` line and exits 3. Not landed: the rest of the key map (TUI-6), the extra steps
-  TUI-8 needs, and a container run of the write through the seam.
-  TUI-11 holds: the terminal is restored on every path, and `--tui` with `--list` is refused rather than
-  dropping one of the two.
-
-  Every user-facing string the TUI adds goes through the message catalog of D30a **once localization returns**; with D79
-  ruling v1 English only, D13 writes English strings at the call site and D30c's whole-tree literal test moves with the
-  catalog work, and the TUI's modules join D30b's module split when the catalog work starts, so no string is
-  unowned. A TUI that ships before the catalog is not a localization defect, it is the v1 scope D79 ruled.
-  [SPEC: docs/spec/cli.md, docs/spec/tui.md, docs/spec/localization.md]
+- [x] **D13 — DONE.** The TUI is drawn, interactive and writes only through the CLI writer:
+  read-only half [#149](https://github.com/tdslot/apt-scout/pull/149), detail panel
+  [#152](https://github.com/tdslot/apt-scout/pull/152), selection [#154](https://github.com/tdslot/apt-scout/pull/154),
+  confirmation and write [#162](https://github.com/tdslot/apt-scout/pull/162), colour
+  [#170](https://github.com/tdslot/apt-scout/pull/170), live progress
+  [#171](https://github.com/tdslot/apt-scout/pull/171), density and palette
+  [#175](https://github.com/tdslot/apt-scout/pull/175). The container case W34 proves the seam writes through the
+  CLI writer with its backup and manifest; `drop(progress)` runs the sink cleanup before the table opens, pinned by
+  `finishing_the_progress_leaves_the_sink_with_one_owner`. Not landed: the rest of the key map (TUI-6: `Tab`, `r`, `?`),
+  the Afterglow frame (wordmark, inspector, bars), and the two steps TUI-8 cannot reach without D18/D19.
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
   `relative` path (the `(new file, mode 0600)` and `{relative}:{line}` lines), and the `Refused` branch forwards

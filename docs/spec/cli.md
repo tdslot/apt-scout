@@ -69,6 +69,8 @@ Behavior by mode:
   then exit 3: `sudo apt-scout` with the flags of that run repeated.
   It opens no apt file for writing.
 - `CLI-23` The TUI MUST be opt-in and MUST never be chosen for the user.
+  `--tui` MUST be a usage error (exit 2, before any write and before the terminal is opened) with
+  `--list`, `--yes` or `--restore`: each of those pre-answers a question the TUI asks itself.
   The default run is non-interactive, so no flag turns the TUI off; a run given `--tui` draws the
   ranked table and writes nothing until the confirmation TUI-7 defines (ADR-0013 and ADR-0014).
   `--tui` with `--list` is a usage error (exit 2) that names both: `--list` prints the planned
