@@ -2886,6 +2886,7 @@ fn run() -> Result<u8, (u8, String)> {
             entries: &entries,
             facts: &facts,
             rejected: &refused,
+            root,
         };
         let mut driver = TuiDriver {
             root,
