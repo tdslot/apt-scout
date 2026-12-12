@@ -729,8 +729,8 @@ impl Palette {
 
 /// The wordmark's letters, five rows by five columns, `#` for a lit cell.
 ///
-/// They are masks, not a font: the frame draws these eight letters and nothing else, which is why a
-/// missing letter is a compile error rather than a box on the screen (DESIGN.md, the wordmark).
+/// They are masks, not a font: the frame draws these eight letters and nothing else, and a letter the
+/// table does not carry is five spaces rather than a box (DESIGN.md, the wordmark).
 const WORDMARK: [(char, [&str; 5]); 7] = [
     ('A', [" ### ", "#   #", "#####", "#   #", "#   #"]),
     ('P', ["#### ", "#   #", "#### ", "#    ", "#    "]),
@@ -969,7 +969,7 @@ fn identity_lines(model: &Model<'_>, palette: Palette, roomy: bool) -> Vec<Line<
     };
     let mut lines = Vec::new();
     if roomy {
-        lines.push(Line::from(Span::styled("MIRROR SCOUT", palette.quiet())));
+        lines.push(Line::from(Span::styled("APT SCOUT", palette.quiet())));
     }
     lines.push(Line::from(Span::styled(format!(" {} ", privilege), badge)));
     lines.push(Line::from(Span::styled(
@@ -1456,8 +1456,8 @@ pub fn run(
 mod tests {
     use super::{
         CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, area_of,
-        clip, draw, draw_dialog, lag_cell, letter, live_frame, primary_and_alternatives,
+        NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, WORDMARK,
+        area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame, primary_and_alternatives,
         progress_bar, route, scheme_of, spin_of, split_stage, wordmark_lines,
     };
     use crate::DetailFacts;
@@ -1666,9 +1666,16 @@ mod tests {
         };
         let state = State::new(&model);
         // Taller than the minimum, so the panel is not truncating: this asserts the facts, not the
-        // eight-row promise, which `the_panel_truncates_after_eight_facts` covers.
+        // eight-row promise, which the truncation test covers.
         let text = render_at(&model, &state, 100, 44);
-        assert!(text.contains("country: Lithuania"), "{text}");
+        assert!(
+            text.contains("mirrors: https://launchpad.net/ubuntu/+archivemirrors"),
+            "{text}"
+        );
+        assert!(
+            text.contains("country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)"),
+            "{text}"
+        );
         assert!(text.contains("scheme: http  latency: 21 ms"), "{text}");
         assert!(
             text.contains("-updates: 2026-11-12 08:29 UTC, 5m lag"),
@@ -1775,9 +1782,14 @@ mod tests {
         assert_eq!(primary, Some(0));
         assert_eq!(alternatives, vec![1]);
         let text = render(&model, &state);
-        assert!(text.contains("PRIMARY"), "{text}");
-        assert!(text.contains("mirror.example"), "{text}");
-        assert!(text.contains("1 ALT"), "{text}");
+        // The label and the host must be on one line: three independent substrings would pass with the
+        // primary named somewhere and the host named somewhere else.
+        assert!(
+            text.lines()
+                .any(|line| line.contains("PRIMARY") && line.contains("mirror.example")),
+            "{text}"
+        );
+        assert!(text.lines().any(|line| line.contains("1 ALT")), "{text}");
     }
 
     #[test]
@@ -2586,6 +2598,16 @@ mod tests {
                 .map(|span| span.content.chars().count())
                 .sum();
             assert_eq!(cells, width, "a wordmark row is a different width");
+        }
+        // Five by five, every letter: a mask row of four or six cells would shift the wordmark.
+        for (glyph, rows) in WORDMARK {
+            for row in rows {
+                assert_eq!(
+                    row.chars().count(),
+                    5,
+                    "{glyph} has a mask row that is not five cells"
+                );
+            }
         }
         assert!(
             letter('Z').is_none(),

@@ -59,6 +59,26 @@ A tick that is sometimes wrong is worse than a neutral dot.
 A glyph never replaces a word where the word carries the meaning.
 The mark is a second channel, not the first.
 
+### The wordmark and the frame
+
+The screen opens with a five-row wordmark: `APT` in orange, one gap, `SCOUT` in mint.
+Each letter is a five-row by five-column mask from a fixed table, and every row of every letter is exactly five
+cells, so no row can shift; a letter the table does not carry is five spaces, never a box.
+
+The frame has five regions in a fixed order, and each one answers one question:
+
+| Region | Question it answers |
+| --- | --- |
+| wordmark | what this program is |
+| identity and badge | what this run is, and whether it may write |
+| section line | which part of the screen you are in, and how many mirrors each group holds |
+| table and panel | the mirrors, and the highlighted one's facts |
+| summary and key bar | what is checked, and which keys work |
+
+Below thirty rows or a hundred columns the frame collapses: the wordmark becomes one identity line, and the
+caution line is dropped, because the badge already says whether this run can write.
+The table never loses rows to the branding.
+
 ### Hierarchy: what the eye hits first
 
 One screen, one first thing.
