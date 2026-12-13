@@ -1121,14 +1121,24 @@ pub fn draw(
             Tone::Plain,
             palette,
         ),
-        Screen::Warnings { warnings, .. } => draw_dialog(
-            frame,
-            " Before you confirm ",
-            warnings,
-            WARNINGS_KEYS,
-            Tone::Warn,
-            palette,
-        ),
+        // The warning screen's `Enter` is gated by the same fit rule the table's is, so its footer
+        // names the two numbers rather than a key that does nothing there (docs/spec/tui.md, TUI-14).
+        Screen::Warnings { lines, warnings } => {
+            let area = frame.area();
+            let footer = if plan_fits(lines, area) {
+                WARNINGS_KEYS.to_string()
+            } else {
+                too_small_footer(plan_rows(lines, area.width), area.height)
+            };
+            draw_dialog(
+                frame,
+                " Before you confirm ",
+                warnings,
+                &footer,
+                Tone::Warn,
+                palette,
+            )
+        }
         Screen::Confirm { lines } => {
             // A confirmation is a decision screen, so it opens only where it can be read whole; the
             // key footer says the two numbers instead of offering `Enter` (docs/spec/tui.md,
@@ -1265,6 +1275,22 @@ fn plan_rows(lines: &[String], width: u16) -> u16 {
 /// footer: the question TUI-14 makes the confirmation open on.
 fn plan_fits(lines: &[String], area: Rect) -> bool {
     plan_rows(lines, area.width) <= area.height
+}
+
+/// The one gate between a built plan and the screen that can write it, which every route into the
+/// confirmation passes through: the table's `Enter` and the warning screen's alike. Where the
+/// terminal can draw every line of the plan, wrapped, with the dialog's frame and footer, the plan
+/// opens and the notice is cleared; below that line nothing opens, the caller stays where it was, and
+/// the table says the two numbers (docs/spec/tui.md, TUI-14; ADR-0016).
+fn plan_opens(lines: &[String], area: Rect, state: &mut State) -> bool {
+    if plan_fits(lines, area) {
+        state.too_small = None;
+        return true;
+    }
+    state.too_small = Some(TooSmall {
+        needs: plan_rows(lines, area.width),
+    });
+    false
 }
 
 /// A dialog: a bordered box of already-composed lines that wraps rather than cuts them, and a footer
@@ -1954,8 +1980,12 @@ fn route(
             _ => Route::Stay(Screen::Help),
         },
         // The dialog accepts no toggle: nothing the plan describes can change under it, so the plan
-        // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7).
+        // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7). It is not a
+        // second way round the fit rule either: `Enter` passes the same gate the table's does, so a
+        // view that cannot draw the plan whole cannot walk into the confirmation through it
+        // (docs/spec/tui.md, TUI-14).
         Screen::Warnings { lines, .. } => match key {
+            KeyCode::Enter if !plan_opens(lines, area, state) => Route::Stay(screen.clone()),
             KeyCode::Enter => Route::Stay(Screen::Confirm {
                 lines: lines.clone(),
             }),
@@ -2027,13 +2057,9 @@ fn open_plan(model: &Model<'_>, state: &mut State, driver: &mut dyn Driver, area
             });
         }
     };
-    if !plan_fits(&lines, area) {
-        state.too_small = Some(TooSmall {
-            needs: plan_rows(&lines, area.width),
-        });
+    if !plan_opens(&lines, area, state) {
         return Route::Stay(Screen::Table);
     }
-    state.too_small = None;
     // A warning is read before the plan is confirmed, never after (TUI-8).
     Route::Stay(if warnings.is_empty() {
         Screen::Confirm { lines }
@@ -2096,13 +2122,36 @@ fn install_reprobe(screen: &Screen, state: &mut State, answer: Option<Reprobed>)
     })
 }
 
+/// How many queued events one drain reads before it stops. A bound and not a `while`: a terminal that
+/// keeps reporting an event it cannot hand over must not hold the run for ever, and a queue deeper
+/// than this is already a flood.
+const DRAIN_LIMIT: usize = 64;
+
 /// Discard everything the terminal queued while the run was working: a key pressed then was aimed at a
 /// screen that no longer exists, so the first `Enter` after a re-probe reviews the rebuilt table and
-/// writes nothing (docs/spec/tui.md, TUI-15; ADR-0016). The two halves are arguments, so the discard is
-/// asserted without a terminal.
-fn drain_queued(mut pending: impl FnMut() -> bool, mut take: impl FnMut()) {
-    while pending() {
-        take();
+/// writes nothing (docs/spec/tui.md, TUI-15; ADR-0016). A resize is not such a key: it is the size the
+/// next frame is drawn at, so it updates the measured `area` instead of being dropped, or the plan
+/// would be measured against a terminal that is no longer there and open on a view that cannot draw it
+/// (TUI-14). A poll error ends the drain rather than passing as an empty queue, and a read error ends
+/// it because the next read would fail the same way; what a residue can still do after one is at worst
+/// press `Enter` on the rebuilt table, where `open_plan` only opens a plan and writes nothing. The
+/// three inputs are arguments, so all of this is asserted without a terminal.
+fn drain_queued(
+    mut pending: impl FnMut() -> io::Result<bool>,
+    mut take: impl FnMut() -> io::Result<Event>,
+    area: &mut Rect,
+) {
+    for _ in 0..DRAIN_LIMIT {
+        match pending() {
+            Ok(true) => {}
+            Ok(false) | Err(_) => break,
+        }
+        match take() {
+            // The one queued event that outlives the screen it was aimed at: the size.
+            Ok(Event::Resize(width, height)) => *area = Rect::new(0, 0, width, height),
+            Ok(_) => {}
+            Err(_) => break,
+        }
     }
 }
 
@@ -2184,11 +2233,14 @@ pub fn run(
                             driver.reprobe(&mut work)
                         };
                         drain_queued(
-                            || event::poll(std::time::Duration::ZERO).unwrap_or(false),
-                            || {
-                                let _ = event::read();
-                            },
+                            || event::poll(std::time::Duration::ZERO),
+                            event::read,
+                            &mut area,
                         );
+                        // The frame is drawn against a fixed viewport, so a size the drain measured
+                        // is the size the next draw is given — the same pair the `Resize` arm above
+                        // applies.
+                        session.terminal.resize(area).ok();
                         if let Some(next) = install_reprobe(&screen, &mut state, answer) {
                             owned = Some(next);
                         }
@@ -2222,19 +2274,21 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, Screen,
-        State, Token, Tone, TooSmall, WORDMARK, area_of, clip, counted_cut, drain_queued, draw,
-        draw_dialog, install_reprobe, key_bar_text, lag_cell, letter, live_frame, plan_fits,
+        CONFIRM_KEYS, Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView,
+        Model, NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route,
+        Screen, State, Token, Tone, TooSmall, WORDMARK, area_of, clip, counted_cut, drain_queued,
+        draw, draw_dialog, install_reprobe, key_bar_text, lag_cell, letter, live_frame, plan_fits,
         plan_rows, primary_and_alternatives, progress_bar, route, scheme_of, speed_bar, spin_of,
         split_stage, wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::KeyCode;
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::crossterm::terminal::WindowSize;
     use ratatui::layout::Rect;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
 
     /// The terminal the flow tests press their keys against: wide and tall enough for every dialog
     /// this module builds, so a test that is not about the too-small rule never trips over it.
@@ -4192,26 +4246,263 @@ mod tests {
         assert_eq!(state.cursor, cursor_before);
     }
 
+    /// A key press as the terminal reports it: the kind of event a drain throws away.
+    fn press(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    /// The `read` half of a drain over a queue the test owns: the next event, or the error a terminal
+    /// with nothing to hand over reports.
+    fn next_event(queue: &RefCell<VecDeque<Event>>) -> std::io::Result<Event> {
+        queue
+            .borrow_mut()
+            .pop_front()
+            .ok_or_else(|| std::io::Error::other("nothing queued"))
+    }
+
     /// Keys the terminal queued while the run worked are dropped: they were aimed at a screen that no
     /// longer exists, so no queued keystroke can confirm a plan nobody saw (TUI-15, ADR-0016).
     #[test]
     fn the_keys_queued_while_the_run_worked_are_dropped() {
         // Three keys arrived while the run was probing: the run takes all three and acts on none.
-        let queued = std::cell::Cell::new(3usize);
-        let taken = std::cell::Cell::new(0usize);
+        let queued = RefCell::new(VecDeque::from([
+            press(KeyCode::Char('a')),
+            press(KeyCode::Char('b')),
+            press(KeyCode::Char('c')),
+        ]));
+        let mut area = SCREEN;
         drain_queued(
-            || queued.get() > 0,
-            || {
-                queued.set(queued.get() - 1);
-                taken.set(taken.get() + 1);
-            },
+            || Ok(!queued.borrow().is_empty()),
+            || next_event(&queued),
+            &mut area,
         );
-        assert_eq!(taken.get(), 3, "a queued key survived the re-probe");
-        assert_eq!(queued.get(), 0);
+        assert!(
+            queued.borrow().is_empty(),
+            "a queued key survived the re-probe"
+        );
+        assert_eq!(area, SCREEN, "a key moved the measurement of the terminal");
         // An empty queue takes nothing, so the next key is the user's own and is not lost.
-        let after = std::cell::Cell::new(0usize);
-        drain_queued(|| false, || after.set(after.get() + 1));
+        let after = Cell::new(0usize);
+        drain_queued(
+            || Ok(false),
+            || {
+                after.set(after.get() + 1);
+                Ok(press(KeyCode::Char('x')))
+            },
+            &mut area,
+        );
         assert_eq!(after.get(), 0);
+    }
+
+    /// A terminal that keeps reporting an event it cannot hand over cannot hold the run in the drain:
+    /// the loop is bounded, so a flood ends at that bound instead of never.
+    #[test]
+    fn a_flood_of_queued_events_cannot_hold_the_drain_open() {
+        let taken = Cell::new(0usize);
+        let mut area = SCREEN;
+        drain_queued(
+            || Ok(true),
+            || {
+                taken.set(taken.get() + 1);
+                Ok(press(KeyCode::Char('a')))
+            },
+            &mut area,
+        );
+        assert_eq!(taken.get(), DRAIN_LIMIT, "the drain read past its bound");
+        assert_eq!(area, SCREEN);
+    }
+
+    /// A terminal that cannot answer ends the drain rather than being read as an empty queue: a poll
+    /// error reads nothing, and a read error is not retried — trying again would fail the same way and
+    /// is how a `while` over a wedged terminal never returns (TUI-15). What such a residue can still
+    /// do is one `Enter` on the rebuilt table, and `open_plan` only opens a plan.
+    #[test]
+    fn the_drain_stops_where_the_terminal_cannot_answer() {
+        let mut area = SCREEN;
+        let read = Cell::new(0usize);
+        drain_queued(
+            || Err(std::io::Error::other("poll failed")),
+            || {
+                read.set(read.get() + 1);
+                Ok(press(KeyCode::Char('a')))
+            },
+            &mut area,
+        );
+        assert_eq!(read.get(), 0, "a poll error was read past");
+
+        // `poll` keeps promising an event and `read` keeps failing: one attempt is all the run may
+        // spend, and the measurement stays where it was.
+        let reads = Cell::new(0usize);
+        drain_queued(
+            || Ok(true),
+            || {
+                reads.set(reads.get() + 1);
+                Err(std::io::Error::other("read failed"))
+            },
+            &mut area,
+        );
+        assert_eq!(reads.get(), 1, "the drain kept reading after an error");
+        assert_eq!(area, SCREEN);
+    }
+
+    /// A size the terminal queued while the run worked is not a stale measurement: the drain drops the
+    /// keys and keeps the resize, so the plan is measured against the terminal that is actually there
+    /// and does not open on a view that cannot draw it (docs/spec/tui.md, TUI-14, TUI-15).
+    #[test]
+    fn a_resize_queued_while_the_run_worked_is_honoured_before_the_plan_opens() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        driver.plan = tall_plan();
+        let mut area = SCREEN;
+        assert!(
+            plan_fits(&driver.plan, area),
+            "the fixture plan must fit the screen the run opened on"
+        );
+
+        // While the run worked the terminal was shrunk and `Enter` was pressed: the key was aimed at
+        // a screen that no longer exists, but the size is the one the next frame is drawn at.
+        let queued = RefCell::new(VecDeque::from([
+            Event::Resize(80, 12),
+            press(KeyCode::Enter),
+        ]));
+        drain_queued(
+            || Ok(!queued.borrow().is_empty()),
+            || next_event(&queued),
+            &mut area,
+        );
+        assert_eq!(
+            area,
+            Rect::new(0, 0, 80, 12),
+            "the queued resize was dropped"
+        );
+        assert!(
+            queued.borrow().is_empty(),
+            "the queued key survived the re-probe"
+        );
+
+        // The plan does not open against the size the run has just been told about, and the table
+        // says the two numbers for the terminal that is really there.
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            area,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("the plan opened on a terminal that was already smaller"),
+        }
+        let needs = plan_rows(&driver.plan, 80);
+        assert_eq!(state.too_small, Some(TooSmall { needs }));
+        let text = frame_text(80, 12, &Screen::Table, &model, &state);
+        assert!(
+            text.contains(&format!(
+                "the plan needs {needs} rows and the terminal has 12"
+            )),
+            "{text}"
+        );
+    }
+
+    /// The warning screen is not a second way into the confirmation: its `Enter` passes the same fit
+    /// rule the table's does, so a view below the line refuses it there too and no route reaches a
+    /// write on a view that cannot show the plan (docs/spec/tui.md, TUI-14).
+    #[test]
+    fn a_warning_below_the_fit_line_cannot_open_the_confirmation() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        driver.plan = tall_plan();
+        driver.warnings = vec![String::from("mirror.example is served over http")];
+        let screen = match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(screen @ Screen::Warnings { .. }) => screen,
+            _ => panic!("a plan with a warning must show it first"),
+        };
+        let lines = driver.plan.clone();
+
+        // The boundary is the plan's own row count: `plan_fits` asks `plan_rows <= area.height`, so
+        // that many rows is the shortest terminal that draws the dialog whole, and one row fewer is
+        // the tallest that cannot.
+        let needs = plan_rows(&lines, 80);
+        assert!(
+            needs > 2,
+            "the fixture plan must be tall enough to have a boundary below it"
+        );
+        let below = Rect::new(0, 0, 80, needs - 1);
+        assert!(
+            !plan_fits(&lines, below),
+            "the fixture must not fit {below:?}"
+        );
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            below,
+        ) {
+            Route::Stay(Screen::Warnings { .. }) => {}
+            _ => panic!("the warning screen opened a confirmation its view cannot draw"),
+        }
+        assert_eq!(driver.prepares, 1, "the refused `Enter` rebuilt the plan");
+        assert_eq!(
+            driver.commits, 0,
+            "a view too small to show the plan wrote it"
+        );
+        assert_eq!(state.too_small, Some(TooSmall { needs }));
+        // Its footer names the two numbers instead of a key that does nothing on that view.
+        let text = frame_text(80, needs - 1, &screen, &model, &state);
+        assert!(
+            text.contains(&format!("too small: needs {needs} rows, has {}", needs - 1)),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Enter continue"),
+            "a footer named a key that cannot act: {text}"
+        );
+
+        // One row more is the boundary itself: the same `Enter` continues to the confirmation, with the
+        // plan the warning was about and no second build.
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            Rect::new(0, 0, 80, needs),
+        ) {
+            Route::Stay(Screen::Confirm { lines: kept }) => assert_eq!(kept, lines),
+            _ => panic!("the confirmation must open where the plan fits"),
+        }
+        assert!(state.too_small.is_none(), "the notice outlived the plan");
+        assert_eq!(
+            driver.prepares, 1,
+            "reaching the confirmation rebuilt the plan"
+        );
     }
 
     /// A plan the terminal cannot draw whole never opens: the run stays on the table, says the two
