@@ -558,19 +558,22 @@ A merged slice is not a completed user inspection.
   the script can capture, build a second configuration, or read a capture back as the screen it drew. The rule that
   keeps every agent out of `AGENTS.md` is what puts this in a human's hands; no code depends on it and no requirement
   waits on it, because `TEST-11`'s build and captures are `scripts/tui-demo.sh`'s own. [SPEC: docs/spec/testing.md]
-- [ ] **D109 — PENDING.** The live screen prints its own escape sequence as text. `Sink::rewrite` and
+- [ ] **D109 — READY.** The live screen prints its own escape sequence as text. `Sink::rewrite` and
   `Reporter::rewrite` assign `escape::control_free(line)` (`src/tui.rs:673-676`, `:695-698`) because every line they
   hold was composed elsewhere, while the run hands them a line it composed itself with the spinner's colour in it:
   the accent is chosen at `main.rs:847` and the composed phase line is pinned by a test at `main.rs:9523`. The
   escaping boundary therefore turns the app's own SGR into the visible text `\x1b[38;2;233;84;32m` for as long as
   the working screen is up, and `spin_of` (`src/tui.rs:727`, called at `:596` and `:657`) reads that backslash
   instead of a Braille glyph, so the spinner TUI-13 promises never animates there.
-  Found by D16d's offline launch, which is what it is for: the final frame is clean, so no fixture text and no
-  assertion would have caught it (`/tmp/apt-scout-captures/c4db13e-dirty/wide.ansi`, one line after a drawn
-  frame). Closing it moves composition and not the boundary: the accent the screen draws the line with has to reach
-  it as a role, not woven into the text one boundary earlier. [SPEC: docs/spec/tui.md]
+  Found by D16d's offline launch, which is what it is for. It is not transient: the residue is on the final screen,
+  in the banner cells ratatui never re-learns, and every capture that shows the banner carries it:
+  `wide.txt` line 2 holds the `4;3`, `r` and `g` fragments of the sequence, `monochrome.txt` line 2 reads
+  `ap`-`cou` · `orkin` with a block glyph where each fragment landed. What missed it is the assertion set, not the
+  fixtures: #195's checks read the frame at fixed fields and none read the banner. Closing it moves composition and
+  not the boundary: the accent the screen draws the line with has to reach it as a role, not woven into the text one
+  boundary earlier, and the check that keeps it closed reads that banner cell. [SPEC: docs/spec/tui.md]
 - [ ] **D110 — PENDING.** `key_legend` keeps the capture keys as prose ("Enter, Enter, y, y, Enter") while
-  `$cases` holds them as escapes (`"Down" "\r\ryy\r"`), and nothing compares the two, so a changed sequence
+  `$cases` holds them as escapes (`\x1b[B\r\ryy\r`), and nothing compares the two, so a changed sequence
   leaves the manifest and the `--check` checklist describing a run the script no longer takes - the drift #197 fixed
   one representation deeper. Found by the review of #197, which took the sizes out of the copy but left the keys.
   Closing it renders the prose from the escapes through one token map, which changes what a reader of the manifest
@@ -587,7 +590,9 @@ A merged slice is not a completed user inspection.
   and the four-point checklist, `--smoke` runs the two non-TTY cases (`PASS --version: apt-scout 1.1.1`, `PASS --tui
   without a terminal exits 2 and names the terminal`), and the live container run printed the rewrite plan for the
   fixture sources. D16 is the visual inspection; nothing here claims visual acceptance.
-- [ ] **D16 — READY.** User visually inspects the finished laptop terminal UI.
+- [ ] **D16 — BLOCKED by D109.** User visually inspects the finished laptop terminal UI.
+  Blocked because the banner the frames open with is known-broken (`D109`): an inspection of a screen whose first
+  two lines carry escape residue is not an inspection of the finished UI.
   The run to inspect is `bash scripts/tui-demo.sh` on the laptop, and the captures in
   `/tmp/apt-scout-captures/<revision>/` beside it, each `<name>.txt` readable without a terminal.
   What is already known and is not a new defect: the AS cell and the panel's `ip:`/`as:` read `unknown` (the scene
