@@ -567,7 +567,7 @@ A merged slice is not a completed user inspection.
   instead of a Braille glyph, so the spinner TUI-13 promises never animates there.
   Found by D16d's offline launch, which is what it is for. It is not transient: the residue is on the final screen,
   in the banner cells ratatui never re-learns, and every capture that shows the banner carries it:
-  `wide.txt` line 2 holds the `4;3`, `r` and `g` fragments of the sequence, `monochrome.txt` line 2 reads
+  `wide.txt` lines 2 and 4 hold the `kin` and then the `4;3`, `r`, `g` fragments, `monochrome.txt` line 2 reads
   `ap`-`cou` · `orkin` with a block glyph where each fragment landed. What missed it is the assertion set, not the
   fixtures: #195's checks read the frame at fixed fields and none read the banner. Closing it moves composition and
   not the boundary: the accent the screen draws the line with has to reach it as a role, not woven into the text one
