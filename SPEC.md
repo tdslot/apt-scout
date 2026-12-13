@@ -147,7 +147,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `TEST-8` | `docs/spec/testing.md` | Man-page verification MUST check `man/apt-scout.1` formatting (for example with `mandoc -Tlint`) and MUST confirm `man apt-scout` renders in a disposable Ubuntu container. | planned |
 | `TEST-9` | `docs/spec/testing.md` | Every call site that rewrites a control character MUST be pinned by a test, and the count of those sites MUST be asserted by a test rather than stated in prose, so a new site fails the suite until it is either covered or recorded as carrying no text the run did not author. | implemented |
 | `TEST-10` | `docs/spec/testing.md` | A container case MUST prove that a control character in a mirror URL reaches the terminal as visible text: a `--cfg apt_scout_write_harness` build MUST serve a list whose URL carries one, print what the run says about it, and the case MUST fail on a raw control byte in that output. | implemented |
-| `TUI-1` | `docs/spec/tui.md` | The TUI MUST show a ranked mirror table (left/top), a detail panel for the highlighted mirror, and a footer with the active keys. | implemented |
+| `TUI-1` | `docs/spec/tui.md` | The TUI MUST show a ranked mirror table (left/top), a detail panel for the highlighted mirror, and a footer with the active keys. | partial: the panel drops its last lines at a small height and does not say how many |
 | `TUI-2` | `docs/spec/tui.md` | The table MUST carry these columns: checkbox, rank, host, country, scheme, latency, throughput, lag (updates), AS match, signature, `Recommended` badge. | partial: wide table shows scheme, AS number and verification; AS match is in the panel, not the AS cell |
 | `TUI-3` | `docs/spec/tui.md` | The detail panel MUST show the full URL, country, AS number and name, resolved IP, scheme, time to first byte, throughput, `Date` and lag for `-updates` (decides) and `-security` (informational), AS match, signature status of the `-updates` `InRelease`, mirror list source, status or rejection reason. | partial: long facts can be ellipsized without a way to read the full value |
 | `TUI-4` | `docs/spec/tui.md` | The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge. | implemented |
@@ -160,6 +160,8 @@ and `partial:` with what is missing where it implements only part of it.
 | `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | implemented |
 | `TUI-12` | `docs/spec/tui.md` | The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the only signal: every tinted row also carries the same fact in a word in the same frame, so a terminal without colour loses nothing. | implemented |
 | `TUI-13` | `docs/spec/tui.md` | A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines that have already settled, each with a mark that matches its colour. | implemented |
+| `TUI-14` | `docs/spec/tui.md` | A view too small to show the whole plan MUST NOT be able to confirm it. | planned |
+| `TUI-15` | `docs/spec/tui.md` | A re-probe MUST invalidate every plan built before it. | planned |
 
 A row that claims `implemented` is a claim about shipped code, and `ROADMAP.md`
 records the pull request, and the evidence behind each line is archived under `docs/history/`;

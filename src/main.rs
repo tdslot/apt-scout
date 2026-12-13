@@ -1259,12 +1259,17 @@ fn probing_line(done: usize, total: usize) -> String {
 /// only when standard error is a terminal (docs/spec/output.md). With no terminal there is no `Ticker` at
 /// all — nothing is started to draw a line — so a piped run takes the same code path and writes
 /// nothing: no line, no frame and no "still working" notice.
-struct Progress<S: Sink + Send + 'static> {
+struct Progress<S: Sink> {
     /// The run's sink, shared with the animation thread, so the summary the run writes and a frame the
     /// animation draws can never split one line between them.
     sink: Arc<Mutex<S>>,
-    /// The animation, when there is one. `None` is a piped run.
+    /// The animation, when there is one. `None` is a piped run, or a progress drawn on the calling
+    /// thread.
     ticker: Option<Ticker>,
+    /// Whether this progress draws through its sink on the calling thread instead of handing a thread
+    /// the lines: a screen that owns the terminal draws its own frames, and nothing else may draw on
+    /// that terminal (docs/spec/tui.md, TUI-15).
+    inline: bool,
     started: Instant,
     /// How many probes this run has finished. Pass 1 and the one widening of `docs/spec/pipeline.md` step 4 both count
     /// into it, because both probe the run's one candidate set: a count that restarted would show a
@@ -1286,6 +1291,24 @@ impl<S: Sink + Send + 'static> Progress<S> {
         Progress {
             sink,
             ticker,
+            inline: false,
+            started: Instant::now(),
+            probed: 0,
+            probing: false,
+        }
+    }
+}
+
+impl<S: Sink> Progress<S> {
+    /// A progress that draws through its sink on the calling thread: no animation thread, and every
+    /// phase, count and settled line handed straight to a screen that is already drawing. A TUI
+    /// re-probe uses this, because the terminal belongs to that screen's input loop
+    /// (docs/spec/tui.md, TUI-15).
+    fn inline(sink: S) -> Self {
+        Progress {
+            sink: Arc::new(Mutex::new(sink)),
+            ticker: None,
+            inline: true,
             started: Instant::now(),
             probed: 0,
             probing: false,
@@ -1296,20 +1319,36 @@ impl<S: Sink + Send + 'static> Progress<S> {
         self.ticker.is_some()
     }
 
+    /// Hand one line to whoever draws this progress: the animation thread when there is one, the sink
+    /// itself when the screen draws, and nobody when the run has no terminal.
+    fn draw(&self, line: &str, start_phase: bool) {
+        match &self.ticker {
+            Some(ticker) => {
+                if start_phase {
+                    ticker.phase(line.to_string());
+                } else {
+                    ticker.text(line.to_string());
+                }
+            }
+            None if self.inline => {
+                // A screen that draws its own frame has no clock to reset: a phase, a count and a
+                // settled line are all the one line it puts up (`docs/spec/tui.md`, TUI-13).
+                lock(&self.sink).rewrite(line);
+            }
+            None => {}
+        }
+    }
+
     /// Name the phase now — a person sees it the moment it starts, not on the next frame — and let the
     /// animation redraw it with each frame from then on. The frame's clock starts here, because it is
     /// a function of how long this phase has been active and of nothing earlier in the run.
     fn phase(&mut self, line: String) {
-        if let Some(ticker) = &self.ticker {
-            ticker.phase(line);
-        }
+        self.draw(&line, true);
     }
 
     /// The phase's line changes and the phase does not, so the frame keeps the age it has.
     fn show(&mut self, line: String) {
-        if let Some(ticker) = &self.ticker {
-            ticker.text(line);
-        }
+        self.draw(&line, false);
     }
 
     /// The four phases docs/spec/output.md names, in the order a run reaches them.
@@ -1365,7 +1404,7 @@ impl<S: Sink + Send + 'static> Progress<S> {
     /// the summary or the report's first line, and the line becomes the one summary that stays
     /// (docs/spec/output.md).
     fn finish(&mut self, usable: usize, rejected: usize) {
-        if !self.enabled() {
+        if !self.enabled() && !self.inline {
             return;
         }
         self.halt();
@@ -1385,7 +1424,7 @@ const PROBE_POLL: Duration = Duration::from_millis(50);
 /// already done, which is not "the candidates probed so far" (docs/spec/output.md). Polling the probes
 /// gives the animation a new count as each one lands, and the results still come back in candidate
 /// order, so nothing downstream depends on which probe answered first.
-fn await_probes<T, S: Sink + Send + 'static>(
+fn await_probes<T, S: Sink>(
     handles: Vec<thread::JoinHandle<T>>,
     progress: &mut Progress<S>,
 ) -> Vec<thread::Result<T>> {
@@ -1421,7 +1460,7 @@ fn await_probes<T, S: Sink + Send + 'static>(
 /// in candidate order. Both passes use this, so the one widening probes exactly as pass 1 does. A
 /// probe thread that crashed is reported as a rejection instead of becoming a silent gap: `probe`
 /// has no panic path of its own, so a crash is a bug and the run says so.
-fn probe_candidates<S: Sink + Send + 'static>(
+fn probe_candidates<S: Sink>(
     candidates: &[mirrors::Mirror],
     codename: &str,
     arch: &str,
@@ -1452,6 +1491,88 @@ fn probe_candidates<S: Sink + Send + 'static>(
         }
     }
     batch
+}
+
+/// One probe pass's answers, turned into everything the run reads from them: the ranking, each
+/// mirror's detail facts, the refusals, and the write baseline. The first pass and a TUI re-probe both
+/// come through here, so `r` cannot rank, refuse or baseline a mirror differently from the pass that
+/// filled the table (docs/spec/tui.md, TUI-15).
+struct Assembled {
+    ranked: Vec<fresh::Probed>,
+    details: std::collections::HashMap<String, Detail>,
+    rejected: Vec<Rejected>,
+    /// The freshness baseline a write may trust, built from **this** pass's verified dates: nothing
+    /// measured before a re-probe may authorize one (SPEC: Freshness trust boundary).
+    trusted_baseline: Option<verify::VerifiedDate>,
+}
+
+fn assemble(
+    results: ProbeBatch,
+    mut rejected: Vec<Rejected>,
+    reference: Option<&probe::Reference>,
+    mirror_asn: &std::collections::HashMap<String, ResolvedAs>,
+    server_asn: Option<&str>,
+) -> Assembled {
+    // The read-only ranking baseline (`docs/spec/pipeline.md` step 8): the canonical archive; when it was
+    // unreachable, the newest candidate date, verified or not, because ranking must work without
+    // `gpgv`. Read over the union, so a widened mirror is not called stale against pass 1's date.
+    let baseline = ranking_baseline(reference, &results);
+    // Write baseline (SPEC: Freshness trust boundary, ruling 5): verified values only, so a write
+    // fails closed when nothing verified. The writer holds the selected mirror's proof against it.
+    let trusted_baseline = write_baseline(
+        reference,
+        results
+            .iter()
+            .filter_map(|(_, answer)| answer.as_ref().ok())
+            .filter_map(|outcome| outcome.verified_updates)
+            .collect(),
+    );
+    let reference_security = reference.and_then(|r| r.security);
+    let mut probed: Vec<fresh::Probed> = Vec::new();
+    let mut details: std::collections::HashMap<String, Detail> = std::collections::HashMap::new();
+    for (m, r) in results {
+        match r {
+            Ok(o) => {
+                let lag = fresh::lag(baseline, o.updates_date);
+                details.insert(o.url.clone(), detail_of(reference_security, &m.country, &o));
+                if fresh::is_stale(lag) {
+                    rejected.push(Rejected {
+                        host: m.url.trim_end_matches('/').to_string(),
+                        kind: Reject::Stale(lag),
+                        why: format!(
+                            "stale: {} h behind the freshest date; the limit is {} h",
+                            lag / 3600,
+                            fresh::MAX_LAG_SECS / 3600
+                        ),
+                    });
+                } else {
+                    probed.push(fresh::Probed {
+                        url: o.url,
+                        updates_date: o.updates_date,
+                        verified_updates: o.verified_updates,
+                        lag_secs: lag,
+                        throughput_bps: o.throughput_bps,
+                        latency_ms: o.latency_ms,
+                        same_as: server_asn.is_some()
+                            && mirror_asn.get(as_key(&m.url)).map(|a| a.asn.as_str()) == server_asn,
+                        signature: o.updates_signature,
+                    });
+                }
+            }
+            Err(e) => rejected.push(Rejected {
+                host: m.url.trim_end_matches('/').to_string(),
+                kind: rejection(&e),
+                why: e.to_string(),
+            }),
+        }
+    }
+    rejected.sort_by(|a, b| a.host.cmp(&b.host));
+    Assembled {
+        ranked: fresh::rank(probed),
+        details,
+        rejected,
+        trusted_baseline,
+    }
 }
 
 /// Where the country in the header came from, and whether it constrains anything. Under `--any` the
@@ -1765,6 +1886,9 @@ fn tui_rejected(rejected: &[Rejected]) -> Vec<tui::RejectedRow> {
 /// comes from the list and is escaped here.
 fn tui_entry(index: usize, row: &Row, detail: Option<&Detail>) -> tui::Entry {
     tui::Entry {
+        // The row's own URL, unescaped: a check names the mirror itself, so it survives a re-probe
+        // and can never be handed to the writer as another mirror's index (TUI-15, ADR-0016).
+        url: row.url.to_string(),
         host: host_of(row.url),
         country: detail.map_or_else(
             || String::from("unknown"),
@@ -1784,20 +1908,78 @@ fn tui_entry(index: usize, row: &Row, detail: Option<&Detail>) -> tui::Entry {
 struct TuiDriver<'a> {
     root: bool,
     sudo: String,
-    ranked: &'a [fresh::Probed],
+    /// The ranked set the screen shows, owned because a re-probe replaces it, and the set the chosen
+    /// rows are resolved from: an index from the screen always names a mirror of the ranking the screen
+    /// is showing (docs/spec/tui.md, TUI-15).
+    ranked: Vec<fresh::Probed>,
     /// The apt root this run was handed, so the seam builds against the same tree the CLI would.
     apt_dir: &'a Path,
     inventory: &'a sources::Inventory,
     roots: &'a [sources::MirrorRoot],
     platform: plan::Platform,
     /// The country the mirror list gave each candidate, and the country this run is for: what the
-    /// warnings are about, read here because the TUI shows facts and decides nothing (TUI-8).
-    countries: &'a std::collections::HashMap<String, Detail>,
+    /// warnings are about, read here because the TUI shows facts and decides nothing (TUI-8). Owned
+    /// with `ranked`, for the same reason.
+    countries: std::collections::HashMap<String, Detail>,
+    /// The refusals the rebuilt table shows after the ranked rows (TUI-4), owned with `ranked`.
+    rejected: Vec<Rejected>,
     run_country: Option<&'a str>,
-    baseline: Option<&'a verify::VerifiedDate>,
+    /// The write baseline, rebuilt by a re-probe so no write uses a proof measured before it.
+    baseline: Option<verify::VerifiedDate>,
     /// The plan `prepare` built. `commit` writes this and takes no arguments, so a key cannot
     /// supply bytes.
     pending: Option<plan::Plan>,
+    /// What `r` probes again, and the reference it ranks against: the run's own candidate set, the
+    /// same probe and the same canonical archive (docs/spec/tui.md, TUI-15).
+    reference: Option<&'a probe::Reference>,
+    candidates: Vec<mirrors::Mirror>,
+    codename: String,
+    arch: String,
+    /// The AS answer the run already has: a lookup is not a probe measurement and nothing a re-probe
+    /// decides reads it, so `r` does not ask Team Cymru again.
+    mirror_asn: std::collections::HashMap<String, ResolvedAs>,
+    server_asn: Option<String>,
+    /// The row limit and the verbose flag the table was built with, so a rebuilt table is the same
+    /// table (docs/spec/cli.md, `--top`).
+    top: usize,
+    verbose: bool,
+}
+
+impl TuiDriver<'_> {
+    /// The screen's model for the ranking this driver holds now: the one thing a re-probe and the
+    /// first pass both build, so a rebuilt table cannot be laid out differently from the first one.
+    fn screen(&self) -> tui::Reprobed {
+        let rows = table_rows(
+            &self.ranked,
+            &self.countries,
+            &self.mirror_asn,
+            self.server_asn.as_deref(),
+            self.top,
+            self.verbose,
+        );
+        let entries: Vec<tui::Entry> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| tui_entry(index, row, self.countries.get(row.url)))
+            .collect();
+        let facts: Vec<DetailFacts> = rows
+            .iter()
+            .map(|row| {
+                tui_facts(
+                    row,
+                    self.countries.get(row.url),
+                    &self.mirror_asn,
+                    self.server_asn.as_deref(),
+                )
+            })
+            .collect();
+        let rejected = tui_rejected(&self.rejected);
+        tui::Reprobed {
+            entries,
+            facts,
+            rejected,
+        }
+    }
 }
 
 impl tui::Driver for TuiDriver<'_> {
@@ -1878,7 +2060,7 @@ impl tui::Driver for TuiDriver<'_> {
                 };
             }
         };
-        match apply::apply(plan, self.baseline, now) {
+        match apply::apply(plan, self.baseline.as_ref(), now) {
             Ok(outcome) => {
                 let mut lines = vec![format!(
                     "backup: {}/{}",
@@ -1908,6 +2090,68 @@ impl tui::Driver for TuiDriver<'_> {
 
     fn sudo_line(&self) -> String {
         self.sudo.clone()
+    }
+
+    /// `r`: the same probe over the run's own candidate set, and then the same assembly the first pass
+    /// ran, so the table, the ranking, the recommendation and the panel are rebuilt from the new
+    /// result before any key acts on them. Every plan built before it is dropped, and the write
+    /// baseline is this pass's (docs/spec/tui.md, TUI-15).
+    fn reprobe(&mut self, work: &mut dyn tui::Reporter) -> Option<tui::Reprobed> {
+        if self.candidates.is_empty() {
+            return None;
+        }
+        let mut rejected: Vec<Rejected> = Vec::new();
+        let answer = {
+            // The screen draws the work on the calling thread, so nothing else touches its terminal,
+            // and the phases and counts are the run's own (TUI-13).
+            let mut progress = Progress::inline(TuiWork { work });
+            let results = probe_candidates(
+                &self.candidates,
+                &self.codename,
+                &self.arch,
+                &mut progress,
+                &mut rejected,
+            );
+            progress.ranked();
+            let assembled = assemble(
+                results,
+                rejected,
+                self.reference,
+                &self.mirror_asn,
+                self.server_asn.as_deref(),
+            );
+            progress.finish(assembled.ranked.len(), assembled.rejected.len());
+            assembled
+        };
+        self.ranked = answer.ranked;
+        self.countries = answer.details;
+        self.rejected = answer.rejected;
+        self.baseline = answer.trusted_baseline;
+        // No plan may survive a re-probe: the screen has not shown the new one, and nothing measured
+        // before this pass may authorize a write (docs/spec/tui.md, TUI-15).
+        self.pending = None;
+        Some(self.screen())
+    }
+}
+
+/// The re-probe's progress, drawn by the TUI's own screen instead of a thread's line: the same sink
+/// interface the first probe writes through, so both report the same phases and the same counts
+/// (docs/spec/tui.md, TUI-13 and TUI-15).
+struct TuiWork<'a> {
+    work: &'a mut dyn tui::Reporter,
+}
+
+impl Sink for TuiWork<'_> {
+    fn rewrite(&mut self, line: &str) {
+        self.work.rewrite(line);
+    }
+
+    fn clear(&mut self) {
+        self.work.clear();
+    }
+
+    fn settle(&mut self, line: &str) {
+        self.work.settle(line);
     }
 }
 /// The process exit for a TUI session.
@@ -2752,17 +2996,6 @@ fn run() -> Result<u8, (u8, String)> {
     // Read-only ranking baseline (`docs/spec/pipeline.md` step 8): the canonical archive; when it was unreachable, the
     // newest candidate date, verified or not, because ranking must work without `gpgv`. Read over the
     // union, so a widened mirror is not called stale against pass 1's newest date.
-    let baseline = ranking_baseline(reference.as_ref(), &results);
-    // Write baseline (SPEC: Freshness trust boundary, ruling 5): verified values only, so a write
-    // fails closed when nothing verified. The writer holds the selected mirror's proof against it.
-    let trusted_baseline = write_baseline(
-        reference.as_ref(),
-        results
-            .iter()
-            .filter_map(|(_, r)| r.as_ref().ok())
-            .filter_map(|o| o.verified_updates)
-            .collect(),
-    );
     // AS of each candidate (`docs/spec/pipeline.md` step 5): informational, never a reason to
     // fail; skipped with --no-geo.
     // A failed lookup is kept as the reason the table has no AS column, instead of a silent `unknown`.
@@ -2792,49 +3025,26 @@ fn run() -> Result<u8, (u8, String)> {
             args.verbose,
         )
     };
-    let mut probed: Vec<fresh::Probed> = Vec::new();
-    let mut details: std::collections::HashMap<String, Detail> = std::collections::HashMap::new();
-    let reference_security = reference.as_ref().and_then(|r| r.security);
-    for (m, r) in results {
-        match r {
-            Ok(o) => {
-                let lag = fresh::lag(baseline, o.updates_date);
-                details.insert(o.url.clone(), detail_of(reference_security, &m.country, &o));
-                if fresh::is_stale(lag) {
-                    rejected.push(Rejected {
-                        host: m.url.trim_end_matches('/').to_string(),
-                        kind: Reject::Stale(lag),
-                        why: format!(
-                            "stale: {} h behind the freshest date; the limit is {} h",
-                            lag / 3600,
-                            fresh::MAX_LAG_SECS / 3600
-                        ),
-                    });
-                } else {
-                    probed.push(fresh::Probed {
-                        url: o.url,
-                        updates_date: o.updates_date,
-                        verified_updates: o.verified_updates,
-                        lag_secs: lag,
-                        throughput_bps: o.throughput_bps,
-                        latency_ms: o.latency_ms,
-                        same_as: server_asn.is_some()
-                            && mirror_asn.get(as_key(&m.url)).map(|a| &a.asn)
-                                == server_asn.as_ref(),
-                        signature: o.updates_signature,
-                    });
-                }
-            }
-            Err(e) => rejected.push(Rejected {
-                host: m.url.trim_end_matches('/').to_string(),
-                kind: rejection(&e),
-                why: e.to_string(),
-            }),
-        }
-    }
-    rejected.sort_by(|a, b| a.host.cmp(&b.host));
+    // What a TUI run's `r` probes again: this run's own candidate set, in the order it probed them,
+    // with whatever the one widening added, and nothing else (docs/spec/tui.md, TUI-15).
+    let reprobe_set: Vec<mirrors::Mirror> = if args.tui {
+        results.iter().map(|(mirror, _)| mirror.clone()).collect()
+    } else {
+        Vec::new()
+    };
     progress.ranked();
-    let ranked = fresh::rank(probed);
+    let Assembled {
+        ranked,
+        details,
+        rejected,
+        trusted_baseline,
+    } = assemble(
+        results,
+        rejected,
+        reference.as_ref(),
+        &mirror_asn,
+        server_asn.as_deref(),
+    );
     let rows = table_rows(
         &ranked,
         &details,
@@ -2888,18 +3098,29 @@ fn run() -> Result<u8, (u8, String)> {
             rejected: &refused,
             root,
         };
+        // The driver owns what a re-probe replaces — the ranking, the facts, the refusals and the
+        // write baseline — and remembers the candidate set it probes again (TUI-15).
         let mut driver = TuiDriver {
             root,
             sudo: sudo_command(&args),
-            ranked: &ranked,
+            ranked,
             apt_dir: Path::new(apply::APT_DIR),
             inventory: &apt_sources,
             roots: &roots,
             platform,
-            countries: &details,
+            countries: details,
+            rejected,
             run_country: Some(country_label),
-            baseline: trusted_baseline.as_ref(),
+            baseline: trusted_baseline,
             pending: None,
+            reference: reference.as_ref(),
+            candidates: reprobe_set,
+            codename: codename.clone(),
+            arch: arch.clone(),
+            mirror_asn,
+            server_asn,
+            top: args.top,
+            verbose: args.verbose,
         };
         // The TUI returns the exit code its last screen carried: 0 after a write or a plain result,
         // 3 for a non-root confirmation, the plain run's own code for a refused plan.
@@ -5076,6 +5297,50 @@ mod tests {
     /// A known instant every probe answer in these tests is dated around, so a lag is arithmetic
     /// rather than a real clock.
     const NOW: i64 = 1_760_000_000;
+
+    /// The panel's `(same as server)` fact is true only for the run's own autonomous system, and an
+    /// unknown server AS matches nothing: `assemble` fills it, and the first probe and a re-probe both
+    /// come through there (docs/spec/tui.md, TUI-3; ADR-0016).
+    #[test]
+    fn the_same_as_fact_is_true_only_for_the_runs_own_autonomous_system() {
+        fn batch(urls: &[&str]) -> ProbeBatch {
+            urls.iter()
+                .map(|url| (candidate("Lithuania", url, None), Ok(answer_at(url, NOW))))
+                .collect()
+        }
+        let urls = ["https://one.example/ubuntu/", "https://two.example/ubuntu/"];
+        let mut asn: std::collections::HashMap<String, ResolvedAs> =
+            std::collections::HashMap::new();
+        for (url, number) in [(urls[0], "12929"), (urls[1], "64500")] {
+            asn.insert(
+                as_key(url).to_string(),
+                ResolvedAs {
+                    ip: std::net::Ipv4Addr::new(192, 0, 2, 7).into(),
+                    asn: number.to_string(),
+                    name: None,
+                },
+            );
+        }
+
+        let assembled = assemble(batch(&urls), Vec::new(), None, &asn, Some("12929"));
+        let same = |url: &str| {
+            assembled
+                .ranked
+                .iter()
+                .find(|probed| probed.url == url)
+                .expect("every probed mirror is ranked")
+                .same_as
+        };
+        assert!(same(urls[0]), "the run's own AS is not marked as its own");
+        assert!(!same(urls[1]), "another AS was marked as the run's own");
+
+        // With no server AS the fact is never true: nothing is "the same as" an unknown.
+        let unknown = assemble(batch(&urls), Vec::new(), None, &asn, None);
+        assert!(
+            unknown.ranked.iter().all(|probed| !probed.same_as),
+            "an unknown server AS matched a mirror"
+        );
+    }
 
     /// A probe answer a test can hold: the fields the widening, the note and the report read.
     fn answer_at(url: &str, updates_date: i64) -> probe::Outcome {
@@ -7710,8 +7975,9 @@ mod tests {
         let mut driver = TuiDriver {
             root: false,
             sudo: String::from("sudo apt-scout --tui"),
-            ranked: &ranked,
-            countries: &std::collections::HashMap::new(),
+            ranked,
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
             run_country: None,
             apt_dir: &apt.0,
             inventory: &inventory,
@@ -7719,6 +7985,16 @@ mod tests {
             platform: plan::Platform::Ubuntu,
             baseline: None,
             pending: None,
+            // The tests below are about `prepare` and `commit`, not about a re-probe: a driver with no
+            // candidates answers `r` with `None` and leaves the table as it was.
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
         };
         match driver.prepare(&[0]) {
             tui::Prepared::Plan { lines, .. } => assert_eq!(lines, expected),
@@ -7750,8 +8026,9 @@ mod tests {
         let mut nobody = TuiDriver {
             root: false,
             sudo: String::from("sudo apt-scout --tui"),
-            ranked: &[],
-            countries: &std::collections::HashMap::new(),
+            ranked: Vec::new(),
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
             run_country: None,
             apt_dir: std::path::Path::new(apply::APT_DIR),
             inventory: &inventory,
@@ -7759,6 +8036,16 @@ mod tests {
             platform: plan::Platform::Ubuntu,
             baseline: None,
             pending: None,
+            // The tests below are about `prepare` and `commit`, not about a re-probe: a driver with no
+            // candidates answers `r` with `None` and leaves the table as it was.
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
         };
         match nobody.commit() {
             tui::Committed::NotRoot { line } => assert_eq!(line, "sudo apt-scout --tui"),
@@ -7820,8 +8107,9 @@ mod tests {
         let mut driver = TuiDriver {
             root: false,
             sudo: String::from("sudo apt-scout --tui"),
-            ranked: &ranked,
-            countries: &countries,
+            ranked,
+            countries,
+            rejected: Vec::new(),
             run_country: Some("Lithuania"),
             apt_dir: &apt.0,
             inventory: &inventory,
@@ -7829,6 +8117,16 @@ mod tests {
             platform: plan::Platform::Ubuntu,
             baseline: None,
             pending: None,
+            // The tests below are about `prepare` and `commit`, not about a re-probe: a driver with no
+            // candidates answers `r` with `None` and leaves the table as it was.
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
         };
         match driver.prepare(&[0]) {
             tui::Prepared::Plan { warnings, .. } => {
@@ -7848,8 +8146,9 @@ mod tests {
         let mut driver = TuiDriver {
             root: true,
             sudo: String::from("sudo apt-scout --tui"),
-            ranked: &[],
-            countries: &std::collections::HashMap::new(),
+            ranked: Vec::new(),
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
             run_country: None,
             apt_dir: std::path::Path::new(apply::APT_DIR),
             inventory: &inventory,
@@ -7857,6 +8156,16 @@ mod tests {
             platform: plan::Platform::Ubuntu,
             baseline: None,
             pending: None,
+            // The tests below are about `prepare` and `commit`, not about a re-probe: a driver with no
+            // candidates answers `r` with `None` and leaves the table as it was.
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
         };
         match driver.prepare(&[]) {
             tui::Prepared::Refused { lines, .. } => {
@@ -8886,6 +9195,51 @@ mod tests {
         assert!(sink.lines.is_empty(), "{:?}", sink.lines);
         assert_eq!(sink.clears, 0);
         assert!(sink.settled.is_empty(), "{:?}", sink.settled);
+    }
+
+    /// A re-probe reports through the screen that owns the terminal: the inline progress starts no
+    /// animation thread and hands every phase, count and settled line to its sink on the calling
+    /// thread, in the same words the first probe uses (docs/spec/tui.md, TUI-15 and TUI-13).
+    #[test]
+    fn an_inline_progress_draws_through_its_sink_and_starts_no_thread() {
+        let mut progress = Progress::inline(RecordingSink::default());
+        assert!(
+            progress.ticker.is_none(),
+            "a re-probe must not draw the terminal from a second thread"
+        );
+        progress.load();
+        progress.probe(0, 2);
+        progress.probe(1, 2);
+        progress.probe(2, 2);
+        progress.ranked();
+        progress.finish(1, 1);
+        let sink = lock(&progress.sink);
+        assert_eq!(
+            sink.lines,
+            [
+                "loading the mirror list",
+                "probing 2 mirrors\u{2026} 0/2",
+                "probing 2 mirrors\u{2026} 1/2",
+                "probing 2 mirrors\u{2026} 2/2",
+                "ranking",
+            ],
+            "a re-probe shows the first probe's lines"
+        );
+        assert_eq!(sink.settled.len(), 1, "{:?}", sink.settled);
+        assert!(
+            sink.settled[0].starts_with("done \u{2014} 1 usable, 1 rejected in"),
+            "{:?}",
+            sink.settled
+        );
+        // A phase and a count each replace the one line, and only the summary stays as its own line:
+        // nothing erases the terminal the screen is drawing on.
+        let (last, drawn) = sink.events.split_last().expect("the summary");
+        assert_eq!(last, &format!("settle:{}", sink.settled[0]));
+        assert!(
+            drawn.iter().all(|event| event.starts_with("rewrite:")),
+            "an inline progress cleared the terminal mid-run: {:?}",
+            sink.events
+        );
     }
 
     /// At a terminal the run names each phase it is in and how far probing got, and it ends with the one

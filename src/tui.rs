@@ -30,6 +30,10 @@ use crate::fresh;
 
 /// One mirror as the TUI shows it: a copy of what ranking produced, not a second source of truth.
 pub struct Entry {
+    /// The mirror's own URL: what a check names, and what the row a plan passes to the writer is
+    /// resolved from. It survives a re-probe that reorders the table; a display string does not,
+    /// because `control_free` is not injective (docs/spec/tui.md, TUI-15; ADR-0016).
+    pub url: String,
     pub host: String,
     pub country: String,
     pub latency_ms: u64,
@@ -50,10 +54,8 @@ const HEADERS: [&str; 11] = [
 const COMPACT_HEADERS: [&str; 8] = [
     "", "#", "HOST", "LATENCY", "MB/s", "BEHIND", "VERIFIED", "REC",
 ];
-/// The keys the table has. It no longer claims the run changes nothing: since the confirmation landed, a
-/// root run writes the plan the dialog shows (docs/spec/tui.md, TUI-7 and TUI-10).
-const FOOTER: &str = "q/Esc quit · ↑↓ move · ←/→ pocket · Space check · Enter review the plan";
-
+/// The keys the frame offers, per focused section: [`key_bar_text`] builds them and the footer names
+/// nothing else (docs/spec/tui.md, TUI-1 and TUI-6).
 fn lag_cell(secs: i64) -> String {
     if secs < 0 {
         return "ahead".to_string();
@@ -78,6 +80,14 @@ fn throughput_cell(bps: u64) -> String {
         return String::from("?");
     }
     format!("{:.1} MB/s", bps as f64 / 1_000_000.0)
+}
+
+/// A re-probe's answer, owned by the run because it outlives the call that produced it: the table,
+/// the ranking and the panel are rebuilt from it before any key acts on them (TUI-15).
+pub struct Reprobed {
+    pub entries: Vec<Entry>,
+    pub facts: Vec<DetailFacts>,
+    pub rejected: Vec<RejectedRow>,
 }
 
 /// A mirror the probe refused: no rank, no measurements, and the reason it is missing.
@@ -105,6 +115,42 @@ impl Model<'_> {
     fn len(&self) -> usize {
         self.entries.len() + self.rejected.len()
     }
+
+    /// The identity of the mirror at `row`, or `None` when that row is not a ranked mirror.
+    fn id_of(&self, row: usize) -> Option<MirrorId> {
+        let entry = self.entries.get(row)?;
+        let nth = self.entries[..row]
+            .iter()
+            .filter(|other| other.url == entry.url)
+            .count();
+        Some(MirrorId {
+            url: entry.url.clone(),
+            nth,
+        })
+    }
+
+    /// The row this model gives that identity, or `None` when it no longer ranks that mirror.
+    fn row_of(&self, id: &MirrorId) -> Option<usize> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.url == id.url)
+            .nth(id.nth)
+            .map(|(row, _)| row)
+    }
+}
+
+/// What one check names: the mirror's own identity, never its row in the table.
+///
+/// The URL is the identity TUI-15 and ADR-0016 name — the host and the archive path — so a check
+/// follows its mirror through a re-probe instead of staying on an index another mirror can inherit.
+/// `nth` is the tiebreak for the degenerate case of two ranked rows carrying the same URL: the run
+/// dedupes candidates by URL and never produces it, but a screen that assumed it away could tick one
+/// row and prepare another, so neither can move onto the other's check.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct MirrorId {
+    url: String,
+    nth: usize,
 }
 
 /// What a keystroke asks the run to do.
@@ -122,6 +168,22 @@ pub trait Driver {
     fn root(&self) -> bool;
     /// The line a refused non-root run prints, so the copy runs the same mode.
     fn sudo_line(&self) -> String;
+    /// Probe the run's own candidate set again with the same probe, drawing the work on `work`, and
+    /// hand back what the screen rebuilds from. `None` when the run has nothing left to probe, which
+    /// leaves the table as it was (docs/spec/tui.md, TUI-15).
+    fn reprobe(&mut self, work: &mut dyn Reporter) -> Option<Reprobed>;
+}
+
+/// The progress of a re-probe, drawn by the screen that owns the terminal: the same phases and the
+/// same counts the first probe reported, because it is the same run doing the same work
+/// (docs/spec/tui.md, TUI-13 and TUI-15).
+pub trait Reporter {
+    /// Rewrite the live line in place.
+    fn rewrite(&mut self, line: &str);
+    /// Erase the live line before a line that needs one of its own.
+    fn clear(&mut self);
+    /// Write the line that ends the progress and stays.
+    fn settle(&mut self, line: &str);
 }
 
 /// The plan a confirmation would write, as the lines that describe it, or why there is none.
@@ -155,12 +217,18 @@ pub enum Committed {
 #[derive(Clone)]
 pub enum Screen {
     Table,
+    /// The key map TUI-6 states, and nothing the map does not name (TUI-6).
+    Help,
     /// Extra steps appear only when one is needed (docs/spec/tui.md, TUI-8).
     Warnings {
         lines: Vec<String>,
         warnings: Vec<String>,
     },
     Confirm {
+        lines: Vec<String>,
+    },
+    /// A quit that would drop a changed selection asks first (docs/spec/tui.md, TUI-6).
+    Quit {
         lines: Vec<String>,
     },
     Result {
@@ -181,14 +249,51 @@ pub enum Pocket {
     Security,
 }
 
+/// Which section the keys act on. `Tab` and `Shift+Tab` cycle it, the focused section's title carries
+/// the mark, and the footer names its keys (docs/spec/tui.md, TUI-6 and TUI-12).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Focus {
+    #[default]
+    Table,
+    Detail,
+    /// The action strip: the two things a key can still do here, `Enter review` and `Esc quit`.
+    Buttons,
+}
+
+impl Focus {
+    /// The next section, or the previous one for `Shift+Tab`.
+    fn cycle(self, back: bool) -> Self {
+        const ORDER: [Focus; 3] = [Focus::Table, Focus::Detail, Focus::Buttons];
+        let at = ORDER.iter().position(|focus| *focus == self).unwrap_or(0);
+        let step = if back {
+            (at + ORDER.len() - 1) % ORDER.len()
+        } else {
+            (at + 1) % ORDER.len()
+        };
+        ORDER[step]
+    }
+}
+
+/// A plan the terminal could not draw whole: the rows it needs. The rows the terminal has are read
+/// where the frame is drawn, so growing the terminal re-lays the notice out with no state to keep in
+/// step (docs/spec/tui.md, TUI-14).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TooSmall {
+    pub needs: u16,
+}
+
 pub struct State {
     pub cursor: Option<usize>,
     /// The pocket the inspector shows; `Left` and `Right` switch it and nothing else moves.
     pub pocket: Pocket,
-    /// The checked rows by **index**, never by a display string: `control_free` is not injective,
-    /// so a lookup by escaped URL could tick one row and prepare another (security audit of
-    /// PR #162). The entries are fixed when the model is built, so an index is stable for the run.
-    pub checked: BTreeSet<usize>,
+    /// The section the keys act on (docs/spec/tui.md, TUI-6).
+    pub focus: Focus,
+    /// The checked mirrors by **identity**, never by row: a re-probe rebuilds the table, and an index
+    /// from before it would tick one mirror and prepare another (docs/spec/tui.md, TUI-15;
+    /// ADR-0016). The identity is the mirror's URL, so a check follows its mirror.
+    pub checked: BTreeSet<MirrorId>,
+    /// The plan that was too tall to open, while it is still too tall (TUI-14).
+    pub too_small: Option<TooSmall>,
 }
 
 impl State {
@@ -198,13 +303,16 @@ impl State {
         let mut checked = BTreeSet::new();
         if let Some(first) = model.entries.first()
             && first.recommended
+            && let Some(id) = model.id_of(0)
         {
-            checked.insert(0);
+            checked.insert(id);
         }
         Self {
             cursor,
             pocket: Pocket::Updates,
+            focus: Focus::Table,
             checked,
+            too_small: None,
         }
     }
 
@@ -213,8 +321,10 @@ impl State {
         self.cursor.filter(|row| *row < model.entries.len())
     }
 
-    fn is_checked(&self, _model: &Model<'_>, row: usize) -> bool {
-        self.checked.contains(&row)
+    fn is_checked(&self, model: &Model<'_>, row: usize) -> bool {
+        model
+            .id_of(row)
+            .is_some_and(|id| self.checked.contains(&id))
     }
 
     /// `Space` on a refused row changes nothing: TUI-4 says such a row is not checkable.
@@ -222,9 +332,27 @@ impl State {
         let Some(row) = self.accepted(model) else {
             return;
         };
-        if !self.checked.remove(&row) {
-            self.checked.insert(row);
+        let Some(id) = model.id_of(row) else {
+            return;
+        };
+        if !self.checked.remove(&id) {
+            self.checked.insert(id);
         }
+    }
+
+    /// Whether the checked set differs from the one this model starts with: TUI-6 asks before a quit
+    /// that would drop a selection the user made, and an untouched table leaves at once.
+    fn selection_changed(&self, model: &Model<'_>) -> bool {
+        self.checked != State::new(model).checked
+    }
+
+    /// Take the model a re-probe built. The cursor goes back to the first row, because the ranking it
+    /// pointed into is gone; a check survives only where the new result still ranks that mirror, and
+    /// nothing else inherits it (docs/spec/tui.md, TUI-15; ADR-0016).
+    fn rebuild(&mut self, next: &Model<'_>) {
+        self.cursor = if next.len() == 0 { None } else { Some(0) };
+        self.checked.retain(|id| next.row_of(id).is_some());
+        self.too_small = None;
     }
 
     fn move_by(&mut self, model: &Model<'_>, delta: isize) {
@@ -484,6 +612,78 @@ impl Drop for Live {
         // The last frame hid the cursor before this ran, so it is shown here. The screen is not
         // swapped back because it was never swapped away, and no raw mode was set.
         let _ = self.terminal.show_cursor();
+    }
+}
+
+/// The screen a re-probe draws its work on: the same frame the first probe drew, handed the same
+/// phase lines, so `r` reports exactly the work the run reports when it starts
+/// (docs/spec/tui.md, TUI-13 and TUI-15). It draws on the terminal the input loop owns, on the
+/// calling thread, because a second thread must never touch that terminal.
+pub struct Working<'a> {
+    terminal: &'a mut Terminal<CrosstermBackend<Stdout>>,
+    palette: Palette,
+    line: String,
+    notes: Vec<String>,
+    started: std::time::Instant,
+}
+
+impl<'a> Working<'a> {
+    /// Take the terminal for the length of one re-probe, and put the working frame up before the
+    /// first candidate is asked for anything.
+    fn start(terminal: &'a mut Terminal<CrosstermBackend<Stdout>>, palette: Palette) -> Self {
+        let mut work = Self {
+            terminal,
+            palette,
+            line: String::from("re-probing\u{2026}"),
+            notes: Vec::new(),
+            started: std::time::Instant::now(),
+        };
+        let _ = work.draw();
+        work
+    }
+
+    fn draw(&mut self) -> io::Result<()> {
+        let (stage, done, total) = split_stage(&self.line);
+        let elapsed = self.started.elapsed().as_secs();
+        let palette = self.palette;
+        let notes = &self.notes;
+        self.terminal.draw(|f| {
+            live_frame(
+                f,
+                &LiveView {
+                    palette,
+                    spin: spin_of(&self.line),
+                    stage: &stage,
+                    done,
+                    total,
+                    notes: notes.as_slice(),
+                    elapsed,
+                },
+            );
+        })?;
+        self.terminal.show_cursor()?;
+        Ok(())
+    }
+}
+
+impl Reporter for Working<'_> {
+    /// The same escaping boundary the live screen holds: every line was composed from a mirror's own
+    /// answer, and this screen only draws it (decision 0008).
+    fn rewrite(&mut self, line: &str) {
+        self.line = escape::control_free(line);
+        let _ = self.draw();
+    }
+
+    fn clear(&mut self) {
+        let _ = self.draw();
+    }
+
+    fn settle(&mut self, line: &str) {
+        self.notes.push(escape::control_free(line));
+        if self.notes.len() > 8 {
+            self.notes.remove(0);
+        }
+        let _ = self.draw();
     }
 }
 
@@ -913,6 +1113,14 @@ pub fn draw(
 ) {
     match screen {
         Screen::Table => draw_frame(frame, model, state, list_source, palette),
+        Screen::Help => draw_dialog(
+            frame,
+            " Help ",
+            &help_lines(),
+            HELP_KEYS,
+            Tone::Plain,
+            palette,
+        ),
         Screen::Warnings { warnings, .. } => draw_dialog(
             frame,
             " Before you confirm ",
@@ -921,14 +1129,35 @@ pub fn draw(
             Tone::Warn,
             palette,
         ),
-        Screen::Confirm { lines } => draw_dialog(
-            frame,
-            " Apply changes? ",
-            lines,
-            CONFIRM_KEYS,
-            Tone::Plan,
-            palette,
-        ),
+        Screen::Confirm { lines } => {
+            // A confirmation is a decision screen, so it opens only where it can be read whole; the
+            // key footer says the two numbers instead of offering `Enter` (docs/spec/tui.md,
+            // TUI-14; ADR-0016).
+            let area = frame.area();
+            if plan_fits(lines, area) {
+                draw_dialog(
+                    frame,
+                    " Apply changes? ",
+                    lines,
+                    CONFIRM_KEYS,
+                    Tone::Plan,
+                    palette,
+                );
+            } else {
+                let footer = too_small_footer(plan_rows(lines, area.width), area.height);
+                draw_dialog(
+                    frame,
+                    " Apply changes? ",
+                    lines,
+                    &footer,
+                    Tone::Plan,
+                    palette,
+                );
+            }
+        }
+        Screen::Quit { lines } => {
+            draw_dialog(frame, " Quit? ", lines, QUIT_KEYS, Tone::Plain, palette)
+        }
         Screen::Result { lines, .. } => {
             draw_dialog(frame, " Result ", lines, RESULT_KEYS, Tone::Plan, palette)
         }
@@ -941,15 +1170,105 @@ pub fn draw(
 enum Tone {
     Warn,
     Plan,
+    /// A screen that states facts and decides nothing, such as the key map and the quit question.
+    Plain,
 }
 
 /// The dialog footer: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
 const CONFIRM_KEYS: &str = "Enter write  ·  Esc back";
 const RESULT_KEYS: &str = "Enter quit";
 const WARNINGS_KEYS: &str = "Enter continue  ·  Esc back";
+const QUIT_KEYS: &str = "Enter quit  ·  Esc back";
+const HELP_KEYS: &str = "Esc/? close  ·  Ctrl-C quit";
 
-/// A dialog: a bordered box of already-composed lines, cut with an ellipsis rather than clipped, and
-/// a footer naming the keys that work on this screen.
+/// The key map TUI-6 states, and nothing the map does not name: the help changes nothing — no
+/// cursor, no check, no plan — and Insert and Delete are shown where the map puts them, with the
+/// milestone that brings them (docs/spec/tui.md, TUI-6).
+fn help_lines() -> Vec<String> {
+    [
+        "Up / Down        move in the focused section",
+        "Left / Right     switch the -updates / -security pocket",
+        "Tab / Shift+Tab  focus: mirror table, detail panel, buttons",
+        "Space            check the mirror under the cursor",
+        "Enter            confirm the current step or dialog",
+        "Esc              close a dialog, or quit (asks after a change)",
+        "r                re-probe the same candidates",
+        "?                this help",
+        "Insert           add a mirror URL (last milestone)",
+        "Delete           remove the highlighted entry (last milestone)",
+        "Ctrl-C           restore the terminal and leave",
+    ]
+    .iter()
+    .map(|line| (*line).to_string())
+    .collect()
+}
+
+/// The quit question: what would be lost, and nothing else. A quit writes nothing whatever the
+/// answer, so the question is about the selection and not about a file (docs/spec/tui.md, TUI-6).
+fn quit_lines(model: &Model<'_>, state: &State) -> Vec<String> {
+    let (primary, alternatives) = primary_and_alternatives(model, state);
+    let checked = match primary.and_then(|row| model.entries.get(row)) {
+        Some(entry) => format!(
+            "checked: {} and {} alternative{}",
+            host_cell(entry),
+            alternatives.len(),
+            if alternatives.len() == 1 { "" } else { "s" }
+        ),
+        None => String::from("checked: none"),
+    };
+    vec![
+        String::from("the selection changed; nothing has been written"),
+        checked,
+        String::from("Enter quits, Esc keeps the selection"),
+    ]
+}
+
+/// The footer a confirmation carries when the terminal cannot draw it whole: the two numbers and the
+/// one key that still works (docs/spec/tui.md, TUI-14).
+fn too_small_footer(needs: u16, has: u16) -> String {
+    format!("too small: needs {needs} rows, has {has} · Esc back")
+}
+
+/// One dialog line as the rows it takes: broken at a space where there is one, and mid-word only
+/// when a single word is wider than the row, so no decision screen ever ends a line in an ellipsis.
+/// The measure and the drawing both go through this function, so the rows counted are the rows drawn
+/// (docs/spec/tui.md, TUI-14).
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut rest = text.to_string();
+    while rest.chars().count() > width {
+        let head: String = rest.chars().take(width).collect();
+        // A byte offset in `head` is one in `rest`: `head` is a character prefix of it.
+        let split = match head.rfind(' ') {
+            Some(space) if space > 0 => space,
+            _ => head.len(),
+        };
+        out.push(rest[..split].to_string());
+        rest = rest[split..].trim_start_matches(' ').to_string();
+    }
+    out.push(rest);
+    out
+}
+
+/// How many rows a dialog needs for these lines at this width: every plan line wrapped, the frame's
+/// two border rows and the one row of its key footer (docs/spec/tui.md, TUI-14).
+fn plan_rows(lines: &[String], width: u16) -> u16 {
+    let inner = usize::from(width.saturating_sub(2)).max(1);
+    let body: usize = lines.iter().map(|line| wrapped(line, inner).len()).sum();
+    u16::try_from(body.saturating_add(3)).unwrap_or(u16::MAX)
+}
+
+/// Whether the terminal can draw every line of this plan, wrapped, with the dialog's frame and its
+/// footer: the question TUI-14 makes the confirmation open on.
+fn plan_fits(lines: &[String], area: Rect) -> bool {
+    plan_rows(lines, area.width) <= area.height
+}
+
+/// A dialog: a bordered box of already-composed lines that wraps rather than cuts them, and a footer
+/// naming the keys that work on this screen.
 fn draw_dialog(
     frame: &mut Frame,
     title: &str,
@@ -959,11 +1278,16 @@ fn draw_dialog(
     palette: Palette,
 ) {
     let area = frame.area();
-    let inner = usize::from(area.width.saturating_sub(2));
-    let body: Vec<Line> = lines
-        .iter()
-        .map(|line| Line::styled(clip(line, inner), dialog_style(line, tone, palette)))
-        .collect();
+    let inner = usize::from(area.width.saturating_sub(2)).max(1);
+    let mut body: Vec<Line> = Vec::new();
+    for line in lines {
+        // The style is the source line's, so a wrapped continuation keeps the colour of the line it
+        // continues: a `+` line stays green over both rows (TUI-12).
+        let style = dialog_style(line, tone, palette);
+        for row in wrapped(line, inner) {
+            body.push(Line::styled(row, style));
+        }
+    }
     let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
     frame.render_widget(
         Paragraph::new(body).block(
@@ -983,6 +1307,7 @@ fn draw_dialog(
 /// and red, and every other line keeps the terminal's own colour.
 fn dialog_style(line: &str, tone: Tone, palette: Palette) -> Style {
     match tone {
+        Tone::Plain => Style::new(),
         Tone::Warn => palette.warn(),
         Tone::Plan => {
             if line.starts_with('+') {
@@ -1047,20 +1372,38 @@ fn draw_frame(
         Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
         areas[1],
     );
-    frame.render_widget(Paragraph::new(section_line(model, palette)), areas[2]);
+    frame.render_widget(
+        Paragraph::new(section_line(model, palette, state.focus == Focus::Table)),
+        areas[2],
+    );
     draw_table(frame, model, state, list_source, palette, areas[3]);
     frame.render_widget(
         Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
         areas[4],
     );
-    frame.render_widget(
-        Paragraph::new(summary_line(model, state, palette)),
-        areas[5],
-    );
+    // A plan that was too tall to open says so on the summary line, and the key bar stops naming
+    // `Enter` while it does: the two numbers are read from the frame, so a resize updates them
+    // without a second keystroke (docs/spec/tui.md, TUI-14).
+    let too_small = state.too_small.filter(|plan| plan.needs > area.height);
+    let summary = match too_small {
+        Some(too_small) => too_small_line(too_small, area.height, palette),
+        None => summary_line(model, state, palette),
+    };
+    frame.render_widget(Paragraph::new(summary), areas[5]);
     if roomy {
         frame.render_widget(Paragraph::new(caution_line(model, palette)), areas[6]);
     }
-    frame.render_widget(Paragraph::new(key_bar(palette)), areas[7]);
+    frame.render_widget(
+        Paragraph::new(key_bar(state.focus, too_small.is_none(), palette)),
+        areas[7],
+    );
+}
+
+/// The two cells in front of the focused section's title. It is always two cells, so focusing with
+/// `Tab` moves no text, and it is a mark rather than a colour, so a terminal without colour still says
+/// where the keys act (docs/spec/tui.md, TUI-12; DESIGN.md, the glyph alphabet).
+fn focus_mark(focused: bool) -> &'static str {
+    if focused { "\u{25b8} " } else { "  " }
 }
 
 /// A full-width rule of one cell, in the rule token.
@@ -1096,8 +1439,9 @@ fn identity_lines(model: &Model<'_>, palette: Palette, roomy: bool) -> Vec<Line<
 /// The section the screen is in, and how many mirrors each group holds.
 /// The section the screen is in, and how many mirrors each group holds: the counts come from the
 /// model, so the header cannot claim a number the table does not hold.
-fn section_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
+fn section_line(model: &Model<'_>, palette: Palette, focused: bool) -> Line<'static> {
     Line::from(vec![
+        Span::styled(focus_mark(focused), palette.paint(Token::Orange)),
         Span::styled("01", palette.paint(Token::Orange)),
         Span::styled(" / ", palette.quiet()),
         Span::styled(
@@ -1117,12 +1461,11 @@ fn section_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
 
 /// What is selected: the primary mirror, and how many alternatives are checked with it.
 fn summary_line(model: &Model<'_>, state: &State, palette: Palette) -> Line<'static> {
-    let checked: Vec<usize> = state.checked.iter().copied().collect();
-    let primary = checked
-        .first()
-        .and_then(|index| model.entries.get(*index))
+    let (primary, alternatives) = primary_and_alternatives(model, state);
+    let primary = primary
+        .and_then(|row| model.entries.get(row))
         .map(|entry| entry.host.clone());
-    let alternatives = checked.len().saturating_sub(1);
+    let alternatives = alternatives.len();
     match primary {
         Some(host) => Line::from(vec![
             Span::styled("PRIMARY  ", palette.quiet()),
@@ -1136,6 +1479,18 @@ fn summary_line(model: &Model<'_>, state: &State, palette: Palette) -> Line<'sta
     }
 }
 
+/// The one line that says why the confirmation did not open, in the words TUI-14 gives it
+/// (`the plan needs N rows and the terminal has M`).
+fn too_small_line(too_small: TooSmall, has: u16, palette: Palette) -> Line<'static> {
+    Line::from(Span::styled(
+        format!(
+            "the plan needs {} rows and the terminal has {has}",
+            too_small.needs
+        ),
+        palette.warn(),
+    ))
+}
+
 /// The line that says what this screen cannot do, in the words of the requirement it serves.
 fn caution_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
     let text = if model.root {
@@ -1147,8 +1502,10 @@ fn caution_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
 }
 
 /// The key bar: mint on the canvas, the one inverted band on the screen, so the keys are the last thing
-/// the eye lands on and never in the way (DESIGN.md, hierarchy).
-fn key_bar(palette: Palette) -> Line<'static> {
+/// the eye lands on and never in the way (DESIGN.md, hierarchy). It names the focused section's keys
+/// and the ones that work everywhere, so a key that does nothing here is never advertised
+/// (docs/spec/tui.md, TUI-6 and TUI-12).
+fn key_bar(focus: Focus, allow_enter: bool, palette: Palette) -> Line<'static> {
     let style = Style::new()
         .bg(Token::Mint.colour(Depth::Ansi16).unwrap_or(Color::Green))
         .fg(Color::Black);
@@ -1157,7 +1514,48 @@ fn key_bar(palette: Palette) -> Line<'static> {
     } else {
         style
     };
-    Line::from(Span::styled(format!(" {} ", FOOTER), style))
+    let text = format!(
+        " {}{} ",
+        focus_mark(focus == Focus::Buttons),
+        key_bar_text(focus, allow_enter)
+    );
+    Line::from(Span::styled(text, style))
+}
+
+/// The keys one footer names: the focused section's own, then the ones every section has. `allow_enter`
+/// is false while the plan the terminal cannot draw is still waiting, because no key bar may name
+/// `Enter` then (docs/spec/tui.md, TUI-14). Every item is short enough that the longest footer fits an
+/// eighty-column bar whole, so no key ever falls off the end of the line that lists it.
+fn key_bar_text(focus: Focus, allow_enter: bool) -> String {
+    let mut keys: Vec<&str> = Vec::new();
+    match focus {
+        Focus::Table => {
+            keys.push("q/Esc quit");
+            keys.push("\u{2191}\u{2193} move");
+            keys.push("Space check");
+            if allow_enter {
+                keys.push("Enter plan");
+            }
+        }
+        Focus::Detail => {
+            keys.push("\u{2191}\u{2193} move");
+            keys.push("\u{2190}/\u{2192} pocket");
+            keys.push("Space check");
+            if allow_enter {
+                keys.push("Enter plan");
+            }
+        }
+        Focus::Buttons => {
+            if allow_enter {
+                keys.push("Enter plan");
+            }
+            keys.push("Esc quit");
+        }
+    }
+    keys.push("Tab");
+    keys.push("r probe");
+    keys.push("? help");
+    keys.join(" \u{b7} ")
 }
 
 fn draw_table(
@@ -1182,7 +1580,15 @@ fn draw_table(
     // The panel takes the rows its facts need, and never more than leaves three rows of table: TUI-1
     // makes "a narrow terminal hides nothing" a MUST, so a truncation at a small size is the
     // terminal's and not the panel's (docs/spec/tui.md, TUI-1; DESIGN.md, density).
-    let panel_height = (lines.len() as u16 + 2).min(area.height.saturating_sub(3));
+    let panel_room = if inspector_beside {
+        area.height
+    } else {
+        area.height.saturating_sub(3)
+    };
+    // A cut fact list is counted: the last line the panel draws says how many it kept back, and the
+    // `… N more` mark never stands in for a fact that was clipped on its own line (TUI-1).
+    let lines = counted_cut(lines, usize::from(panel_room.saturating_sub(2)));
+    let panel_height = (lines.len() as u16 + 2).min(panel_room);
     // A wide terminal puts the inspector beside the table, where the demo puts it; a narrow one keeps
     // the panel underneath (DESIGN.md, geometry).
     let areas = if inspector_beside {
@@ -1233,9 +1639,31 @@ fn draw_table(
     frame.render_stateful_widget(table, areas[0], &mut table_state);
     let body: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(
-        Paragraph::new(body).block(Block::bordered().title(panel_title(state.pocket, palette))),
+        Paragraph::new(body).block(Block::bordered().title(panel_title(
+            state.pocket,
+            state.focus == Focus::Detail,
+            palette,
+        ))),
         areas[1],
     );
+}
+
+/// The lines a panel can draw, with the ones it cannot counted on its last drawn line: `… N more`,
+/// where `N` is how many lines were kept back. A cut at a line boundary and a fact clipped in place
+/// are two different marks, and neither ever stands in for the other (docs/spec/tui.md, TUI-1;
+/// DESIGN.md, density).
+fn counted_cut(lines: Vec<String>, inner: usize) -> Vec<String> {
+    if lines.len() <= inner {
+        return lines;
+    }
+    if inner == 0 {
+        return Vec::new();
+    }
+    let keep = inner - 1;
+    let left_out = lines.len() - keep;
+    let mut out: Vec<String> = lines.into_iter().take(keep).collect();
+    out.push(format!("\u{2026} {left_out} more"));
+    out
 }
 
 /// The inspector's width when it sits beside the table; under it the panel takes the screen's width.
@@ -1247,7 +1675,7 @@ const INSPECTOR_WIDTH: u16 = 47;
 /// here because a title costs no content row, and drawn as a fact it pushed `redirects to`, `status` and
 /// `selected:` off the bottom at 80x24 (review of #180, TUI-1). `Ice` is the active pocket's role
 /// (DESIGN.md, geometry).
-fn panel_title(pocket: Pocket, palette: Palette) -> Line<'static> {
+fn panel_title(pocket: Pocket, focused: bool, palette: Palette) -> Line<'static> {
     let (middle, active) = match pocket {
         Pocket::Updates => (" ", "[ -updates ]"),
         Pocket::Security => ("   -updates   ", "[ -security ]"),
@@ -1257,7 +1685,8 @@ fn panel_title(pocket: Pocket, palette: Palette) -> Line<'static> {
         Pocket::Security => " ",
     };
     Line::from(vec![
-        Span::styled(" Detail ", palette.accent()),
+        Span::styled(focus_mark(focused), palette.accent()),
+        Span::styled("Detail ", palette.accent()),
         Span::styled(middle, palette.quiet()),
         Span::styled(active, palette.ice()),
         Span::styled(tail, palette.quiet()),
@@ -1395,6 +1824,9 @@ fn area_of(size: WindowSize) -> Rect {
 /// terminal unusable.
 struct Session {
     terminal: Terminal<CrosstermBackend<Stdout>>,
+    /// The cells the terminal has, as it had them when the session opened: the input loop keeps it
+    /// up to date on a resize so a key is measured against the view it is pressed against.
+    area: Rect,
     /// Restoring twice is harmless, but doing it once is the contract: an explicit call
     /// and drop must not both talk to the terminal.
     restored: bool,
@@ -1418,6 +1850,7 @@ impl Session {
         match Terminal::with_options(CrosstermBackend::new(stdout), options) {
             Ok(terminal) => Ok(Self {
                 terminal,
+                area,
                 restored: false,
             }),
             Err(error) => {
@@ -1447,11 +1880,14 @@ impl Drop for Session {
 enum Route {
     Stay(Screen),
     Quit,
+    /// `r`: probe the run's own candidates again and rebuild from the answer (docs/spec/tui.md, TUI-15).
+    Reprobe,
 }
 
 /// One key on one screen, as a pure state transition. Separate from [`run`] so the flow is testable
 /// without a terminal: the keys, the driver's answers and the screen that follows are a unit that
-/// needs no TTY (docs/spec/tui.md, TUI-7).
+/// needs no TTY (docs/spec/tui.md, TUI-7). `area` is the terminal the keys are pressed against, which
+/// is what decides whether a plan can be drawn whole (TUI-14).
 fn route(
     screen: &Screen,
     key: KeyCode,
@@ -1459,10 +1895,21 @@ fn route(
     model: &Model<'_>,
     state: &mut State,
     driver: &mut dyn Driver,
+    area: Rect,
 ) -> Route {
     match screen {
         Screen::Table => match key {
-            KeyCode::Char('q') | KeyCode::Esc => Route::Quit,
+            // A quit after a changed selection asks first; an untouched table leaves at once
+            // (docs/spec/tui.md, TUI-6).
+            KeyCode::Char('q') | KeyCode::Esc => {
+                if state.selection_changed(model) {
+                    Route::Stay(Screen::Quit {
+                        lines: quit_lines(model, state),
+                    })
+                } else {
+                    Route::Quit
+                }
+            }
             KeyCode::Char('c') if ctrl => Route::Quit,
             KeyCode::Down | KeyCode::Char('j') => {
                 state.move_by(model, 1);
@@ -1485,27 +1932,26 @@ fn route(
                 };
                 Route::Stay(Screen::Table)
             }
-            KeyCode::Enter => {
-                let (primary, alternatives) = primary_and_alternatives(model, state);
-                let mut chosen: Vec<usize> = Vec::new();
-                if let Some(primary) = primary {
-                    chosen.push(primary);
-                    chosen.extend(alternatives);
-                }
-                Route::Stay(match driver.prepare(&chosen) {
-                    Prepared::Plan { lines, warnings } if warnings.is_empty() => {
-                        Screen::Confirm { lines }
-                    }
-                    // A warning is read before the plan is confirmed, never after (TUI-8).
-                    Prepared::Plan { lines, warnings } => Screen::Warnings { lines, warnings },
-                    Prepared::Refused { lines, exit } => Screen::Result {
-                        lines,
-                        exit,
-                        landed: false,
-                    },
-                })
+            KeyCode::Tab => {
+                state.focus = state.focus.cycle(false);
+                Route::Stay(Screen::Table)
             }
+            KeyCode::BackTab => {
+                state.focus = state.focus.cycle(true);
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Char('?') => Route::Stay(Screen::Help),
+            KeyCode::Char('r') => Route::Reprobe,
+            KeyCode::Enter => open_plan(model, state, driver, area),
             _ => Route::Stay(Screen::Table),
+        },
+        // The help changes nothing: no cursor, no check, no plan. It closes on `Esc` or `?`, the two
+        // keys its footer names, and `r`, `Space` and `Enter` do nothing here (docs/spec/tui.md,
+        // TUI-6).
+        Screen::Help => match key {
+            KeyCode::Esc | KeyCode::Char('?') => Route::Stay(Screen::Table),
+            KeyCode::Char('c') if ctrl => Route::Quit,
+            _ => Route::Stay(Screen::Help),
         },
         // The dialog accepts no toggle: nothing the plan describes can change under it, so the plan
         // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7).
@@ -1517,7 +1963,11 @@ fn route(
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
-        Screen::Confirm { .. } => match key {
+        Screen::Confirm { lines } => match key {
+            // A view too small to show the whole plan cannot confirm it: the footer says why and the
+            // key does nothing. Growing the terminal back restores this same plan with no second
+            // build (docs/spec/tui.md, TUI-14; ADR-0016).
+            KeyCode::Enter if !plan_fits(lines, area) => Route::Stay(screen.clone()),
             KeyCode::Enter => {
                 let committed = if driver.root() {
                     driver.commit()
@@ -1543,12 +1993,53 @@ fn route(
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
+        Screen::Quit { .. } => match key {
+            KeyCode::Enter => Route::Quit,
+            KeyCode::Esc => Route::Stay(Screen::Table),
+            KeyCode::Char('c') if ctrl => Route::Quit,
+            _ => Route::Stay(screen.clone()),
+        },
         Screen::Result { .. } => match key {
             KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => Route::Quit,
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
     }
+}
+
+/// `Enter` on the table: build the plan, and open the confirmation only where the terminal can draw
+/// every line of it. Below that the run stays on the table and says the two numbers, and no key bar
+/// names `Enter` until one of them changes (docs/spec/tui.md, TUI-14; ADR-0016).
+fn open_plan(model: &Model<'_>, state: &mut State, driver: &mut dyn Driver, area: Rect) -> Route {
+    let (primary, alternatives) = primary_and_alternatives(model, state);
+    let mut chosen: Vec<usize> = Vec::new();
+    if let Some(primary) = primary {
+        chosen.push(primary);
+        chosen.extend(alternatives);
+    }
+    let (lines, warnings) = match driver.prepare(&chosen) {
+        Prepared::Plan { lines, warnings } => (lines, warnings),
+        Prepared::Refused { lines, exit } => {
+            return Route::Stay(Screen::Result {
+                lines,
+                exit,
+                landed: false,
+            });
+        }
+    };
+    if !plan_fits(&lines, area) {
+        state.too_small = Some(TooSmall {
+            needs: plan_rows(&lines, area.width),
+        });
+        return Route::Stay(Screen::Table);
+    }
+    state.too_small = None;
+    // A warning is read before the plan is confirmed, never after (TUI-8).
+    Route::Stay(if warnings.is_empty() {
+        Screen::Confirm { lines }
+    } else {
+        Screen::Warnings { lines, warnings }
+    })
 }
 
 /// How a TUI session ended.
@@ -1561,6 +2052,58 @@ pub struct Ended {
     pub error: Option<io::Error>,
     /// A write landed before the terminal failed, if it failed at all.
     pub landed: bool,
+}
+
+/// The model a re-probe replaced, owned by the run because it outlives the call that produced it.
+struct Owned {
+    entries: Vec<Entry>,
+    facts: Vec<DetailFacts>,
+    rejected: Vec<RejectedRow>,
+}
+
+impl Owned {
+    fn view(&self, root: bool) -> Model<'_> {
+        Model {
+            entries: &self.entries,
+            facts: &self.facts,
+            rejected: &self.rejected,
+            root,
+        }
+    }
+}
+
+/// What a re-probe's answer does to the run, as one transition so both halves of TUI-15 are asserted:
+/// a result that arrives after the run has left the table is discarded rather than merged, and one
+/// that arrives on the table replaces the model and keeps only the checks the new result still holds.
+fn install_reprobe(screen: &Screen, state: &mut State, answer: Option<Reprobed>) -> Option<Owned> {
+    if !matches!(screen, Screen::Table) {
+        return None;
+    }
+    let answer = answer?;
+    // The root flag decides what `Enter` may do, never what an identity is: any value reads the same
+    // rows through the same rule.
+    let next = Model {
+        entries: &answer.entries,
+        facts: &answer.facts,
+        rejected: &answer.rejected,
+        root: false,
+    };
+    state.rebuild(&next);
+    Some(Owned {
+        entries: answer.entries,
+        facts: answer.facts,
+        rejected: answer.rejected,
+    })
+}
+
+/// Discard everything the terminal queued while the run was working: a key pressed then was aimed at a
+/// screen that no longer exists, so the first `Enter` after a re-probe reviews the rebuilt table and
+/// writes nothing (docs/spec/tui.md, TUI-15; ADR-0016). The two halves are arguments, so the discard is
+/// asserted without a terminal.
+fn drain_queued(mut pending: impl FnMut() -> bool, mut take: impl FnMut()) {
+    while pending() {
+        take();
+    }
 }
 
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
@@ -1588,15 +2131,28 @@ pub fn run(
         let _ = execute!(io::stdout(), ratatui::crossterm::cursor::Show);
         hooks(info);
     }));
+    let mut area = session.area;
     let mut state = State::new(model);
     let mut screen = Screen::Table;
+    let mut owned: Option<Owned> = None;
     let mut exit = 0;
     let mut landed = false;
     let mut error: Option<io::Error> = None;
     loop {
+        // What the frame draws: the run's first model, or the one a re-probe replaced it with
+        // (docs/spec/tui.md, TUI-15).
+        let view = match &owned {
+            Some(owned) => owned.view(model.root),
+            None => Model {
+                entries: model.entries,
+                facts: model.facts,
+                rejected: model.rejected,
+                root: model.root,
+            },
+        };
         if let Err(draw_error) = session
             .terminal
-            .draw(|frame| draw(frame, model, &state, &screen, list_source, palette))
+            .draw(|frame| draw(frame, &view, &state, &screen, list_source, palette))
         {
             error = Some(draw_error);
             break;
@@ -1604,7 +2160,7 @@ pub fn run(
         let quit = match event::read() {
             Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                match route(&screen, key.code, ctrl, model, &mut state, driver) {
+                match route(&screen, key.code, ctrl, &view, &mut state, driver, area) {
                     Route::Stay(next) => {
                         if let Screen::Result {
                             exit: code,
@@ -1619,10 +2175,30 @@ pub fn run(
                         false
                     }
                     Route::Quit => true,
+                    Route::Reprobe => {
+                        let answer = {
+                            // The screen that owns the terminal draws the re-probe's work, so it
+                            // reports the same phases and counts the first probe did (TUI-13,
+                            // TUI-15).
+                            let mut work = Working::start(&mut session.terminal, palette);
+                            driver.reprobe(&mut work)
+                        };
+                        drain_queued(
+                            || event::poll(std::time::Duration::ZERO).unwrap_or(false),
+                            || {
+                                let _ = event::read();
+                            },
+                        );
+                        if let Some(next) = install_reprobe(&screen, &mut state, answer) {
+                            owned = Some(next);
+                        }
+                        false
+                    }
                 }
             }
             Ok(Event::Resize(width, height)) => {
-                session.terminal.resize(Rect::new(0, 0, width, height)).ok();
+                area = Rect::new(0, 0, width, height);
+                session.terminal.resize(area).ok();
                 false
             }
             Ok(_) => false,
@@ -1646,21 +2222,33 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Route, Screen, State, Token, Tone,
-        WORDMARK, area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame,
-        primary_and_alternatives, progress_bar, route, scheme_of, speed_bar, spin_of, split_stage,
-        wordmark_lines,
+        CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView, Model,
+        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, Screen,
+        State, Token, Tone, TooSmall, WORDMARK, area_of, clip, counted_cut, drain_queued, draw,
+        draw_dialog, install_reprobe, key_bar_text, lag_cell, letter, live_frame, plan_fits,
+        plan_rows, primary_and_alternatives, progress_bar, route, scheme_of, speed_bar, spin_of,
+        split_stage, wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyCode;
     use ratatui::crossterm::terminal::WindowSize;
+    use ratatui::layout::Rect;
+
+    /// The terminal the flow tests press their keys against: wide and tall enough for every dialog
+    /// this module builds, so a test that is not about the too-small rule never trips over it.
+    const SCREEN: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+    };
 
     fn entries() -> Vec<Entry> {
         vec![
             Entry {
+                url: String::from("http://mirror.example/ubuntu/"),
                 host: String::from("mirror.example"),
                 country: String::from("LT"),
                 latency_ms: 21,
@@ -1670,6 +2258,7 @@ mod tests {
                 recommended: true,
             },
             Entry {
+                url: String::from("https://slow.example/ubuntu/"),
                 host: String::from("slow.example"),
                 country: String::from("DE"),
                 latency_ms: 88,
@@ -2008,14 +2597,19 @@ mod tests {
     struct FakeDriver {
         root: bool,
         prepared_with: Vec<usize>,
+        prepares: usize,
         commits: usize,
         plan: Vec<String>,
         warnings: Vec<String>,
+        /// What `r` answers, and how many times the run asked for one.
+        reprobed: Option<Reprobed>,
+        reprobes: usize,
     }
 
     impl Driver for FakeDriver {
         fn prepare(&mut self, chosen: &[usize]) -> Prepared {
             self.prepared_with = chosen.to_vec();
+            self.prepares += 1;
             Prepared::Plan {
                 lines: self.plan.clone(),
                 warnings: self.warnings.clone(),
@@ -2036,17 +2630,29 @@ mod tests {
         fn sudo_line(&self) -> String {
             String::from("sudo apt-scout --tui")
         }
+
+        fn reprobe(&mut self, work: &mut dyn Reporter) -> Option<Reprobed> {
+            self.reprobes += 1;
+            // The screen a re-probe draws its work on is the one thing this fake can exercise: the
+            // phases it is handed are the first probe's, and a settled line stays (TUI-13).
+            work.rewrite("probing 2 mirrors\u{2026} 1/2");
+            work.settle("done \u{2014} 1 usable, 1 rejected in 0.2 s");
+            self.reprobed.take()
+        }
     }
 
     fn fake(root: bool) -> FakeDriver {
         FakeDriver {
             root,
             prepared_with: Vec::new(),
+            prepares: 0,
             commits: 0,
             plan: vec![String::from(
                 "  sources.list  http://a.example  ->  http://b.example",
             )],
             warnings: Vec::new(),
+            reprobed: None,
+            reprobes: 0,
         }
     }
 
@@ -2072,6 +2678,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         );
         assert_eq!(
             driver.prepared_with,
@@ -2107,6 +2714,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         ) {
             Route::Stay(Screen::Result { lines, .. }) => {
                 assert_eq!(lines, vec![String::from("sudo apt-scout --tui")]);
@@ -2142,6 +2750,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         ) {
             Route::Stay(Screen::Confirm { lines }) => {
                 assert_eq!(lines, vec![String::from("a plan")])
@@ -2149,6 +2758,70 @@ mod tests {
             _ => panic!("Space on the confirmation must change nothing"),
         }
         assert_eq!(state.checked, checked_before);
+    }
+
+    /// The name of a screen, for a test that has to say which one it ended on: `Screen` holds plan
+    /// lines and is deliberately not printed as a whole.
+    fn screen_name(screen: &Screen) -> &'static str {
+        match screen {
+            Screen::Table => "the table",
+            Screen::Help => "the help",
+            Screen::Warnings { .. } => "the warnings",
+            Screen::Confirm { .. } => "the confirmation",
+            Screen::Quit { .. } => "the quit question",
+            Screen::Result { .. } => "the result",
+        }
+    }
+
+    /// A dialog acts only on the keys its footer names: `r`, `?` and `Space` leave every dialog where
+    /// it is, because a plan built once may not change under the key that confirms it
+    /// (docs/spec/tui.md, TUI-6).
+    #[test]
+    fn no_dialog_acts_on_a_key_its_footer_does_not_name() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let checked_before = state.checked.clone();
+        let lines = vec![String::from("a plan")];
+        let dialogs = [
+            Screen::Warnings {
+                lines: lines.clone(),
+                warnings: vec![String::from("http only")],
+            },
+            Screen::Confirm {
+                lines: lines.clone(),
+            },
+            Screen::Quit {
+                lines: lines.clone(),
+            },
+            Screen::Result {
+                lines: lines.clone(),
+                exit: 0,
+                landed: true,
+            },
+        ];
+        for dialog in &dialogs {
+            for key in [KeyCode::Char('r'), KeyCode::Char('?'), KeyCode::Char(' ')] {
+                match route(dialog, key, false, &model, &mut state, &mut driver, SCREEN) {
+                    Route::Stay(next) => assert_eq!(
+                        screen_name(&next),
+                        screen_name(dialog),
+                        "{key:?} left {}",
+                        screen_name(dialog)
+                    ),
+                    _ => panic!("{key:?} left {}", screen_name(dialog)),
+                }
+            }
+        }
+        assert_eq!(driver.reprobes, 0, "a dialog started a re-probe");
+        assert_eq!(driver.prepares, 0, "a dialog built a plan");
+        assert_eq!(state.checked, checked_before, "a dialog changed a check");
     }
 
     /// Every dialog names the keys it has, and only those (docs/spec/tui.md, TUI-9).
@@ -2186,6 +2859,9 @@ mod tests {
     fn a_colliding_display_url_does_not_check_the_other_row() {
         let entries = vec![
             Entry {
+                // The same URL in both rows: a collision the run never produces, and the case this
+                // test exists for — one check must still prepare the row it was pressed on.
+                url: String::from("http://collide.example/ubuntu/"),
                 host: String::from("a.example"),
                 country: String::from("LT"),
                 latency_ms: 10,
@@ -2195,6 +2871,7 @@ mod tests {
                 recommended: false,
             },
             Entry {
+                url: String::from("http://collide.example/ubuntu/"),
                 host: String::from("b.example"),
                 country: String::from("LT"),
                 latency_ms: 10,
@@ -2271,6 +2948,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         ) {
             Route::Stay(Screen::Result { exit, landed, .. }) => {
                 assert_eq!(exit, 0, "a write that returned Ok is a successful run");
@@ -2302,6 +2980,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         ) {
             Route::Stay(Screen::Warnings { warnings, lines }) => {
                 assert_eq!(warnings.len(), 1);
@@ -2318,6 +2997,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         ) {
             Route::Stay(Screen::Confirm { lines }) => assert_eq!(lines, driver.plan),
             _ => panic!("Enter on a warning must continue to the confirmation"),
@@ -2343,6 +3023,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         ) {
             Route::Stay(Screen::Confirm { .. }) => {}
             _ => panic!("a plan with no warning must go straight to the confirmation"),
@@ -2912,6 +3593,25 @@ mod tests {
         );
     }
 
+    /// The frame fixture's own regeneration: `cargo test regenerate_the_frame_fixture -- --ignored`
+    /// rewrites `tests/fixtures/tui/table-80x24.txt` from the frame this build draws, so a layout
+    /// change is one reviewed diff and never a hand-edited snapshot (DESIGN.md, verification).
+    #[test]
+    #[ignore = "writes the fixture; run it by hand after an intended layout change"]
+    fn regenerate_the_frame_fixture() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = frame_text(80, 24, &Screen::Table, &model, &state);
+        std::fs::write("tests/fixtures/tui/table-80x24.txt", text)
+            .expect("the frame fixture is writable");
+    }
+
     /// At 80x24 the panel has room for every fact TUI-3 mandates, and the selection is the last of
     /// them: a marker drawn as a content row used to push the last three off the bottom here, and the
     /// fixture above was edited to accept it (review of #180, TUI-1).
@@ -3058,6 +3758,7 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         );
         assert!(matches!(moved, Route::Stay(Screen::Table)));
         assert_eq!(state.pocket, Pocket::Security);
@@ -3075,7 +3776,788 @@ mod tests {
             &model,
             &mut state,
             &mut driver,
+            SCREEN,
         );
         assert_eq!(state.pocket, Pocket::Updates);
+    }
+
+    /// A reporter that keeps what it was handed, so a re-probe's work is asserted without a terminal.
+    #[derive(Default)]
+    struct Recorder {
+        lines: Vec<String>,
+        settled: Vec<String>,
+        clears: usize,
+    }
+
+    impl Reporter for Recorder {
+        fn rewrite(&mut self, line: &str) {
+            self.lines.push(line.to_string());
+        }
+
+        fn clear(&mut self) {
+            self.clears += 1;
+        }
+
+        fn settle(&mut self, line: &str) {
+            self.settled.push(line.to_string());
+        }
+    }
+
+    /// Three ranked mirrors with their facts, so a re-probe test can drop, add and reorder rows
+    /// without sharing a fixture with the tests that only draw one frame.
+    fn three() -> (Vec<Entry>, Vec<DetailFacts>) {
+        let hosts = ["first.example", "second.example", "third.example"];
+        let entries = hosts
+            .iter()
+            .enumerate()
+            .map(|(index, host)| Entry {
+                url: format!("https://{host}/ubuntu/"),
+                host: (*host).to_string(),
+                country: String::from("LT"),
+                latency_ms: 10 + index as u64,
+                throughput_bps: 1_000_000,
+                lag_secs: 0,
+                verified: true,
+                recommended: index == 0,
+            })
+            .collect();
+        let facts = hosts
+            .iter()
+            .map(|host| DetailFacts {
+                url: format!("https://{host}/ubuntu/"),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.7"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: None,
+                same_as: false,
+            })
+            .collect();
+        (entries, facts)
+    }
+
+    /// The model of one entry list, which the re-probe tests build twice from different answers.
+    fn model_of<'a>(entries: &'a [Entry], facts: &'a [DetailFacts]) -> Model<'a> {
+        Model {
+            entries,
+            facts,
+            rejected: &[],
+            root: false,
+        }
+    }
+
+    /// A plan too tall to draw in a short terminal, and wide enough that one of its lines wraps: the
+    /// two facts TUI-14 hangs on.
+    fn tall_plan() -> Vec<String> {
+        let url = format!("https://mirror.example/ubuntu/{}", "a".repeat(160));
+        let mut lines: Vec<String> = (1..=8)
+            .map(|index| format!("  sources.list.d/{index}.list  http://a.example  ->  {url}"))
+            .collect();
+        lines.push(String::from("  backup: /var/backups/apt-scout/1/MANIFEST"));
+        lines
+    }
+
+    /// `?` opens the key map TUI-6 states, with its own footer, and `r`, `Space` and `Enter` do
+    /// nothing there: a dialog acts only on the keys its footer names (docs/spec/tui.md, TUI-6).
+    #[test]
+    fn the_help_dialog_shows_the_key_map_and_changes_nothing() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        match route(
+            &Screen::Table,
+            KeyCode::Char('?'),
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Help) => {}
+            _ => panic!("? on the table must open the help"),
+        }
+
+        let text = frame_text(100, 30, &Screen::Help, &model, &state);
+        for key in [
+            "Up / Down",
+            "Left / Right",
+            "Tab / Shift+Tab",
+            "Space            check the mirror",
+            "Enter            confirm the current step",
+            "Esc              close a dialog",
+            "re-probe the same candidates",
+            "this help",
+            "Insert",
+            "Delete",
+            "Ctrl-C",
+        ] {
+            assert!(text.contains(key), "{key} is missing from the map: {text}");
+        }
+        // Its own footer, not the table's: every dialog names the keys that work on it (TUI-9).
+        assert!(text.contains("Esc/? close"), "{text}");
+        assert!(
+            !text.contains("q/Esc quit"),
+            "the help shows the table's footer: {text}"
+        );
+
+        let checked_before = state.checked.clone();
+        let cursor_before = state.cursor;
+        for key in [KeyCode::Char('r'), KeyCode::Char(' '), KeyCode::Enter] {
+            match route(
+                &Screen::Help,
+                key,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Help) => {}
+                _ => panic!("{key:?} must do nothing in the help"),
+            }
+        }
+        assert_eq!(state.checked, checked_before, "the help checked a mirror");
+        assert_eq!(state.cursor, cursor_before, "the help moved the cursor");
+        assert_eq!(driver.prepares, 0, "the help built a plan");
+
+        for key in [KeyCode::Esc, KeyCode::Char('?')] {
+            match route(
+                &Screen::Help,
+                key,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Table) => {}
+                _ => panic!("{key:?} must close the help"),
+            }
+        }
+    }
+
+    /// `Tab` and `Shift+Tab` cycle the three sections, the focused one carries a mark that survives a
+    /// terminal without colour, and the footer names that section's keys
+    /// (docs/spec/tui.md, TUI-6 and TUI-12).
+    #[test]
+    fn tab_cycles_focus_and_the_footer_names_the_focused_section() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        // No colour anywhere: the mark, not a tint, is what says where the keys act (TUI-12).
+        let table = render_at(&model, &state, 80, 24);
+        assert!(table.contains("\u{25b8} 01 / MIRROR INDEX"), "{table}");
+        assert!(table.contains("Enter plan"), "{table}");
+        assert!(table.contains("q/Esc quit"), "{table}");
+
+        for (key, expected) in [
+            (KeyCode::Tab, Focus::Detail),
+            (KeyCode::Tab, Focus::Buttons),
+            (KeyCode::Tab, Focus::Table),
+        ] {
+            match route(
+                &Screen::Table,
+                key,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Table) => assert_eq!(state.focus, expected),
+                _ => panic!("Tab must stay on the table"),
+            }
+        }
+        // Shift+Tab walks the cycle the other way: `BackTab` is what a terminal sends for it.
+        match route(
+            &Screen::Table,
+            KeyCode::BackTab,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Table) => assert_eq!(state.focus, Focus::Buttons),
+            _ => panic!("Shift+Tab must stay on the table"),
+        }
+
+        // On the detail panel the marker moves to the panel's title and the footer names its keys.
+        state.focus = Focus::Detail;
+        let detail = render_at(&model, &state, 80, 24);
+        assert!(detail.contains("\u{25b8} Detail"), "{detail}");
+        assert!(!detail.contains("\u{25b8} 01 / MIRROR INDEX"), "{detail}");
+        assert!(detail.contains("\u{2190}/\u{2192} pocket"), "{detail}");
+
+        // On the buttons the strip itself is the marked section.
+        state.focus = Focus::Buttons;
+        let buttons = render_at(&model, &state, 80, 24);
+        assert!(buttons.contains("\u{25b8} Enter plan"), "{buttons}");
+        assert!(buttons.contains("Esc quit"), "{buttons}");
+        assert!(!buttons.contains("\u{25b8} Detail"), "{buttons}");
+    }
+
+    /// A re-probe keeps a check only where the new result still ranks that mirror: the check survives
+    /// a reordering by identity, a dropped or refused mirror loses it, and no other row inherits it
+    /// (docs/spec/tui.md, TUI-15; ADR-0016).
+    #[test]
+    fn a_re_probe_keeps_only_the_checks_the_new_result_still_ranks() {
+        let (entries, facts) = three();
+        let model = model_of(&entries, &facts);
+        let mut state = State::new(&model);
+        state.move_by(&model, 1);
+        state.toggle(&model);
+        assert_eq!(
+            state.checked.len(),
+            2,
+            "the recommended mirror and one more"
+        );
+
+        // The new result reorders the table and drops `second.example`, whose check must not move to
+        // the row that took its index.
+        let (mut reordered, _) = three();
+        reordered.swap(0, 2);
+        reordered.retain(|entry| !entry.host.starts_with("second"));
+        reordered[0].recommended = false;
+        let mut next_facts: Vec<DetailFacts> = reordered
+            .iter()
+            .map(|entry| DetailFacts {
+                url: entry.url.clone(),
+                place: String::from("Lithuania"),
+                ip: String::from("192.0.2.7"),
+                as_label: String::from("unknown"),
+                updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                security_text: String::from("no InRelease"),
+                signature_text: String::from("verified"),
+                redirect: None,
+                same_as: false,
+            })
+            .collect();
+        next_facts.truncate(reordered.len());
+        let next = model_of(&reordered, &next_facts);
+        state.rebuild(&next);
+
+        assert_eq!(
+            state.cursor,
+            Some(0),
+            "the rebuilt table starts at its first row"
+        );
+        assert!(
+            state.is_checked(&next, 1),
+            "the surviving mirror lost its check"
+        );
+        assert!(
+            !state.is_checked(&next, 0) && !state.is_checked(&next, 2),
+            "a row inherited a check from a mirror the result dropped"
+        );
+        assert_eq!(state.checked.len(), 1);
+
+        // A result that ranks nothing leaves nothing checked: no row may inherit the last check.
+        let empty: Vec<Entry> = Vec::new();
+        let empty_facts: Vec<DetailFacts> = Vec::new();
+        let gone = model_of(&empty, &empty_facts);
+        state.rebuild(&gone);
+        assert!(state.checked.is_empty(), "a dropped mirror kept its check");
+        assert_eq!(state.cursor, None);
+    }
+
+    /// A plan built before a re-probe is gone, and the first `Enter` after one builds the new plan and
+    /// writes nothing (docs/spec/tui.md, TUI-15; ADR-0016).
+    #[test]
+    fn the_first_enter_after_a_re_probe_builds_the_new_plan_and_writes_nothing() {
+        let (entries, facts) = three();
+        let model = model_of(&entries, &facts);
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let mut recorder = Recorder::default();
+
+        // A plan built before the re-probe.
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Enter on the table must open the confirmation"),
+        }
+        assert_eq!(driver.prepares, 1);
+        route(
+            &Screen::Confirm {
+                lines: driver.plan.clone(),
+            },
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        );
+
+        // `r` probes again; the answer below is the new ranking.
+        match route(
+            &Screen::Table,
+            KeyCode::Char('r'),
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Reprobe => {}
+            _ => panic!("r on the table must ask for a re-probe"),
+        }
+        let (again_entries, again_facts) = three();
+        driver.reprobed = Some(Reprobed {
+            entries: again_entries,
+            facts: again_facts,
+            rejected: Vec::new(),
+        });
+        let answer = driver.reprobe(&mut recorder);
+        assert_eq!(driver.reprobes, 1);
+        // The driver was handed the screen to draw on, and it drew there (TUI-13's phases).
+        assert!(
+            recorder
+                .lines
+                .iter()
+                .any(|line| line.contains("probing 2 mirrors")),
+            "the re-probe reported nothing: {:?}",
+            recorder.lines
+        );
+        assert!(
+            recorder.settled.iter().any(|line| line.contains("done")),
+            "the re-probe left no settled line: {:?}",
+            recorder.settled
+        );
+        let installed = install_reprobe(&Screen::Table, &mut state, answer);
+        assert!(installed.is_some(), "the answer must replace the model");
+
+        // The first Enter after it reviews the rebuilt table and writes nothing.
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Enter after a re-probe must show the new plan"),
+        }
+        assert_eq!(driver.prepares, 2, "the new plan was built, not reused");
+        assert_eq!(driver.commits, 0, "a key confirmed a plan nobody saw");
+    }
+
+    /// A result that arrives after the run has left the table is discarded rather than merged
+    /// (docs/spec/tui.md, TUI-15).
+    #[test]
+    fn a_result_that_arrives_after_the_run_left_the_table_is_discarded() {
+        let (entries, facts) = three();
+        let model = model_of(&entries, &facts);
+        let mut state = State::new(&model);
+        let checked_before = state.checked.clone();
+        let cursor_before = state.cursor;
+        let (again_entries, again_facts) = three();
+        let answer = Reprobed {
+            entries: again_entries,
+            facts: again_facts,
+            rejected: Vec::new(),
+        };
+        let dialog = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        assert!(
+            install_reprobe(&dialog, &mut state, Some(answer)).is_none(),
+            "a result that arrives on a dialog was merged"
+        );
+        assert_eq!(state.checked, checked_before);
+        assert_eq!(state.cursor, cursor_before);
+    }
+
+    /// Keys the terminal queued while the run worked are dropped: they were aimed at a screen that no
+    /// longer exists, so no queued keystroke can confirm a plan nobody saw (TUI-15, ADR-0016).
+    #[test]
+    fn the_keys_queued_while_the_run_worked_are_dropped() {
+        // Three keys arrived while the run was probing: the run takes all three and acts on none.
+        let queued = std::cell::Cell::new(3usize);
+        let taken = std::cell::Cell::new(0usize);
+        drain_queued(
+            || queued.get() > 0,
+            || {
+                queued.set(queued.get() - 1);
+                taken.set(taken.get() + 1);
+            },
+        );
+        assert_eq!(taken.get(), 3, "a queued key survived the re-probe");
+        assert_eq!(queued.get(), 0);
+        // An empty queue takes nothing, so the next key is the user's own and is not lost.
+        let after = std::cell::Cell::new(0usize);
+        drain_queued(|| false, || after.set(after.get() + 1));
+        assert_eq!(after.get(), 0);
+    }
+
+    /// A plan the terminal cannot draw whole never opens: the run stays on the table, says the two
+    /// numbers, and no key bar names `Enter` while it does (docs/spec/tui.md, TUI-14).
+    #[test]
+    fn a_plan_the_terminal_cannot_draw_does_not_open() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        driver.plan = tall_plan();
+        let small = Rect::new(0, 0, 80, 12);
+        assert!(
+            !plan_fits(&driver.plan, small),
+            "the fixture plan must not fit twelve rows"
+        );
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            small,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("the confirmation opened on a view that cannot draw it"),
+        }
+        let needs = plan_rows(&driver.plan, 80);
+        assert_eq!(state.too_small, Some(TooSmall { needs }));
+        let text = frame_text(80, 12, &Screen::Table, &model, &state);
+        assert!(
+            text.contains(&format!(
+                "the plan needs {needs} rows and the terminal has 12"
+            )),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Enter"),
+            "a key bar named Enter while the plan does not fit: {text}"
+        );
+        assert!(
+            !key_bar_text(Focus::Table, false).contains("Enter")
+                && !key_bar_text(Focus::Buttons, false).contains("Enter"),
+            "a footer names Enter while the plan does not fit"
+        );
+
+        // The same plan on a terminal that can hold it opens, with no second build.
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { lines }) => assert_eq!(lines, driver.plan),
+            _ => panic!("the confirmation must open where the plan fits"),
+        }
+        assert!(state.too_small.is_none(), "the notice outlived the plan");
+        assert_eq!(driver.prepares, 2);
+    }
+
+    /// A resize that takes the view below the rule keeps the open dialog, says the two numbers in its
+    /// footer and makes `Enter` inert; growing back restores the same plan, with no second build and
+    /// no second confirmation (docs/spec/tui.md, TUI-14; ADR-0016).
+    #[test]
+    fn an_undersized_confirmation_keeps_its_plan_and_refuses_enter() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let lines = tall_plan();
+        let screen = Screen::Confirm {
+            lines: lines.clone(),
+        };
+        let needs = plan_rows(&lines, 80);
+        assert!(needs > 10, "the fixture plan must need more than ten rows");
+
+        let shrunk = frame_text(80, 10, &screen, &model, &state);
+        assert!(
+            shrunk.contains(&format!("too small: needs {needs} rows, has 10")),
+            "the shrunk dialog does not say why: {shrunk}"
+        );
+        assert!(shrunk.contains("Esc back"), "{shrunk}");
+        // Drawing at the new size re-lays out what is held and changes nothing else: the cursor, the
+        // pocket and the checked set are the same after it as before (TUI-14).
+        let cursor_before = state.cursor;
+        let checked_before = state.checked.clone();
+        let pocket_before = state.pocket;
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            Rect::new(0, 0, 80, 10),
+        ) {
+            Route::Stay(Screen::Confirm { lines: kept }) => assert_eq!(kept, lines),
+            _ => panic!("an undersized confirmation must keep the dialog"),
+        }
+        assert_eq!(
+            driver.commits, 0,
+            "a view too small to show the plan wrote it"
+        );
+        assert_eq!(
+            state.cursor, cursor_before,
+            "an undersized view moved the cursor"
+        );
+        assert_eq!(
+            state.checked, checked_before,
+            "an undersized view changed a check"
+        );
+        assert_eq!(
+            state.pocket, pocket_before,
+            "an undersized view switched the pocket"
+        );
+
+        // Growing back restores `Enter` on the same plan: nothing is rebuilt and nothing is asked twice.
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Result { exit, .. }) => assert_eq!(exit, 0),
+            _ => panic!("Enter must work again once the plan fits"),
+        }
+        assert_eq!(driver.commits, 1);
+        assert_eq!(driver.prepares, 0, "growing back rebuilt the plan");
+    }
+
+    /// The panel counts the lines it could not draw on the last line it does draw, and a fact clipped
+    /// in place keeps its own ellipsis: the two marks never stand in for one another
+    /// (docs/spec/tui.md, TUI-1; DESIGN.md, density).
+    #[test]
+    fn a_short_terminal_counts_the_facts_the_panel_left_out() {
+        let (entries, mut facts, rejected) = fixture();
+        facts[0].place = "X".repeat(120);
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let total = super::panel_lines(&model, &state, LIST, 78).len();
+        // Sixteen rows leave the panel five rows above the three the table keeps: it can show four
+        // facts and has to say what it left out.
+        let text = render_at(&model, &state, 80, 16);
+        let lines: Vec<&str> = text.lines().collect();
+        let title = lines
+            .iter()
+            .position(|line| line.contains("Detail"))
+            .expect("the panel has a title");
+        let close = lines
+            .iter()
+            .rposition(|line| line.starts_with('\u{2514}'))
+            .expect("the panel has a bottom border");
+        let content: Vec<&str> = lines[title + 1..close].to_vec();
+        assert!(content.len() > 1, "the panel drew nothing: {text}");
+        let kept = content.len() - 1;
+        let last = content[kept]
+            .trim_start_matches('\u{2502}')
+            .trim_end_matches(['\u{2502}', ' ']);
+        assert_eq!(
+            last,
+            format!("\u{2026} {} more", total - kept),
+            "the panel did not count what it kept back: {text}"
+        );
+        // The fact that was too long for its own line still ends in an ellipsis of its own, on a row
+        // of its own: the counted mark is not a substitute for it.
+        assert!(
+            content[..kept]
+                .iter()
+                .any(|line| line.contains("country: X") && line.contains('\u{2026}')),
+            "a clipped fact lost its own mark, or the counted row stood in for it: {text}"
+        );
+    }
+
+    /// The counted cut is a boundary rule, not a character one: it keeps whole lines and states how
+    /// many it left out (docs/spec/tui.md, TUI-1).
+    #[test]
+    fn the_counted_cut_marks_what_it_kept_back_at_a_line_boundary() {
+        let lines: Vec<String> = (0..10).map(|index| format!("fact {index}")).collect();
+        assert_eq!(counted_cut(lines.clone(), 10), lines);
+        let cut = counted_cut(lines.clone(), 4);
+        assert_eq!(cut.len(), 4);
+        assert_eq!(cut[3], "\u{2026} 7 more");
+        assert_eq!(cut[..3], lines[..3], "a cut moved the lines it kept");
+        assert!(counted_cut(lines, 0).is_empty());
+    }
+
+    /// A dialog line wraps instead of being cut, at a space where there is one and mid-word only
+    /// when a single word is wider than the row, so no plan line ever ends in an ellipsis
+    /// (docs/spec/tui.md, TUI-14).
+    #[test]
+    fn a_dialog_line_wraps_and_loses_no_character() {
+        assert_eq!(wrapped("abcdef", 4), vec!["abcd", "ef"]);
+        assert_eq!(wrapped("aa bb cc", 4), vec!["aa", "bb", "cc"]);
+        assert_eq!(wrapped("http://aaaa", 6), vec!["http:/", "/aaaa"]);
+        assert_eq!(wrapped("", 6), vec![String::new()]);
+        assert!(wrapped("abcdef", 0).is_empty());
+    }
+
+    /// A wrapped plan line reads whole on the confirmation: no ellipsis, and every character of the
+    /// URI the user is agreeing to is on the screen (docs/spec/tui.md, TUI-14).
+    #[test]
+    fn the_confirmation_wraps_a_long_plan_line_instead_of_cutting_it() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let url = format!("https://mirror.example/ubuntu/{}", "a".repeat(120));
+        let lines = vec![format!("  sources.list  {url}")];
+        let screen = Screen::Confirm {
+            lines: lines.clone(),
+        };
+        let text = frame_text(80, 20, &screen, &model, &state);
+        assert!(
+            !text.contains('\u{2026}'),
+            "a decision screen cut a plan line: {text}"
+        );
+        let body: String = text
+            .lines()
+            .filter(|line| line.starts_with('\u{2502}') || line.starts_with('\u{250c}'))
+            .map(|line| {
+                line.trim_start_matches(['\u{2502}', '\u{250c}'])
+                    .trim_end_matches(['\u{2502}', ' '])
+            })
+            .collect();
+        assert!(
+            body.contains(&url),
+            "the wrapped plan line does not read whole: {text}"
+        );
+    }
+
+    /// `Esc` quits at once when the selection is untouched and asks first when it changed, and the
+    /// question itself changes nothing (docs/spec/tui.md, TUI-6).
+    #[test]
+    fn esc_asks_before_dropping_a_changed_selection() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        match route(
+            &Screen::Table,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Quit => {}
+            _ => panic!("an untouched table must leave at once"),
+        }
+
+        state.toggle(&model);
+        assert!(state.selection_changed(&model));
+        let question = match route(
+            &Screen::Table,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Quit { lines }) => Screen::Quit { lines },
+            _ => panic!("a changed selection must be asked about before it is dropped"),
+        };
+        let text = frame_text(80, 20, &question, &model, &state);
+        assert!(text.contains("nothing has been written"), "{text}");
+        assert!(
+            text.contains("Enter quit"),
+            "the dialog has no footer: {text}"
+        );
+
+        // Esc keeps the selection; Enter leaves with it still unchanged on the way out.
+        let checked_before = state.checked.clone();
+        match route(
+            &question,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Esc must return to the table"),
+        }
+        assert_eq!(state.checked, checked_before, "the question moved a check");
+        match route(
+            &question,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Quit => {}
+            _ => panic!("Enter on the question must quit"),
+        }
+    }
+
+    /// Every footer fits an eighty-column key bar whole, so the last key named is never the one the
+    /// terminal clipped (docs/spec/tui.md, TUI-1).
+    #[test]
+    fn every_footer_fits_the_eighty_column_bar() {
+        for focus in [Focus::Table, Focus::Detail, Focus::Buttons] {
+            for allow_enter in [true, false] {
+                let text = key_bar_text(focus, allow_enter);
+                // The bar's own padding and the two-cell focus mark are part of what has to fit.
+                let cells = text.chars().count() + 4;
+                assert!(
+                    cells <= 80,
+                    "{focus:?} (enter={allow_enter}) footer is {cells} cells: {text}"
+                );
+            }
+        }
     }
 }

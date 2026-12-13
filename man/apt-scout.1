@@ -660,8 +660,15 @@ from \fBOPTIONS\fR. \fB\-\-tui\fR implements the flow of TUI-7: the table, the
 refused mirrors, the detail panel, the selection, the confirmation that prints
 the plan, and the write behind it. What it does not have yet is the extra steps
 TUI-8 names (warnings about an http-only or far-lagging mirror, a failed custom
-mirror, a failed write explained on screen) and the rest of the key map. The
-confirmation is the whole plan: a keystroke never carries data, so it can only
+mirror, a failed write explained on screen). Besides the arrows, \fBSpace\fR and
+\fBEnter\fR, it acts on \fBTab\fR and \fBShift+Tab\fR, which move the focus
+between the table, the detail panel and the buttons and leave a mark on the
+focused one; \fBr\fR, which probes the same candidates again, rebuilds the table
+from the new result and discards every plan built before it; \fB?\fR, which opens
+the key map itself; and \fBEsc\fR, which asks before it drops a selection that was
+changed and leaves at once when none was. \fBInsert\fR and \fBDelete\fR are the
+two keys of that map still unassigned; they are planned for the last milestone.
+The confirmation is the whole plan: a keystroke never carries data, so it can only
 confirm what the dialog already shows. Localized pages are planned for the
 locales that ship a message catalog; this English page is the source of truth
 until then.

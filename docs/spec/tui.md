@@ -6,6 +6,11 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
 - `TUI-1` The TUI MUST show a ranked mirror table (left/top), a detail panel for the
   highlighted mirror, and a footer with the active keys.
   A fact that does not fit on its line is marked with an ellipsis.
+  The panel draws its lines in their own order, and when it cannot draw them all above three rows of
+  table it MUST cut at a line boundary and MUST state on the last line it draws how many it kept back,
+  as `… N more`.
+  A fact too long for its line MUST be ellipsized in place, and a line that is not drawn at all MUST be
+  counted: the two marks never replace one another.
 - `TUI-2` The table MUST carry these columns: checkbox, rank, host, country, scheme, latency,
   throughput, lag (updates), AS match, signature, `Recommended` badge.
   The AS match compares the mirror's AS with the server's AS; a number alone is not a match.
@@ -36,7 +41,12 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
     custom mirror URL (validated, then probed like any candidate and added to the table).
   - `Delete`/`Del` (last milestone): remove the highlighted entry from the list (asks to
     confirm; only affects the current run, never apt files).
-  - `r`: re-probe. `?`: help.
+  - `r`: re-probe, with the effect the re-probe rule below defines.
+  - `?`: open the help dialog, which shows this key map and nothing the map does not name, carries its
+    own key footer as every dialog does, closes on `Esc` or `?`, and changes nothing: no cursor, no
+    check, no plan.
+  While a dialog is open only the keys its footer names act: `r`, `?` and `Space` MUST do nothing
+  there, and Ctrl-C MUST still restore the terminal and leave.
 - `TUI-7` Zero-effort flow: defaults MUST be right, so pressing `Enter` through the flow MUST
   save the best fresh mirror among the existing candidates.
   The TUI SHOULD keep the step count minimal, but MUST never hide information the user needs.
@@ -88,3 +98,31 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   on its own and nothing is redrawn once the ranking exists (`DESIGN.md`, motion rule).
   Nothing on this screen may claim a write: the ranking
   and the confirmation come after it.
+- `TUI-14` (planned) A view too small to show the whole plan MUST NOT be able to confirm it.
+  The dialog shows the plan's own lines — the files, the old and the new URI, the backup path — and a
+  plan line wider than the dialog wraps onto the next row rather than being cut, so the ellipsis that
+  marks a clipped fact never marks a decision screen.
+  The confirmation opens only when the terminal can draw every plan line, wrapped, together with the
+  dialog's own frame and key footer; below that the TUI MUST stay on the table, MUST NOT open the
+  dialog, and MUST say why in one line: `the plan needs N rows and the terminal has M`.
+  While the plan does not fit, no key bar MAY name `Enter`.
+  A resize MUST re-lay-out what is on screen from the state already held and MUST change nothing else:
+  the cursor, the pocket, the checked set and the plan stay what they were.
+  A resize that takes the view below that rule while the dialog is open MUST keep the dialog open, MUST
+  replace its key footer with `too small: needs N rows, has M · Esc back`, and MUST make `Enter` do
+  nothing; growing the terminal back MUST restore `Enter` on the same plan, with no second build and no
+  second confirmation (ADR-0016).
+- `TUI-15` (planned) A re-probe MUST invalidate every plan built before it.
+  `r` probes the run's own candidate set again with the same probe, and the table, the ranking, the
+  recommendation and the panel MUST be rebuilt from the new result before any key acts on them.
+  No write MAY use a proof measured before a re-probe: the plan a confirmation shows is the one the
+  new result built, and a plan from before it is neither on screen nor confirmable.
+  A key pressed while the run was probing MUST NOT act on the rebuilt screen: the first `Enter` after a
+  re-probe shows the new plan and writes nothing, and a result that arrives after the run has left the
+  table MUST be discarded rather than merged.
+  The checked set MUST survive a re-probe by mirror identity, never by row index: a checked mirror the
+  new result still ranks stays checked, a checked mirror the new result refuses or drops loses its
+  check, and no other row MAY inherit it (ADR-0016).
+  The primary and the alternatives MUST then be recomputed as the selection rule above states.
+  While a re-probe runs the screen MUST report the work as the progress screen reports the first probe,
+  with the same phase text and the same counts for the same work.

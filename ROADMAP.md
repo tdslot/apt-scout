@@ -32,9 +32,11 @@ For each task, in order:
    Oracle may propose missing requirements; add accepted requirements to `SPEC.md`, then update this roadmap before
    implementation resumes.
 
-Use task states `DONE`, `READY`, `BLOCKED`, `PENDING`, and the two the scope rulings
-  added: `DEFERRED by Dn` when a ruling moves a task out of v1, and `CLOSED by Dn, not planned` when it is
-  dropped. A box is `[x]` when no further work is expected —
+Use task states `DONE`, `READY`, `BLOCKED`, `PENDING`, and the ones the scope rulings and the
+  folded items added: `DEFERRED by Dn` when a ruling moves a task out of v1, `CLOSED by Dn, not planned`
+  when it is dropped, `IN PROGRESS` once work on a task has started and its first pass is on a branch, and
+  `FOLDED INTO Dn` when a task became part of another and its remaining work is that task's.
+  A box is `[x]` when no further work is expected —
   landed or closed — and `[ ]` when work remains, a deferral included.
   `DONE` requires merged PR and passing verification.
   Keep task records concise and link them to `SPEC.md` sections.
@@ -378,8 +380,25 @@ A merged slice is not a completed user inspection.
   switch does less than this item asked. The three notes the review and the security pass carried out of the
   merge are D98, D99 and D100; none of them is D97, which is a table column constraint and not the panel.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D16b — READY, unblocked by D16a merged as [#180](https://github.com/tdslot/apt-scout/pull/180).**
-  [S5 interaction and responsive layout](docs/tasks/D16b.md).
+- [ ] **D16b — IN PROGRESS: spec pass written, no code.** Unblocked by D16a merged as
+  [#180](https://github.com/tdslot/apt-scout/pull/180). [S5 interaction and responsive layout](docs/tasks/D16b.md).
+  Spec pass on `feat/tui-interaction-layout`, before any code: `docs/spec/tui.md` gains `TUI-14` (a view too
+  small to show the whole plan confirms nothing, a plan line wraps instead of ending in an ellipsis, a resize
+  re-lays-out or keeps the dialog with an inert `Enter`) and `TUI-15` (a re-probe invalidates every plan built
+  before it, a key pressed while it ran acts on nothing, and the checked set survives by mirror URI, never by
+  row index), `TUI-6` gains the help dialog and the rule that only a dialog's own footer keys act, and `TUI-1`
+  gains the panel's counted cut mark. The why is
+  [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md).
+  `D100` is folded in below, so the small-height rule and the mark are one change. `SPEC.md` moves `TUI-1` from
+  `implemented` to `partial` (the mark does not exist yet) and adds the two new rows as `planned`.
+  No code, no test and no pull request exists yet; acceptance is those four requirement bodies plus the layouts
+  the brief names (wide, docked, 80x24, undersized, and resize during confirmation).
+  The code PR also rewrites the LIMITATIONS paragraph of `man/apt-scout.1`, which still says the TUI lacks
+  "the rest of the key map".
+  One sentence outside the agents' reach goes stale with it: `AGENTS.md`'s `src/tui.rs` bullet says the checked
+  set is stable by row index because the entries are fixed for the run, which a re-probe makes false; that needs
+  the human's own `chore:` change, and `TUI-15` is the authority until it lands.
+  [SPEC: docs/spec/tui.md, SPEC.md, docs/decisions/0016]
 - [ ] **D16c — BLOCKED by D16b.** [S6 review and result](docs/tasks/D16c.md).
 - [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
@@ -403,11 +422,15 @@ A merged slice is not a completed user inspection.
   fact list past `u16::MAX` instead of refusing; unreachable today, because the panel composes a fixed set of ten
   lines at most. Make it a conversion with a stated fallback, so a growing fact list cannot wrap the panel height
   silently. The second-round review of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md]
-- [ ] **D100 — a small terminal drops facts without saying so.** The panel takes the rows its facts need and
+- [ ] **D100 — FOLDED INTO D16b.** The panel takes the rows its facts need and
   never more than leaves three rows of table (`src/tui.rs:1185`), so a short terminal stops listing the last facts and
-  nothing says more exist: the screen shows fewer facts, not a cut panel. A "more facts below" mark would say so, and it
-  costs a content row itself, so it needs the density rule and a glyph in DESIGN.md in the same PR. The
-  security pass on #180 found it; it predates that PR. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+  nothing says more exist: the screen shows fewer facts, not a cut panel. `TUI-1` now requires the last line the
+  panel draws to state how many facts it kept back, as `… N more`, and
+  [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) is why it is a counted mark
+  and not a scrolling panel; `DESIGN.md`'s density paragraph and its `…` glyph row state the appearance. D16b's
+  layout work moves the same arithmetic, so this is one change, not two: the row closes with D16b's pull request
+  and carries no work of its own. The security pass on #180 found it; it predates that PR.
+  [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
@@ -652,14 +675,17 @@ constructed environment to any child.
   [#130](https://github.com/tdslot/apt-scout/pull/130) in `5efd20c`, and `errors.md` (
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
   [#132](https://github.com/tdslot/apt-scout/pull/132) in `f1da477`).
-  The reasons moved out of those nine chapters are cited back from thirty-seven requirements:
+  The reasons moved out of those nine chapters are cited back from thirty-nine requirements:
   `APPLY-1`, `APPLY-3`, `APPLY-7`, `APPLY-14`, `RESTORE-1`, `OUT-2`, `OUT-5`, `OUT-6`, `OUT-7`, `OUT-8`,
   `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`, `PLAT-2`, `NFR-1`, `NFR-4`, `NFR-10`, `PIPE-1`, `PIPE-3`, `PIPE-6`, `PIPE-7`,
   `PIPE-8`, `LOC-3`, `LOC-4`, `LOC-6`, `LOC-7`, `LOC-8`, `LOC-14`, `TEST-1`, `TEST-2`, `TEST-3`, `CLI-3`,
-  `CLI-7`, `CLI-21`, `CLI-23` and `CLI-25`.
-  One of the thirty-seven is not this pass's: `NFR-1` cites
+  `CLI-7`, `CLI-21`, `CLI-23`, `CLI-25`, `TUI-14` and `TUI-15`.
+  One of the thirty-nine is not this pass's: `NFR-1` cites
   [ADR-0015](docs/decisions/0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md) for the
-  TLS provider, recorded by D101, so the count moved from thirty-six by that decision and not by a chapter review.
+  TLS provider, recorded by D101, so the count moved from thirty-six by that decision and not by a chapter review;
+  `TUI-14` and `TUI-15` arrive with
+  [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) in D16b's spec pass, which
+  moved it from thirty-seven.
   `platform.md` (the Pop!_OS rewrite in
   [ADR-0001](docs/decisions/0001-pop-os-security-suite-split.md), the codename order in
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as

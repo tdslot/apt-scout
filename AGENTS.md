@@ -147,8 +147,9 @@ When the user requests a durable behavior change, record it here or in the relev
   ([ADR-0014](docs/decisions/0014-why-the-tui-reaches-its-writer-through-a-no-argument-commit.md)); the plan is
   built by the CLI's own builder and written by the CLI's own writer with the run's baseline. A non-root
   confirmation prints the `sudo` line and exits 3 without touching the writer. A fact too long for the panel is
-  ellipsized, never clipped; the selection is a set of row indices, so a refused row joining the table cannot move a
-  checkbox onto another mirror.
+  ellipsized in place, and a detail line the panel could not draw is counted on the last line it does draw, as
+  `… N more`; the selection is a set of mirror identities, never of row indices, so neither a refused row
+  joining the table nor a re-probe that reorders it can move a checkbox onto another mirror (TUI-15).
 - `src/digest.rs`: std-only SHA-256 and lowercase hex (pure, no IO). It describes a backup file by content for the manifest, and from D9b the writer compares bytes directly; no hash ever authorizes a write
 - `src/plan.rs`: the closed target enumeration and the `Plan`/`PlannedWrite` validation every write passes. A target can only be `sources.list` or a validated entry under `sources.list.d`, so no path comes from input; the plan carries the selected mirror, its verified proof and each write's bytes with the digest that binds them
 - `src/manifest.rs`: `render` and `parse` for the backup manifest. `parse` is the format's definition, fails closed on anything `render` would not have written — order, counts, size caps, root ownership — and nothing here touches a disk
