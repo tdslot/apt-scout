@@ -380,8 +380,9 @@ A merged slice is not a completed user inspection.
   switch does less than this item asked. The three notes the review and the security pass carried out of the
   merge are D98, D99 and D100; none of them is D97, which is a table column constraint and not the panel.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [x] **D16b — DONE as [#188](https://github.com/tdslot/apt-scout/pull/188).** S5 interaction and responsive
-  layout, unblocked by D16a merged as [#180](https://github.com/tdslot/apt-scout/pull/180). The spec pass landed in
+- [x] **D16b — DONE as [#188](https://github.com/tdslot/apt-scout/pull/188), merged as `3bf9723`.** S5
+  interaction and responsive layout, unblocked by D16a merged as
+  [#180](https://github.com/tdslot/apt-scout/pull/180). The spec pass landed in
   the same PR, before the code: `docs/spec/tui.md` gained `TUI-14` (the dialog opens only when the terminal
   can draw every plan line wrapped plus its frame and footer, a view below that confirms nothing and says how
   many rows it needs, no key bar names `Enter` there, a plan line wraps instead of ending in an ellipsis, and a
@@ -422,10 +423,10 @@ A merged slice is not a completed user inspection.
   resize is refused. Security found no P0/P1 across two rounds and confirmed `src/apply.rs` and `src/plan.rs`
   byte-identical to `develop`.
   What it does not do: `Insert` and `Delete` stay unassigned with D18 and D19; the panel's pocket scopes the
-  signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16 and
-  runs next, which is why this item is DONE and the milestone is not.
+  signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16,
+  which comes after D16c and D16d, and that is why this item is DONE and the milestone is not.
   [SPEC: docs/spec/tui.md]
-- [ ] **D16c — BLOCKED by D16b.** [S6 review and result](docs/tasks/D16c.md).
+- [ ] **D16c — READY.** [S6 review and result](docs/tasks/D16c.md).
 - [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
