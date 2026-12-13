@@ -2208,7 +2208,7 @@ fn detail_facts(row: &Row, detail: Option<&Detail>, found: Option<&ResolvedAs>) 
             row.lag_secs / 60
         ),
         security_text,
-        signature_text: signature_words(row.signature),
+        signature_text: escape::control_free(&signature_words(row.signature)),
         redirect: detail
             .and_then(|d| d.redirected_to.as_ref())
             .map(|host| escape::control_free(host)),
@@ -7586,6 +7586,66 @@ mod tests {
         }
     }
 
+    /// `DetailFacts` is escaped as a set, not field by field: the hostile mirror reaches every arm
+    /// of `detail_facts`, and the destructuring names every field with no `..`, so a field added
+    /// later that nobody escaped stops this test compiling (`docs/threat-model.md`, A10).
+    #[test]
+    fn every_detail_facts_field_is_control_free_for_a_hostile_mirror() {
+        let hostile = "http://a.example/\u{1b}[31mubuntu";
+        let refused = verify::SignatureStatus::Invalid("bad\u{1b}[2J".into());
+        let rows = [row(hostile, 0, &refused, Some("same"))];
+        let mut resolved = std::collections::HashMap::new();
+        resolved.insert(
+            hostile.to_string(),
+            ResolvedAs {
+                ip: "192.0.2.10".parse().expect("a fixture address"),
+                asn: "AS12929".to_string(),
+                name: Some("EX\u{1b}[2JAMPLE".to_string()),
+            },
+        );
+        let mut details = std::collections::HashMap::new();
+        details.insert(
+            hostile.to_string(),
+            Detail {
+                country: "Uni\u{1b}[1mted".to_string(),
+                security_date: Some(0),
+                security_lag: Some(0),
+                redirected_to: Some("mirror\u{1b}[0m2.example".to_string()),
+            },
+        );
+        let facts = detail_facts(
+            &rows[0],
+            details.get(rows[0].url),
+            resolved.get(rows[0].url),
+        );
+        let DetailFacts {
+            url,
+            place,
+            ip,
+            as_label,
+            updates_text,
+            security_text,
+            signature_text,
+            redirect,
+            same_as: _,
+        } = &facts;
+        for (field, value) in [
+            ("url", url),
+            ("place", place),
+            ("ip", ip),
+            ("as_label", as_label),
+            ("updates_text", updates_text),
+            ("security_text", security_text),
+            ("signature_text", signature_text),
+            ("redirect", redirect.as_ref().expect("a fixture redirect")),
+        ] {
+            assert!(
+                !value.chars().any(char::is_control),
+                "{field} carried a control character: {value}"
+            );
+        }
+    }
+
     /// A wrapped run reads the exit code as "did the run work". A write that landed keeps its code
     /// even when the terminal broke afterwards; a terminal failure before anything landed is a failed
     /// run, because nothing else reports it (security audit of PR #162).
@@ -9514,7 +9574,7 @@ mod tests {
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 41;
+    const ESCAPE_SITES: usize = 42;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
@@ -9537,6 +9597,7 @@ mod tests {
         "the_as_lookup_note_reference_warning_and_nothing_to_change_line_escape",
         "the_tui_rejected_rows_escape_the_host_the_kind_and_the_reason",
         "the_rejection_label_escapes_what_the_probe_composed",
+        "every_detail_facts_field_is_control_free_for_a_hostile_mirror",
     ];
 
     #[test]

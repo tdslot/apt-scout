@@ -52,7 +52,7 @@ const COMPACT_HEADERS: [&str; 8] = [
 ];
 /// The keys the table has. It no longer claims the run changes nothing: since the confirmation landed, a
 /// root run writes the plan the dialog shows (docs/spec/tui.md, TUI-7 and TUI-10).
-const FOOTER: &str = "q/Esc quit · ↑↓ move · Space check · Enter review the plan";
+const FOOTER: &str = "q/Esc quit · ↑↓ move · ←/→ pocket · Space check · Enter review the plan";
 
 fn lag_cell(secs: i64) -> String {
     if secs < 0 {
@@ -172,8 +172,19 @@ pub enum Screen {
     },
 }
 /// What the keys have changed so far: where the cursor is, and which mirrors are checked.
+/// Which pocket of the highlighted mirror the inspector is showing: the `-updates` suite that decided
+/// the ranking, or the `-security` suite that is reported but does not decide it (TUI-3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pocket {
+    #[default]
+    Updates,
+    Security,
+}
+
 pub struct State {
     pub cursor: Option<usize>,
+    /// The pocket the inspector shows; `Left` and `Right` switch it and nothing else moves.
+    pub pocket: Pocket,
     /// The checked rows by **index**, never by a display string: `control_free` is not injective,
     /// so a lookup by escaped URL could tick one row and prepare another (security audit of
     /// PR #162). The entries are fixed when the model is built, so an index is stable for the run.
@@ -190,7 +201,11 @@ impl State {
         {
             checked.insert(0);
         }
-        Self { cursor, checked }
+        Self {
+            cursor,
+            pocket: Pocket::Updates,
+            checked,
+        }
     }
 
     /// The row under the cursor when it is an accepted mirror, `None` on a refused one.
@@ -1153,22 +1168,32 @@ fn draw_table(
     palette: Palette,
     area: Rect,
 ) {
-    // The panel's own width, minus the two border cells, is what a fact has to fit in.
-    let inner = usize::from(area.width.saturating_sub(2));
-    let lines = panel_lines(model, state, list_source, inner);
-    // Eight facts (ten rows with the border) wherever the terminal has room for them; below that
-    // the panel takes what is left above three rows of table, because a table that shows nothing is
-    // worse than a panel that holds fewer lines (DESIGN.md, density).
-    let floor = 10u16.min(area.height.saturating_sub(4));
-    let panel_height = (lines.len() as u16 + 2)
-        .min((area.height / 2).max(floor))
-        .min(area.height.saturating_sub(4));
-    // Two rows: the table, and the panel under it. The frame owns the key bar, so this screen has
-    // exactly one (DESIGN.md, hierarchy).
-    let areas =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area);
+    // Where the inspector goes decides its width, and its width decides how a fact is clipped: a side
+    // panel is `INSPECTOR_WIDTH` wide whatever the screen is, so a clip calibrated to the screen would
+    // cut every fact mid-word (review of #180).
+    let inspector_beside = area.width >= 120;
+    let panel_width = if inspector_beside {
+        INSPECTOR_WIDTH
+    } else {
+        area.width
+    };
+    let panel_inner = usize::from(panel_width.saturating_sub(2));
+    let lines = panel_lines(model, state, list_source, panel_inner);
+    // The panel takes the rows its facts need, and never more than leaves three rows of table: TUI-1
+    // makes "a narrow terminal hides nothing" a MUST, so a truncation at a small size is the
+    // terminal's and not the panel's (docs/spec/tui.md, TUI-1; DESIGN.md, density).
+    let panel_height = (lines.len() as u16 + 2).min(area.height.saturating_sub(3));
+    // A wide terminal puts the inspector beside the table, where the demo puts it; a narrow one keeps
+    // the panel underneath (DESIGN.md, geometry).
+    let areas = if inspector_beside {
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(INSPECTOR_WIDTH)]).split(area)
+    } else {
+        Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area)
+    };
     // Below a hundred columns the bar goes before the number does (DESIGN.md, the table).
-    let bars = area.width >= 100;
+    // The column set is what fits the *table*, not the screen: beside a 47-column inspector a
+    // 120-column terminal leaves 73 for the table, and eleven columns need a hundred (review of #180).
+    let bars = areas[0].width >= 100;
     let widths: Vec<Constraint> = if bars {
         vec![
             Constraint::Length(5),
@@ -1208,10 +1233,35 @@ fn draw_table(
     frame.render_stateful_widget(table, areas[0], &mut table_state);
     let body: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(
-        Paragraph::new(body)
-            .block(Block::bordered().title(Span::styled(" Detail ", palette.accent()))),
+        Paragraph::new(body).block(Block::bordered().title(panel_title(state.pocket, palette))),
         areas[1],
     );
+}
+
+/// The inspector's width when it sits beside the table; under it the panel takes the screen's width.
+/// The clip and the side rect read this one number, so a fact is never cut for a box it does not sit in
+/// (review of #180).
+const INSPECTOR_WIDTH: u16 = 47;
+
+/// The panel's title: `Detail` and the pocket being shown, the active one in brackets. The marker lives
+/// here because a title costs no content row, and drawn as a fact it pushed `redirects to`, `status` and
+/// `selected:` off the bottom at 80x24 (review of #180, TUI-1). `Ice` is the active pocket's role
+/// (DESIGN.md, geometry).
+fn panel_title(pocket: Pocket, palette: Palette) -> Line<'static> {
+    let (middle, active) = match pocket {
+        Pocket::Updates => (" ", "[ -updates ]"),
+        Pocket::Security => ("   -updates   ", "[ -security ]"),
+    };
+    let tail = match pocket {
+        Pocket::Updates => "   -security ",
+        Pocket::Security => " ",
+    };
+    Line::from(vec![
+        Span::styled(" Detail ", palette.accent()),
+        Span::styled(middle, palette.quiet()),
+        Span::styled(active, palette.ice()),
+        Span::styled(tail, palette.quiet()),
+    ])
 }
 
 /// Cut `text` to `width` characters, marking the cut with an ellipsis. A panel that clipped
@@ -1259,6 +1309,8 @@ fn panel_lines(model: &Model<'_>, state: &State, list_source: &str, width: usize
         return out;
     };
     out.push(clip(&facts.url, width));
+    // The pocket being shown is marked in the border's title, not here: a title costs no content row,
+    // and a marker drawn as a fact cost three of them at 80x24 (review of #180, TUI-1).
     let same = if facts.same_as {
         " (same as server)"
     } else {
@@ -1284,7 +1336,18 @@ fn panel_lines(model: &Model<'_>, state: &State, list_source: &str, width: usize
     ));
     out.push(clip(&format!("-updates: {}", facts.updates_text), width));
     out.push(clip(&format!("-security: {}", facts.security_text), width));
-    out.push(clip(&format!("signature: {}", facts.signature_text), width));
+    // The signature line is scoped to the pocket above it: the panel holds one proof, the `-updates`
+    // one the ranking used, so in the `-security` pocket it says what that pocket has rather than
+    // lending the updates proof to a suite it never described (security pass on #180).
+    match state.pocket {
+        Pocket::Updates => out.push(clip(
+            &format!("signature: {}  (InRelease -updates)", facts.signature_text),
+            width,
+        )),
+        // The subject, not the value: the `-security` line above already carried the value, and a
+        // second copy of it named nothing (review of #180).
+        Pocket::Security => out.push(clip("signature: not measured for -security", width)),
+    }
     if let Some(host) = &facts.redirect {
         out.push(clip(&format!("redirects to {host}"), width));
     }
@@ -1411,6 +1474,15 @@ fn route(
             }
             KeyCode::Char(' ') => {
                 state.toggle(model);
+                Route::Stay(Screen::Table)
+            }
+            // The arrows switch the inspector's pocket: they inspect, they never check, and
+            // they never reach the plan (TUI-3, TUI-4).
+            KeyCode::Left | KeyCode::Right => {
+                state.pocket = match state.pocket {
+                    Pocket::Updates => Pocket::Security,
+                    Pocket::Security => Pocket::Updates,
+                };
                 Route::Stay(Screen::Table)
             }
             KeyCode::Enter => {
@@ -1575,9 +1647,10 @@ pub fn run(
 mod tests {
     use super::{
         CONFIRM_KEYS, Committed, Depth, Driver, Entry, FALLBACK_AREA, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Prepared, RejectedRow, Route, Screen, State, Token, Tone, WORDMARK,
-        area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame, primary_and_alternatives,
-        progress_bar, route, scheme_of, speed_bar, spin_of, split_stage, wordmark_lines,
+        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Route, Screen, State, Token, Tone,
+        WORDMARK, area_of, clip, draw, draw_dialog, lag_cell, letter, live_frame,
+        primary_and_alternatives, progress_bar, route, scheme_of, speed_bar, spin_of, split_stage,
+        wordmark_lines,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -2802,13 +2875,22 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        let text = render_at(&model, &state, 120, 40);
+        // 154 leaves the table 107 columns beside the 47-column inspector: the wide columns fit.
+        let text = render_at(&model, &state, 154, 40);
         for header in ["CC", "LINK", "AS", "VERIFIED", "HOST", "LATENCY"] {
-            assert!(text.contains(header), "{header} is missing: {text}");
+            assert!(text.contains(header), "{header} is missing at 154: {text}");
         }
-        // The fastest row's bar is full: ten filled cells, none clipped.
-        let bar = "\u{2588}".repeat(10);
-        assert!(text.contains(&bar), "the bar is not ten cells: {text}");
+        let bar = "██████████";
+        assert!(text.contains(bar), "the bar is not ten cells: {text}");
+        // 120 leaves the table 73, below the hundred the wide set needs: the compact set must be drawn,
+        // and it must fit (review of #180).
+        let narrow = render_at(&model, &state, 120, 40);
+        assert!(narrow.contains("HOST"), "{narrow}");
+        assert!(
+            !narrow.contains("LINK"),
+            "the wide set does not fit 73 columns: {narrow}"
+        );
+        assert!(narrow.contains("12.4 MB/s"), "the speed survives: {narrow}");
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
@@ -2828,5 +2910,172 @@ mod tests {
             include_str!("../tests/fixtures/tui/table-80x24.txt"),
             "the frame at 80x24 changed; if that is intended, update the fixture"
         );
+    }
+
+    /// At 80x24 the panel has room for every fact TUI-3 mandates, and the selection is the last of
+    /// them: a marker drawn as a content row used to push the last three off the bottom here, and the
+    /// fixture above was edited to accept it (review of #180, TUI-1).
+    #[test]
+    fn the_narrow_panel_hides_no_mandated_fact() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 80, 24);
+        let lines: Vec<&str> = text.lines().collect();
+        let close = lines
+            .iter()
+            .rposition(|line| line.starts_with('└'))
+            .expect("the panel has a bottom border");
+        let last = lines[close - 1];
+        assert!(
+            last.starts_with("│selected:"),
+            "the panel's last line is not the selection, so a fact was cut: {last}"
+        );
+        for fact in [
+            "redirects to mirror.example.net",
+            "status: accepted",
+            "selected: primary mirror.example",
+        ] {
+            assert!(text.contains(fact), "{fact} is not on the screen: {text}");
+        }
+    }
+
+    /// The panel is given the rows its facts need, and the table keeps every row it had: at 80x24 that
+    /// is three mirrors, the refused one among them, because the failure mode this rule can cause is a
+    /// mirror that disappears instead of a fact (review of #180, TUI-1 and TUI-4).
+    #[test]
+    fn the_table_keeps_its_three_rows_at_80x24() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 80, 24);
+        for row in ["mirror.example", "slow.example ?", "gone.example"] {
+            assert!(text.contains(row), "{row} fell out of the table: {text}");
+        }
+    }
+
+    /// The pocket marker is the panel's title, not one of its facts: a title costs no content row, and
+    /// the marker has to say which pocket is shown without displacing what the panel is for
+    /// (review of #180, TUI-1).
+    #[test]
+    fn the_pocket_marker_is_the_panel_title_and_not_a_fact() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let updates = render_at(&model, &state, 92, 26);
+        let title = updates
+            .lines()
+            .find(|line| line.contains("Detail"))
+            .expect("the panel has a title");
+        assert!(
+            title.contains("[ -updates ]") && title.contains("-security"),
+            "the marker is not in the title: {title}"
+        );
+        assert!(
+            !updates
+                .lines()
+                .any(|line| line.starts_with('│') && line.contains("[ -updates ]")),
+            "the marker is still a content row: {updates}"
+        );
+        state.pocket = Pocket::Security;
+        let security = render_at(&model, &state, 92, 26);
+        let title = security
+            .lines()
+            .find(|line| line.contains("Detail"))
+            .expect("the panel has a title");
+        assert!(
+            title.contains("[ -security ]"),
+            "the title does not follow the pocket: {title}"
+        );
+    }
+
+    /// The signature line is scoped to the pocket above it: the panel holds the `-updates` proof that
+    /// decided the ranking, and the `-security` pocket must not borrow it (security pass on #180).
+    /// It also names the subject rather than repeating the `-security` value above it (review of #180).
+    #[test]
+    fn the_signature_line_is_scoped_to_the_pocket() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let updates = render(&model, &state);
+        assert!(
+            updates.contains("signature: verified  (InRelease -updates)"),
+            "{updates}"
+        );
+        state.pocket = Pocket::Security;
+        let security = render(&model, &state);
+        assert!(
+            security.contains("signature: not measured for -security"),
+            "{security}"
+        );
+        assert!(
+            !security.contains("signature: verified"),
+            "the updates proof must not appear in the security pocket: {security}"
+        );
+    }
+    /// The pocket is what the inspector shows, and the arrows switch it without touching the selection:
+    /// `-updates` decides the ranking and `-security` is reported beside it (TUI-3).
+    #[test]
+    fn the_arrows_switch_the_pocket_and_nothing_else() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let checked_before = state.checked.clone();
+        let cursor_before = state.cursor;
+        assert_eq!(state.pocket, Pocket::Updates);
+        let text = render(&model, &state);
+        assert!(text.contains("[ -updates ]"), "{text}");
+        let mut driver = fake(false);
+        let moved = route(
+            &Screen::Table,
+            KeyCode::Right,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        );
+        assert!(matches!(moved, Route::Stay(Screen::Table)));
+        assert_eq!(state.pocket, Pocket::Security);
+        assert_eq!(state.checked, checked_before, "the arrows never check");
+        assert_eq!(
+            state.cursor, cursor_before,
+            "the arrows never move the cursor"
+        );
+        let text = render(&model, &state);
+        assert!(text.contains("[ -security ]"), "{text}");
+        route(
+            &Screen::Table,
+            KeyCode::Left,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+        );
+        assert_eq!(state.pocket, Pocket::Updates);
     }
 }

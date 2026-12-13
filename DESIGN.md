@@ -79,6 +79,14 @@ Below thirty rows or a hundred columns the frame collapses: the wordmark becomes
 caution line is dropped, because the badge already says whether this run can write.
 The table never loses rows to the branding.
 
+Below a hundred and twenty columns the inspector sits under the table; from a hundred and twenty up it is a
+forty-seven-cell column on the right, so the two never compete for the same cells.
+The table picks its column set from its own width, never from the screen's: beside that column a
+hundred-column terminal leaves seventy-three for the table, and the bars return at a hundred.
+The pocket marker lives in the panel's title, the active pocket in brackets and in `Ice`, and `←`/`→`
+switch the pocket: a title costs no content row, and a marker drawn as a fact costs the facts under it
+(`docs/spec/tui.md`, TUI-1 and TUI-3).
+
 ### Hierarchy: what the eye hits first
 
 One screen, one first thing.
@@ -97,9 +105,9 @@ Two things competing for the same weight is a layout bug, not a style choice.
 Every screen uses its whole height, and a border is drawn only where it separates two things that can be
 confused.
 No decorative blank line, no title that repeats the neighbouring title.
-The detail panel shows eight facts before it truncates wherever the terminal has room, and on a shorter one
-it keeps what is left above three rows of table: a table that shows nothing is worse than a panel that
-holds fewer lines (`docs/spec/tui.md`, TUI-4).
+The detail panel shows the facts TUI-3 names, in its own order, and truncates only when the terminal has no
+room above three rows of table: a table that shows nothing is worse than a panel that holds fewer lines
+(`docs/spec/tui.md`, TUI-1 and TUI-3).
 
 ### Motion: only what the run is doing
 
