@@ -26,6 +26,7 @@ Evidence about the current code may be cited as `path:line` and is allowed to ag
 | [0014](0014-why-the-tui-reaches-its-writer-through-a-no-argument-commit.md) | Why the TUI reaches its writer through a no-argument `commit` |
 | [0015](0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md) | Why the TLS provider is `aws-lc-rs` and carries a C build step |
 | [0016](0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) | Why a TUI key acts only on what the screen shows |
+| [0017](0017-why-the-fixture-launch-is-a-compiled-in-answer-set.md) | Why the fixture launch is a compiled-in answer set |
 
 ## Recorded elsewhere
 

@@ -1,6 +1,8 @@
 mod apply;
 mod countries;
 mod cymru;
+#[cfg(any(test, apt_scout_offline_demo))]
+mod demo;
 mod digest;
 mod distro;
 mod escape;
@@ -8,6 +10,11 @@ mod fresh;
 mod geo;
 #[cfg(apt_scout_write_harness)]
 mod harness;
+// The fixture launch replaces the network implementation itself, so in that one build `http::Net` and
+// the redirect helpers beside it have no caller at all. The dead-code lint is about a shipped build,
+// where they always do; this keeps the demo configuration's own `clippy -D warnings` pass honest
+// rather than reaching into `http` for item-level annotations (ADR-0017).
+#[cfg_attr(apt_scout_offline_demo, allow(dead_code))]
 mod http;
 mod manifest;
 mod mirrors;
@@ -26,7 +33,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use http::{Fetch, Net};
+use http::Fetch;
 
 /// The Launchpad archive-mirrors page the run reads; the escaping case serves its own body from here.
 pub(crate) const LAUNCHPAD: &str = "https://launchpad.net/ubuntu/+archivemirrors";
@@ -36,6 +43,21 @@ const TEXT_LIST: &str = "http://mirrors.ubuntu.com";
 const MAX_CANDIDATES: usize = 30;
 /// The `--top` default (docs/spec/cli.md: `--top <N>` shows N best mirrors, default 5).
 const DEFAULT_TOP: usize = 5;
+
+/// The one source of bytes a run reads. A fixture-launch build swaps this function's body and
+/// nothing else, so `run()` and the probe threads still hand `&dyn Fetch` to everything downstream
+/// and no type in the pipeline knows which implementation it was given (ADR-0017).
+#[cfg(not(apt_scout_offline_demo))]
+fn net() -> http::Net {
+    http::Net::new()
+}
+
+/// The fixture launch's answer set (`docs/spec/testing.md` TEST-11): built only by
+/// `scripts/tui-demo.sh`, which is the one place a screen is inspected against fixed data.
+#[cfg(apt_scout_offline_demo)]
+fn net() -> demo::Offline {
+    demo::Offline
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Args {
@@ -190,7 +212,15 @@ fn version_requested(arg: &str) -> bool {
 /// The one line `--version` prints. The version is the crate's own, so it cannot drift from
 /// `Cargo.toml` and needs no second place to be bumped (docs/spec/cli.md). A constant, like `HELP`: the
 /// line is built at compile time, so there is nothing to allocate at the one place that prints it.
+#[cfg(not(apt_scout_offline_demo))]
 const VERSION_LINE: &str = concat!("apt-scout ", env!("CARGO_PKG_VERSION"));
+
+/// The same line for a fixture-launch build, which appends what that build is. It answers every
+/// request from compiled-in constants instead of the network, so an unchanged version line would let
+/// a person take it for a release binary that had lost its network (security audit of #195, P2-1;
+/// `docs/spec/testing.md` TEST-11).
+#[cfg(apt_scout_offline_demo)]
+const VERSION_LINE: &str = concat!("apt-scout ", env!("CARGO_PKG_VERSION"), " offline-demo");
 
 /// `--help`, once: the flags (long form first, the short alias beside it), what a run does with
 /// them, the exit codes and one example each. The rule that used to repeat under every table lives
@@ -1473,7 +1503,7 @@ fn probe_candidates<S: Sink>(
         .map(|m| {
             let (codename, arch) = (codename.to_string(), arch.to_string());
             thread::spawn(move || {
-                let net = Net::new();
+                let net = net();
                 let r = probe::probe(&net, &m.url, &codename, &arch);
                 (m, r)
             })
@@ -2815,7 +2845,7 @@ fn run() -> Result<u8, (u8, String)> {
     })?;
     let arch = architecture()?;
     validate_preflight(&args, &arch)?;
-    let net = Net::new();
+    let net = net();
     // Geolocation is optional (SPEC.md, Resilience): failures are reported and the run continues.
     let mut geo = geo::Geo::default();
     if !args.no_geo {
@@ -4315,6 +4345,18 @@ mod tests {
         );
     }
 
+    /// The fixture launch is compiled out of every build but the one `scripts/tui-demo.sh` makes, so
+    /// a `build.rs` that ever set its cfg unconditionally fails here instead of shipping a binary
+    /// that answers network requests from a constant (`docs/spec/testing.md` TEST-11, ADR-0017).
+    #[test]
+    fn demo_cfg_is_off_in_a_default_build() {
+        let compiled_in = cfg!(apt_scout_offline_demo);
+        assert!(
+            !compiled_in,
+            "a default build must not carry the fixture launch"
+        );
+    }
+
     #[test]
     fn preflight_rejects_unknown_country_and_architecture_before_network() {
         let unknown = parse_args_from(["--country", "ZZ"].into_iter().map(str::to_string)).unwrap();
@@ -4474,20 +4516,25 @@ mod tests {
         // are separate manifest reads, so a constant that stopped naming the crate version — a
         // hardcoded one, a changed prefix — fails here instead of matching itself. `PRE` carries no
         // leading hyphen, so one is added only when the version has a pre-release part.
-        let pre = env!("CARGO_PKG_VERSION_PRE");
-        let version = format!(
-            "{}.{}.{}{}{}",
-            env!("CARGO_PKG_VERSION_MAJOR"),
-            env!("CARGO_PKG_VERSION_MINOR"),
-            env!("CARGO_PKG_VERSION_PATCH"),
-            if pre.is_empty() { "" } else { "-" },
-            pre
-        );
-        assert_eq!(
-            VERSION_LINE,
-            format!("apt-scout {version}"),
-            "the line names the crate version"
-        );
+        // Only a default build: a fixture-launch build appends what it is, and that build's own test
+        // (`demo_cfg_is_off_in_a_default_build`) rules the configuration out (delta review of #195).
+        #[cfg(not(apt_scout_offline_demo))]
+        {
+            let pre = env!("CARGO_PKG_VERSION_PRE");
+            let version = format!(
+                "{}.{}.{}{}{}",
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                env!("CARGO_PKG_VERSION_MINOR"),
+                env!("CARGO_PKG_VERSION_PATCH"),
+                if pre.is_empty() { "" } else { "-" },
+                pre
+            );
+            assert_eq!(
+                VERSION_LINE,
+                format!("apt-scout {version}"),
+                "the line names the crate version"
+            );
+        }
         // One line, ending in no newline of its own: `println!` adds the one terminator.
         assert_eq!(VERSION_LINE.lines().count(), 1, "{VERSION_LINE}");
         assert!(!VERSION_LINE.contains('\n'), "{VERSION_LINE}");
