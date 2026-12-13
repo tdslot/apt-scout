@@ -467,6 +467,9 @@ else
   docker rm -f $left >/dev/null 2>&1 || true
 fi
 
-echo "CAPTURES $((passed + failed)) checked, $passed PASS, $failed FAIL, written to $dir"
+# The counters hold every check this run made, and the marker and the reader's self-test are checks
+# rather than captures, so the two counts are reported apart instead of calling ten things seven.
+captures=$(grep -c '^capture ' "$manifest" 2>/dev/null || true)
+echo "TUI-DEMO $((passed + failed)) checks, $passed PASS, $failed FAIL, ${captures:-0} captures in $dir"
 echo "A capture is a picture to inspect, not visual acceptance: the acceptance is the user's."
 exit $status
