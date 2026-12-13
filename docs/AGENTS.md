@@ -31,7 +31,9 @@ Task order, task states, merged PRs, and verification evidence live in `ROADMAP.
 - The record's status line claims only what is true: twelve rulings decided (7.1–7.9 and G1–G3), `PENDING` items not yet in `SPEC.md`, and D6e open only while the independent security review has not returned PASS.
 - One sentence per line; new text keeps every line outside a table under 120 characters; tables only for
   enumerations. The long lines that were in `threat-model.md` are reflowed, and the rule holds for new text.
-- `spec/` is normative and says what apt-scout does; `decisions/` says why, one file per decision, and never restates a requirement; `threat-model.md` rules on the privilege boundary only.
+- `spec/` is normative and says what apt-scout does; `decisions/` says why, one file per decision, and never
+  restates a requirement; `threat-model.md` rules on the privilege boundary — what reaches the process that
+  writes as root — and on the build-time inputs that produce that binary (B9), and on nothing else.
 - English only.
 
 ## Verification
