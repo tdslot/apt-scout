@@ -70,7 +70,34 @@ def render(data, rows, cols):
     return "\n".join(CONTROL.sub("", "".join(line)).rstrip() for line in grid)
 
 
+SELF_TEST_INPUT = (
+    "\x1b[1;1Hpicture \u009btext\x1b]0;a title\x07\x1b[38;2;1;2;3mred\x1b[0m "
+    "\u009bmore\x85last\x1b[2;1Hsecond line"
+)
+
+
+def self_test():
+    """The one property this reader must hold: a control code in a capture never reaches stdout.
+
+    Asserted here rather than in a fixture, because the input is a byte sequence nobody wants in the
+    repository and the check has to run wherever a capture is read (security audit of #195, P2-2).
+    """
+    out = render(SELF_TEST_INPUT, 4, 40)
+    for ch in out:
+        if ch != "\n" and (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F):
+            print("self-test: control character %r survived" % ch, file=sys.stderr)
+            return 1
+    for word in ("picture", "text", "red", "more", "last", "second line"):
+        if word not in out:
+            print("self-test: the picture lost %r" % word, file=sys.stderr)
+            return 1
+    print("self-test: a control code in a capture does not reach the output")
+    return 0
+
+
 def main(argv):
+    if argv and argv[0] == "--self-test":
+        return self_test()
     if not argv or argv[0].startswith("-"):
         print(__doc__.strip(), file=sys.stderr)
         return 2

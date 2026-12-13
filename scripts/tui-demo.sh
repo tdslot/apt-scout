@@ -23,11 +23,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # found" that exits 127 with no FAIL line and no terminator (mutation test of #195).
 passed=0
 failed=0
-skipped=0
 status=0
 pass() { passed=$((passed + 1)); echo "PASS $1"; }
 fail() { failed=$((failed + 1)); echo "FAIL $1"; status=1; }
-skip() { skipped=$((skipped + 1)); echo "SKIP $1"; }
 
 image=ubuntu:24.04
 fixture=tests/fixtures/tui/apt
@@ -153,13 +151,24 @@ build_demo() {
   # TEST-11: the fixture build must say what it is, because it answers every request from compiled-in
   # constants. The line is asserted where the artifact is made, so a build that lost the marker fails
   # here and not in a reader's head.
-  demo_version=$(docker run --rm --network none --platform "$platform" \
-    -v "$PWD/$binary":/apt-scout:ro --entrypoint /apt-scout "$image" --version)
-  case "$demo_version" in
-    *offline-demo*) ;;
-    *) fail "the fixture build's --version does not name it: $demo_version" ;;
-  esac
+  if ! demo_version=$(docker run --rm --network none --platform "$platform" \
+    -v "$PWD/$binary":/apt-scout:ro --entrypoint /apt-scout "$image" --version 2>&1); then
+    fail "the fixture build's --version could not be read: $demo_version"
+  else
+    case "$demo_version" in
+      *offline-demo*) pass "the fixture build's --version names it: $demo_version" ;;
+      *) fail "the fixture build's --version does not name it: $demo_version" ;;
+    esac
+  fi
 }
+
+# The reader every capture below is judged by must hold its one property before it judges anything:
+# a control code in a capture never reaches the output (security audit of #195, P2-2).
+if reader_why=$(python3 "$here/tui-capture-text.py" --self-test 2>&1); then
+  pass "$reader_why"
+else
+  fail "the capture reader's self-test failed: $reader_why"
+fi
 
 if [ "$smoke" = yes ]; then
   # The artifact these cases describe is the one this tree builds: a binary left by an earlier run
@@ -170,7 +179,14 @@ if [ "$smoke" = yes ]; then
       -v "$PWD/$fixture":/etc/apt:ro -v "$PWD/$binary":/apt-scout:ro \
       -u 1000:1000 --entrypoint /apt-scout "$image" "$@"
   }
-  pass "--version: $(runner --version)"
+  # Through the same counters, and never as `pass "$(runner ...)"`: a substitution that fails
+  # yields error text and the status of the substitution is not the status of `pass`, so a broken
+  # runner would print PASS (final delta review of #195, P2-1).
+  if version=$(runner --version 2>&1); then
+    pass "--version: $version"
+  else
+    fail "--version could not be read: $version"
+  fi
   set +e
   out=$(runner --tui 2>&1)
   rc=$?
