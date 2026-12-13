@@ -96,7 +96,10 @@ Repeat until you stop for a reason below.
 10. **Merge.** Require the step-6 checks, green required CI, no open P0/P1, the step-4b record where applicable,
     and the approvals or citations above. Require reviewer OK or OK with notes and security PASS or PASS WITH NOTES,
     both naming the exact candidate. A partial answer cannot clear an unchecked acceptance or security condition.
-    Require clean status (except untracked plans), no off-limits paths and matching local, tested and PR head SHAs.
+    Require clean status (except untracked plans) and matching local, tested and PR head SHAs.
+    For a protected diff, enforce Protected merge authorization in `origin/develop:.pi/agents/AGENTS.md`.
+    Verify that the approved PR, target and SHA still match immediately before merge.
+    Without valid permission stop and report which decision is missing; never bypass branch protection.
     Only the lead runs `gh pr merge <n> --squash --delete-branch --match-head-commit <tested-sha>`.
     Verify `gh pr view <n> --json state,mergedAt,files` before reporting a merge.
 11. **Record once.** Have the architect record DONE, the merged PR, verification, approvals or citations,
@@ -129,7 +132,8 @@ Report to the parent through `contact_supervisor`; do not stall silently.
 ## Ground rules
 
 - Never edit, `checkout`, `stash`, `reset`, or `clean` the primary checkout, whose absolute path your brief gives you; it stays on `develop`. Do all work in the worktree you were given.
-- No agent may edit `AGENTS.md`, `.pi/agents/**`, `.github/**`, `deny.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `.cargo/**`, or the dependency set in `Cargo.toml`. Such a change stops the loop and goes to the human as a `chore:` PR.
+- Never edit protected paths. See `.pi/agents/AGENTS.md` for the list and the merge-only exception in step 10.
+  If a protected PR needs edits, return it to the operator. The settled-design exception cannot authorize it.
 - The read-only roles are a convention you verify, not a sandbox: before merging, the worktree is clean and `HEAD` is the SHA the gates ran on.
 - Never push to `develop` or `main`. Never force-push anything.
 - No merge without a review verdict and a security verdict on the final diff.

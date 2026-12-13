@@ -91,7 +91,13 @@ When the user requests a durable behavior change, record it here or in the relev
   Keep final-head evidence in the PR until merge, then copy it to the ledger; never commit a SHA to the head it names.
   The coder runs focused checks and the reviewer independently checks requirements, tests and evidence.
   If the same failure recurs after a targeted correction, stop that approach and report the evidence and next owner.
-- Standing merge authority: green checks plus a review verdict and a security verdict on the exact head are the whole condition for merging into `develop`. The lead merges without asking; red checks or an open P0/P1 are fixed until green, not escalated. Only a ruling change, unsettled product behavior, credentials, or a surface the threat model does not already rule on — a new privileged or trust-boundary surface, or a dependency it has not ruled — go to the user.
+- Standing merge authority: the lead merges ordinary PRs into `develop` under step 10 of its contract.
+  Fix red checks and open P0/P1 findings before merging.
+  Ruling changes, unresolved product behavior, credentials and uncovered trust surfaces require the human.
+  Protected paths require separate permission to merge, not permission to edit.
+  For a protected `chore:` PR, either the operator or an independent Oracle may explicitly authorize the lead
+  to merge the reviewed head under the rules in `.pi/agents/AGENTS.md` on the target branch.
+  All other gates remain mandatory. Oracle cannot replace a decision reserved to the human.
 - Quality over speed: do not batch unrelated roadmap tasks into one PR to save wall time, and do not trim a gate (full Docker matrix, review, security audit, Gate 2) for speed. One task, one coherent PR. Speed comes only from removing fixed cost — shared build cache, parallel read-only reviews, no wall-clock polling — never from weaker verification. Gate 2 is the standing merge authority above, not a second approval: when the human has asked for unattended work and `SPEC.md` plus `docs/threat-model.md` already settle the design, the lead merges on the condition step 10 of its own file lists — green required checks, the local gate set on that head (the Docker matrix included when `.rs` or build files change), and a review verdict plus a security verdict naming that head — and records in `ROADMAP.md` what settled the design, instead of stopping to ask. A design the documents do not settle is still a human decision.
 
 ## Project

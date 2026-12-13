@@ -38,6 +38,10 @@ A simple, settled task uses a brief; the architect handles contract changes and 
 The coder runs focused checks. The lead runs the full applicable gates once per candidate.
 The reviewer and security auditor assess that revision independently.
 Only the lead merges, after CI, local gates, remote diff confirmation and both verdicts on the tested head.
+For a protected `chore:` PR, the operator or an independent Oracle must also explicitly authorize that merge.
+The lead records the decision against the reviewed SHA; a new push needs fresh permission.
+See [Protected merge authorization](agents/AGENTS.md#protected-merge-authorization) on the target branch
+for human-only decisions and the distinction between executing a merge and editing protected files.
 
 Gate 1 and Gate 2 cover complex work, trust or privilege changes, new network input, unsettled product
 behavior and dependencies. See the lead's full gate rules before dispatch.
