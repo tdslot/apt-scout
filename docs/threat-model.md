@@ -54,8 +54,9 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    and the writer cannot disagree about what root is.
    The non-root write path returns 3 after printing the `sudo` line (`src/main.rs:2510–2515`), and `main` passes
    whatever code `run()` returns straight through (`src/main.rs:3478–3494`).
-3. **`--refresh` does not exist; `--tui` does, read only since D13 (B7); `--restore`, `--yes`, `--list`, `--any`, `--https-only`, `--no-geo`,
-   `--verbose`, `--no-color`, `--version`, `--country`, `--top` and `--help` do.** `parse_args_from` accepts
+3. **`--refresh` does not exist; `--tui` does and writes only through its own driver (B7); `--restore`,
+   `--yes`, `--list`, `--any`, `--https-only`, `--no-geo`, `--verbose`, `--no-color`, `--version`,
+   `--country`, `--top` and `--help` do.** `parse_args_from` accepts
    `--list`/`-l`, `--restore`/`-r`, `--yes`/`-y`, `--any`/`-a`, `--https-only`/`-s`, `--no-geo`/`-n`,
    `--verbose`/`-v`, `--no-color`, `--version`/`-V`, `--country`/`-c <CC>`, `--top`/`-t <N>` and `-h`/`--help`
    (`src/main.rs:59`), never bundles short flags so `-lyc NO` is an unknown option, and rejects everything else, the
@@ -189,10 +190,13 @@ Every value below reaches the one process that writes as root, because discovery
   root, unless the administrator relaxed it) | Yes — decides which paths root opens |
 | A9 | A plan or selection handed in from another process | Does not exist | — | No — removed 2026-11-12: no plan
   crosses a process boundary (B6, 7.2) |
-| A10 | Terminal input | `src/tui.rs` (keys, paste); no writer reachable from it | The user, and anything that can inject bytes into the TTY |
-  Yes, as authorization only — the read-only TUI acts on `q`/`Esc`/`Up`/`Down`/`j`/`k`/`Space`, and
-  nothing it reads becomes data. Its panel and its refused rows render the run's own escaped
-  strings — URL, country, AS name, host, rejection kind and reason — so mirror-controlled text
+| A10 | Terminal input | `src/tui.rs` (keys, paste); the writer is reachable only through `Driver::commit()`,
+  which takes no arguments (`src/tui.rs:162-168`) | The user, and anything that can inject bytes into the TTY |
+  Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
+  is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
+  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`. Its panel
+  and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection kind and
+  reason — so mirror-controlled text
   reaches the terminal with no control character |
 | A11 | A hostile local user writing where the program reads | `TMPDIR` (`src/verify.rs:133`), pre-created
   `/var/backups/apt-scout`, pre-created `system-security.sources` | Any local user | Yes |
