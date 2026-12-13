@@ -98,14 +98,19 @@ country, a control-character country, six accepted mirrors and four refused ones
 answers a failure on purpose, so the table's AS column and the panel's ip:/as: read unknown.
 
 --capture-all would take these seven captures, in one run each, under /tmp/apt-scout-captures/<rev>/:
-  name              size     uid    keys
-  wide              160x50   1000   Esc (quit, no changes)
-  medium            120x40   1000   Down x6 then Esc (panel on the first refused row)
-  compact           80x24    1000   Esc (quit, no changes)
-  undersized        40x14    1000   Enter then Esc (the plan does not fit, so no dialog)
-  monochrome        100x30   1000   Esc (quit, no changes), with --no-color
-  nonroot-confirm   80x24    1000   Down, Enter, Enter, y, Enter (warning, dialog, sudo line)
-  root-write        100x30   0      Enter, Enter, y, Enter (warning, dialog, write, quit)
+EOF
+  # Read from the table that drives the run, never from a copy of it. The copy this block used to carry
+  # named three sizes and three key scripts the run no longer took: undersized as 40x14, where the plan
+  # fits and no refusal line is drawn, and both confirmation cases at a size where the plan does not fit
+  # and y is inert. A checklist a person reads before a visual inspection is the last place to keep a
+  # second copy of the run's parameters (review of #196).
+  printf '  %-17s %-8s %-6s %s\n' name size uid 'keys'
+  while IFS='|' read -r cname crows ccols cuid cextra _; do
+    [ -n "$cname" ] || continue
+    printf '  %-17s %-8s %-6s %s%s\n' "$cname" "${ccols}x${crows}" "$cuid" \
+      "$(key_legend "$cname")" "${cextra:+ with $cextra}"
+  done <<< "$cases"
+  cat <<'EOF'
 Each one is taken on a pseudo-terminal whose size was set with stty, records stty -g before the
 launch and after it exits, and passes only when the two are equal (TUI-11). The root case writes a
 container-local copy of the fixture and leaves no container behind; no host directory is mounted
