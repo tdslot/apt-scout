@@ -54,8 +54,10 @@ fail() { printf 'FAIL  %s\n' "$1"; printf '      fix: %s\n' "$2"; failures=$((fa
 # `aws-lc-sys` uses cc directly. Anything else here is a C build surface NFR-1 does not accept.
 c_surface="cmake aws-lc-sys"
 
-# Crates that depend directly on the package at the root of `cargo tree -i`, one name per line,
-# sorted and unique.
+# Crates that depend directly on the package at the root of `cargo tree -i`, one name per line, in
+# the order cargo reports them and not deduplicated: check 2 pipes this through `sort -u`, because
+# a lock carrying two versions of one crate is still one dependency, and the other checks read the
+# lines one at a time.
 #
 # The inverse-tree format is the fragile part, so the parse is narrow on purpose. `cargo tree -i`
 # prints the queried package alone on the first line, then every crate that depends on it, one

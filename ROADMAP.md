@@ -716,7 +716,12 @@ constructed environment to any child.
   `scripts/check-c-surface.sh` exits 0 with five PASS lines, and it also has a recorded red run — with
   `ureq = "3.5.1"` and the lock stepped back to `3.5.2`, checks 1, 2 and 3 fail and check 1 names `ring` as the
   crate outside the allowlist, so the gate is not a green that cannot go red. `python3 scripts/check-docs.py
-  origin/develop` exits 0, and `scripts/docker-test.sh` reports 49 PASS and no FAIL or SKIP on this head.
+  origin/develop` exits 0, and `scripts/docker-test.sh` reports 49 PASS and no FAIL or SKIP on `f626444`, one
+  commit before this head; the conclusion transfers because the later commit touches three files and only
+  `scripts/check-c-surface.sh` is one the matrix could run, which `scripts/docker-test.sh` never names.
+  The threat model carries the ruling the security review asked for: `docs/threat-model.md` B9 accepts the C build
+  surface as a build-time anchor of the root binary, with the controls that bound it and the residues they leave,
+  on the human's approval of 2026-12-13.
   [SPEC: docs/spec/non-functional.md]
 
 - [ ] **D102 — PENDING, opened by an external change; evidence, not work.** Re-measure the hybrid group against
@@ -726,6 +731,15 @@ constructed environment to any child.
   the group, confirm that `apt-scout`'s own TLS handshake uses it. The client needs no change for that — the
   provider's default group list already puts `X25519MLKEM768` first — so the item should close with a measurement
   and no diff; if the handshake does not use the group then, that is a defect and its fix is its own task.
+  [SPEC: docs/spec/non-functional.md]
+
+- [ ] **D103 — PENDING, opened by the security review of [#185](https://github.com/tdslot/apt-scout/pull/185).**
+  `aws-lc-sys` vendors C, so a memory-safety or TLS-verification CVE in AWS-LC can reach a root-run binary through
+  a crate version bump, and RustSec may not carry it as a crate advisory at all, which leaves `cargo deny check
+  advisories` partial. The response obligation: watch `aws-lc-sys` and AWS-LC's own advisories on every
+  `Cargo.lock` change and on a regular cadence, and treat a response as decided before the next release — a bump to
+  the fixed version, or a pin away from the crate, never a chore deferred past it. `docs/threat-model.md` B9 and
+  Appendix B cite this item from the privilege-boundary record.
   [SPEC: docs/spec/non-functional.md]
 
 ## Change log

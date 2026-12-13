@@ -22,9 +22,9 @@ Base: `origin/develop` with `8bbfa72` (D6f, PR #29) merged into `docs/d6e-threat
 Authority: `ROADMAP.md` D6e/D6f/D9–D12, `SPEC.md` "Privilege boundary and threat model", "Apply", "Pipeline",
   "Testing", "TUI", and `AGENTS.md:108` (`Privilege-security gates`).
 
-This document records four things: what the process that may write as root is allowed to touch, that the program
-  never obtains privilege for itself, which tests must exist before D9 can merge, and what a write may trust about an
-  `InRelease`.
+This document records five things: what the process that may write as root is allowed to touch, what that binary is
+  compiled from (B9), that the program never obtains privilege for itself, which tests must exist before D9 can
+  merge, and what a write may trust about an `InRelease`.
   Section 7 is the decision record, section 8 records the three gaps the first review left open together with the
   ruling that closed each, and Appendix A states whether each `SPEC.md` delta is applied and, where it is not, who
   owns it.
@@ -474,6 +474,49 @@ Missing:
 - The two paths a run creates on first use are verified instead of inherited (B5): the backup root is checked after
   creation (`verify_backup_root`, `src/apply.rs:635`), and `system-security.sources` is created with an exclusive
   `create_new` that aborts on `EEXIST` (`src/apply.rs:899`).
+
+### B9 — The C build surface, a build-time anchor of the root binary
+
+`aws-lc-sys` 0.48.0 (`Cargo.lock:46`) vendors AWS-LC, a BoringSSL-derived C library, and `cmake` compiles it into
+  the binary at build time.
+  The surface this adds is a build-time one: a compiler and a container act while the binary is produced and leave no
+  input a run reads, so section 2's table gains nothing; what they leave behind is third-party C linked into the one
+  binary that then runs as root and rewrites `/etc/apt`, which makes the C source, the compiler and the container
+  that runs the compiler all inputs to the privileged artifact.
+
+Existing:
+- `scripts/check-c-surface.sh:55` allowlists `cmake` and `aws-lc-sys`, so a second crate carrying a C build step
+  fails the script, which exits 0 only while `aws-lc-sys` is the sole C surface; `.github/workflows/ci.yml:97–98`
+  runs it in the required `deny` job, so it gates every `Cargo.lock` change.
+- `deny.toml:17` bans `openssl`, `openssl-sys` and `native-tls`, so the OpenSSL library and its bindings cannot
+  replace AWS-LC in the tree (`NFR-1`).
+- `cargo deny check advisories` runs on the lock in that same job (`EmbarkStudios/cargo-deny-action@v2`,
+  `.github/workflows/ci.yml:96`), and `LOC-7` makes that check what approves a dependency change, so `aws-lc-sys`
+  and the ordinary crates beside it are vetted against RustSec.
+- Review is the control for what the script cannot see: a `build.rs` that shells out to `$CC` or needs `bindgen`
+  touches neither `cc` nor `cmake`, no check here observes it, and `NFR-1` places that refusal on review.
+
+Missing, and not closed by the ruling below:
+- That `build.rs`/`bindgen` residue has no automated check, so a compromised patch release carrying one passes
+  every gate (security review P2-1 on PR #185).
+- The container that compiles the C is `cross`'s musl image, named by tag and not by digest in
+  `.github/workflows/ci.yml` and `.github/workflows/release.yml`, so a re-push under the same tag changes the
+  shipped artifact without a diff (review P2-2; ADR-0015 states the cost).
+- A memory-safety or TLS-verification CVE in AWS-LC may not appear in RustSec as a crate advisory at all, so
+  `cargo deny check advisories` cannot be the whole response (review P2-3; the obligation is `D103`, Appendix B).
+
+Ruling: **the C build surface is accepted for `aws-lc-sys` and for no other crate; a new C or C++ build surface is
+  refused.**
+  DECIDED 2026-12-13 by the user, reversing the standing "no C build surface" constraint, in exchange for hybrid
+  post-quantum key exchange.
+  `docs/spec/non-functional.md:6–12` carries the requirement text and `ROADMAP.md` D101 records the delivery.
+  No S1–S17 assertion moves: the control this ruling adds is a build gate on `Cargo.lock`, and the S tests exercise
+  a binary that is already built.
+
+What a later change must do: a new C or C++ build surface is refused outright (`NFR-1`, and the script fails on it);
+  swapping the provider is a new ruling with its own record rather than a dependency bump, because both the C body
+  and the thing that compiles it move; and a CVE response is the standing obligation `D103` names, decided before
+  the next release and never treated as an optional chore.
 
 ### 3.9 D6f P1 #1 — a write may use only a `Date` from inside the signed region
 
@@ -1306,6 +1349,19 @@ State of every delta the rulings in sections 7 and 8 require.
     It states the environment half of an obligation the record already carried for any child, adds the stdin half, and
     the parent's own environment is out of its reach, since the loader runs before the first line.
 
+21. **APPLIED — `docs/spec/non-functional.md`, `NFR-1`.** B9's ruling, and the one delta it carried into the SPEC:
+    `NFR-1` names `aws-lc-rs` as the TLS provider, accepts the `cmake`-driven C build in `aws-lc-sys` as the one
+    accepted C build surface, refuses a second C or C++ build surface, and names `scripts/check-c-surface.sh` as the
+    check that MUST exit 0, together with the `build.rs`/`bindgen` residue that check cannot see and review must
+    refuse.
+    Written with the change rather than before it, because the human's provider decision came first (2026-12-13);
+    the item exists because the ruling added requirement text, and a requirement added without a ledger entry is the
+    defect this appendix prevents (`ROADMAP.md` D101).
+    `SPEC.md`'s `NFR-1` row does not move: the requirement's first sentence did not change, so the row still names
+    the chapter that owns it and not what it says.
+    No S1–S17 assertion moves: the new control is a build gate on `Cargo.lock`, and the S tests exercise a binary
+    that is already built.
+
 
 ---
 
@@ -1323,3 +1379,8 @@ Recorded so nothing here is dropped silently; none of these is an open decision.
 - `reader.join()` is unbounded after the timeout kill in the verifier (`src/verify.rs:294–313`), and the
   oversized-body case reports `Unavailable` rather than `Invalid`.
   Both stay in D6f's P2 list; neither changes what a write may trust.
+- A memory-safety or TLS-verification CVE in the AWS-LC source `aws-lc-sys` vendors may not appear in RustSec as a
+  crate advisory at all, so `cargo deny check advisories` is not a complete response (B9).
+  The duty — watch `aws-lc-sys` and AWS-LC's own advisories on every `Cargo.lock` change and on a regular cadence,
+  and decide a bump or a pin away from the crate before the next release — is the `ROADMAP.md` D103 obligation.
+  Owner: D103, with no SPEC delta.

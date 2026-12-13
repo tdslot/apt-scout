@@ -48,6 +48,10 @@ negotiates. The measurements above are `openssl`'s. `D102` is that gap as a ledg
 - `cmake` and a C toolchain on every developer machine and in the release path. `cross`'s musl container already
   carries `cmake`, so `musl-build` and the release workflow did not have to change: a green `musl-build` job on a
   head that already carried `aws-lc-sys` is the evidence, not a reading of the image.
+  What that sentence leaves unsaid is what the container is now: its `cmake` and C toolchain compile a component of
+  the release artefact, so the image is part of what produces the shipped binary, and `.github/workflows/` names it
+  by tag and not by digest. Read it that way: a container change is now a build-input change, in the same class as
+  a `Cargo.lock` edit, and it appears in no diff of this repository.
 - Eight package entries enter `Cargo.lock`, 122 to 130: `aws-lc-rs`, `aws-lc-sys`, `cmake`, `dunce`,
   `jobserver`, `pkg-config`, `r-efi`, and a second `getrandom` (`0.4.4` beside `0.2.17`). `rustls` itself moves
   0.23.46 to 0.23.49 in the same `cargo update`, a patch bump inside the minor `ureq 3.6` requires.
@@ -74,6 +78,13 @@ The C step is the provider's and nobody else's. `NFR-1` refuses a new C or C++ b
 and `cmake` is reachable only through it. The residue that check cannot see is a `build.rs` shelling out to `$CC`
 or needing `bindgen`; review refuses it, and a fresh C dependency also changes `Cargo.lock`, which is the gate
 that does catch it.
+
+A CVE in that C may not appear in RustSec as a crate advisory at all, so watching `aws-lc-sys` and AWS-LC's own
+advisories on every `Cargo.lock` change and on a regular cadence, and deciding a bump — or a pin away from the
+crate — before the next release, is a standing obligation recorded as `ROADMAP.md` D103.
+
+The threat model carries the ruling this trade needs: `docs/threat-model.md` B9 accepts this surface as a
+build-time anchor of the root binary, names the controls that bound it and the residues they leave.
 
 ## What would reopen this
 
