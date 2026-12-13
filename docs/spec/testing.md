@@ -111,6 +111,8 @@ Network answers in automated tests are otherwise injected from fixtures.
   The launch MUST be built with the test-only `apt_scout_offline_demo` cfg, which `scripts/tui-demo.sh` MUST set with
   a build flag passed to that crate's own compilation, and a release build MUST NOT set it; `build.rs` MUST declare
   the name, for the reason it declares `apt_scout_write_harness` (ADR-0017).
+  That build MUST say what it is: its `--version` line MUST name the fixture launch and MUST NOT read as a release
+  line, because the artifact answers every request from compiled-in constants instead of the network.
   That build MUST carry its answers in the binary or under `tests/fixtures/tui/`: the mirror list page, the reference
   `InRelease`, every candidate's `InRelease` and sample, and the geolocation sources, whose answer MUST be a failure
   and never an address, because an address sends the run to Team Cymru over plain DNS and no `Fetch` can answer it.

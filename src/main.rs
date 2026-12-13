@@ -212,7 +212,15 @@ fn version_requested(arg: &str) -> bool {
 /// The one line `--version` prints. The version is the crate's own, so it cannot drift from
 /// `Cargo.toml` and needs no second place to be bumped (docs/spec/cli.md). A constant, like `HELP`: the
 /// line is built at compile time, so there is nothing to allocate at the one place that prints it.
+#[cfg(not(apt_scout_offline_demo))]
 const VERSION_LINE: &str = concat!("apt-scout ", env!("CARGO_PKG_VERSION"));
+
+/// The same line for a fixture-launch build, which appends what that build is. It answers every
+/// request from compiled-in constants instead of the network, so an unchanged version line would let
+/// a person take it for a release binary that had lost its network (security audit of #195, P2-1;
+/// `docs/spec/testing.md` TEST-11).
+#[cfg(apt_scout_offline_demo)]
+const VERSION_LINE: &str = concat!("apt-scout ", env!("CARGO_PKG_VERSION"), " offline-demo");
 
 /// `--help`, once: the flags (long form first, the short alias beside it), what a run does with
 /// them, the exit codes and one example each. The rule that used to repeat under every table lives

@@ -204,6 +204,9 @@ build_demo
 # The container's own shell, one script for every case: the case script arrives base64-encoded as
 # position 1, so no quoting layer can rewrite a key. `script` is what allocates the pty; `docker run`
 # without `-t` hands the container a pipe, and the run would exit 2 with its terminal message there.
+# The script and the keys are this file's own constants: both come from the `cases` table below and
+# from nothing a caller passes, so `sh` on a decoded script and `printf %b` on keystrokes never turn an
+# argument or the environment into a command (security audit of #195, P2-5).
 outer='set -u
 printf "%s" "$1" | base64 -d > /tmp/case.sh || { echo "@@HARNESS base64 failed"; exit 1; }
 script -q -e -c "sh /tmp/case.sh" /dev/null
@@ -284,11 +287,21 @@ PTY
     "$name" "$cols" "$rows" "$run_uid" "${cap_code:-none}" "${cap_measured:-none}" \
     "${cap_restored:-none}" "$(key_legend "$name")" "$file" >> "$manifest"
   # Beside every capture, the last screen it drew as text: the same picture, readable without a
-  # terminal, so a reader who cannot open the .ansi can still see what the run showed.
-  screen "$file" > "${file%.ansi}.txt" 2>/dev/null || true
+  # terminal, so a reader who cannot open the .ansi can still see what the run showed. A missing or
+  # empty one fails the capture: the .txt is the artifact a reader inspects, so a run that cannot
+  # produce it has not finished its job, whatever the picture contained.
+  text_file="${file%.ansi}.txt"
+  text_why=""
+  if ! screen "$file" > "$text_file" 2>/dev/null; then
+    text_why="the capture's screen could not be read back into $text_file"
+  elif [ ! -s "$text_file" ]; then
+    text_why="the capture's screen was read back empty into $text_file"
+  fi
 
   cap_why=""
-  if [ "$rc" = 137 ] || [ "$rc" = 124 ]; then
+  if [ -n "$text_why" ]; then
+    cap_why="$text_why"
+  elif [ "$rc" = 137 ] || [ "$rc" = 124 ]; then
     cap_why="the capture did not finish within 120 s"
   elif [ -z "$cap_measured" ]; then
     cap_why="no @@SIZE line: the pty never ran the case"

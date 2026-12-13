@@ -15,6 +15,10 @@ import unicodedata
 
 CSI = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
 OTHER_ESC = re.compile(r"\x1b[()#][A-Za-z0-9]|\x1b[=>78]")
+# An OSC or DCS string runs to BEL or ST, and its body is not text: a capture is bytes from a run and
+# from whoever wrote the file, and what this prints must be the picture, never a sequence a terminal
+# would execute when a person opens the .txt.
+STRING_ESC = re.compile(r"\x1b([\]P^_X])[^\x07\x1b]*(?:\x07|\x1b\\)?")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -43,7 +47,7 @@ def render(data, rows, cols):
                         grid[row][x] = " "
             pos = match.end()
             continue
-        skip = OTHER_ESC.match(data, pos)
+        skip = OTHER_ESC.match(data, pos) or STRING_ESC.match(data, pos)
         if skip:
             pos = skip.end()
             continue
@@ -61,7 +65,9 @@ def render(data, rows, cols):
         if 0 <= row < rows and 0 <= col < cols:
             grid[row][col] = ch
         col += cell
-    return "\n".join("".join(line).rstrip() for line in grid)
+    # Nothing that is not the picture reaches the output: a control byte the capture carried through
+    # a path this reader does not model would otherwise be replayed on the reader's terminal.
+    return "\n".join(CONTROL.sub("", "".join(line)).rstrip() for line in grid)
 
 
 def main(argv):
