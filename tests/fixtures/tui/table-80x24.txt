@@ -1,13 +1,13 @@
                                                            NON-ROOT / READ ONLY 
 ────────────────────────────────────────────────────────────────────────────────
-01 / MIRROR INDEX   02 RANKED   /   01 REJECTED                                 
+▸ 01 / MIRROR INDEX   02 RANKED   /   01 REJECTED                               
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │      #   HOST             LATENCY  MB/s      BEHIND    VERIFIED  REC         │
 │▌[x]  01  mirror.example   21 ms    12.4 MB/s 3h        yes       Recommended │
 │ [ ]  02  slow.example ?   88 ms    ?         ahead     no                    │
 │  -   --  gone.example                                  404       HTTP 404 not│
 └──────────────────────────────────────────────────────────────────────────────┘
-┌ Detail  [ -updates ]   -security ────────────────────────────────────────────┐
+┌  Detail  [ -updates ]   -security ───────────────────────────────────────────┐
 │mirrors: https://launchpad.net/ubuntu/+archivemirrors                         │
 │http://mirror.example/ubuntu/                                                 │
 │country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)         │
@@ -21,4 +21,4 @@
 └──────────────────────────────────────────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────
 PRIMARY  mirror.example   /   0 ALT                                             
- q/Esc quit · ↑↓ move · ←/→ pocket · Space check · Enter review the plan        
+   q/Esc quit · ↑↓ move · Space check · Enter plan · Tab · r probe · ? help     

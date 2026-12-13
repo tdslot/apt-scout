@@ -228,11 +228,16 @@ def links(files):
 
 
 def changed(base):
-    """Files this branch touches, committed or staged: an untracked file is invisible to git diff."""
+    """Files this branch touches, committed or staged: an untracked file is invisible to git diff.
+
+    A path this diff deletes is dropped: it has no text for the checks that follow, and keeping it
+    would make an ordinary deletion fail as "tracked but missing", which is the state that guard
+    exists to catch. A landed task's brief is therefore deleted, as D85 asks, without failing a gate.
+    """
     names = set()
     for revision in (base + '...HEAD', base):
         for line in git('diff', '--name-only', revision).split(NL):
-            if line.strip():
+            if line.strip() and os.path.exists(line.strip()):
                 names.add(line.strip())
     return sorted(names)
 

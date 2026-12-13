@@ -6,6 +6,8 @@
 
 **Probe**: The timed requests made to one candidate: the `InRelease` files of `<codename>-updates` and `<codename>-security` (freshness) and a ranged `Packages.xz` sample (throughput), plus time to first byte of the `-updates` request.
 
+**Re-probe**: Probing the run's own candidate set a second time with the same probe, from the TUI's `r` key: the measurements are taken again, the ranking is rebuilt, and no plan made before it survives.
+
 **Reference**: The canonical `archive.ubuntu.com` `InRelease` files; the baseline for freshness.
 
 **Lag** (shown in the ranked table as `behind`): How much older a mirror's `InRelease` `Date` is than the reference for the same pocket, in minutes, `0m` when it matches. It is freshness, never network latency, which is `latency`.

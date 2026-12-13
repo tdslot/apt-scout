@@ -50,7 +50,8 @@ second channel, never the first (`docs/spec/tui.md`, TUI-12).
 | `·` | settled, no verdict claimed | a settled progress line that reports work, not a result |
 | `█` `░` | filled and empty | a progress bar |
 | `—` | not measured | a table cell whose measurement never happened |
-| `…` | the text was cut | the end of a clipped fact |
+| `▸` | the section the keys act on | the two cells before the focused section's title |
+| `…` | the text was cut, or facts were not drawn | the end of a clipped fact, and the panel's last line when it left facts out |
 
 There is deliberately no `✓` or `✗` on a settled line: the screen holds the run's
 text, not its verdict, and a mark guessed from prose was removed in review of the live screen.
@@ -108,6 +109,10 @@ No decorative blank line, no title that repeats the neighbouring title.
 The detail panel shows the facts TUI-3 names, in its own order, and truncates only when the terminal has no
 room above three rows of table: a table that shows nothing is worse than a panel that holds fewer lines
 (`docs/spec/tui.md`, TUI-1 and TUI-3).
+A cut fact list is counted, not just cut: the panel's last drawn line reads `… N more`, so a short terminal
+says how many facts it left out.
+A decision dialog is the one place that wraps instead of truncating: its lines are the plan, and a wrapped
+plan line still reads whole (`docs/spec/tui.md`, TUI-14).
 
 ### Motion: only what the run is doing
 

@@ -18,7 +18,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::TuiDriver;
 use crate::apply::{self, APT_DIR, ApplyError, Touched};
 use crate::digest::sha256;
 use crate::fresh::{self, Probed};
@@ -26,6 +25,7 @@ use crate::plan::{Effect, FileState, Plan, PlanError, PlannedWrite, Platform, So
 use crate::sources::{self, MirrorRoot};
 use crate::tui::{Committed, Driver};
 use crate::verify::{self, SignatureStatus, VerifiedDate};
+use crate::{DEFAULT_TOP, TuiDriver};
 
 /// The `now_secs` every case hands `apply::apply`: 2026-11-12T00:00:00Z.
 ///
@@ -322,15 +322,33 @@ fn tui_seam() -> Result<String, Fault> {
     let mut driver = TuiDriver {
         root: true,
         sudo: String::from("sudo apt-scout --tui"),
-        ranked: &[],
+        // This case drives `commit`, so it writes the plan it was handed and reads no row: the
+        // ranking, the country map and the refusals stay empty here instead of being invented.
+        ranked: Vec::new(),
         apt_dir: Path::new(apply::APT_DIR),
         inventory: &inventory,
         roots: &roots,
         platform: Case::Apply.platform(),
-        countries: &std::collections::HashMap::new(),
+        countries: std::collections::HashMap::new(),
+        rejected: Vec::new(),
         run_country: None,
-        baseline: baseline.as_ref(),
+        baseline,
         pending: Some(plan),
+        // `r` is a re-probe, and this process makes no network request: with no candidate set
+        // `TuiDriver::reprobe` answers `None` before it builds a `Progress` or a probe, so no key
+        // this case could press reaches the network. The suite, the arch and the limit below are
+        // what such a pass would carry — the fixture's own suite, the arch the container matrix
+        // builds, the run's default row limit — and nothing here reads them.
+        reference: None,
+        candidates: Vec::new(),
+        codename: String::from("noble"),
+        arch: String::from("amd64"),
+        top: DEFAULT_TOP,
+        verbose: false,
+        // The harness asks no AS source and reads no environment, so there is no AS answer to
+        // remember and none to rank a mirror against.
+        mirror_asn: std::collections::HashMap::new(),
+        server_asn: None,
     };
     let lines = match driver.commit() {
         Committed::Written { lines } => lines,
