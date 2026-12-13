@@ -362,11 +362,24 @@ A merged slice is not a completed user inspection.
   [#178](https://github.com/tdslot/apt-scout/pull/178) the frame and wordmark, and
   [#179](https://github.com/tdslot/apt-scout/pull/179) the wide and compact table.
   The wide AS column shows a number, not a match; the panel can truncate long values.
-- [ ] **D16a — READY.** S4 inspector: resume [#180](https://github.com/tdslot/apt-scout/pull/180), not a second PR.
-  Check TUI-2/3/6 against actual panel widths and data, including missing data and long values.
-  Show the selected pocket's date and lag; only updates supply signature evidence for ranking.
-  Check the recommendation against the actual tie-break and keep rejected reasons reachable.
-- [ ] **D16b — BLOCKED by D16a.** [S5 interaction and responsive layout](docs/tasks/D16b.md).
+- [x] **D16a — DONE as [#180](https://github.com/tdslot/apt-scout/pull/180).** S4 inspector: the panel sits beside
+  the table from 120 columns and under it below; the pocket marker is the panel's `Block` title, so it costs no
+  content row; `←`/`→` switch the pocket. `the_narrow_panel_hides_no_mandated_fact` pins that the `selected:` line
+  is the panel's last line at 80x24, so no earlier fact was clipped, `the_table_keeps_its_three_rows_at_80x24`
+  pins the table, and `tests/fixtures/tui/table-80x24.txt` was regenerated to prove the opposite of the bug it
+  had accepted: all ten facts and all three rows are in the frame. The TUI-2/3/6 check this item asked for is those
+  tests plus the rejected path: a refused row reaches the panel as `status: rejected (<kind>)` with its `reason:`,
+  and the recommendation is the first checked mirror in rank order, which the `selected:` line states. Gates on
+  the merged head: `fmt`, `clippy`, `cargo test --locked` (387 + 7), `check-docs`, `scripts/docker-test.sh`
+  (52 PASS).
+  What it does not do: the pocket scopes only the signature line — the `-updates` and `-security` date and lag
+  pair is printed for both pockets — so "show the selected pocket's date and lag" above is only partly met, and
+  that is the remaining gap. TUI-3 asks for both suites' `Date` and lag, so the panel is not wrong; the pocket
+  switch does less than this item asked. The three notes the review and the security pass carried out of the
+  merge are D98, D99 and D100; none of them is D97, which is a table column constraint and not the panel.
+  [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [ ] **D16b — READY, unblocked by D16a merged as [#180](https://github.com/tdslot/apt-scout/pull/180).**
+  [S5 interaction and responsive layout](docs/tasks/D16b.md).
 - [ ] **D16c — BLOCKED by D16b.** [S6 review and result](docs/tasks/D16c.md).
 - [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
@@ -380,6 +393,21 @@ A merged slice is not a completed user inspection.
   selection is still a row index: at that width the checked row does not name its mirror. Display only — the confirmation
   dialog prints the full mirror — but the fix is a `Min` on the host column and a second pinned frame at a narrow size, so
   the regression is a diff next time. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [ ] **D98 — a fact with wide characters loses its ellipsis.** `clip` (`src/tui.rs:1269`) measures
+  `text.chars().count()` against a cell budget, so a two-cell character counts as one and a fact that
+  overflows by a cell is cut by the rect edge instead of ending in `…`. DESIGN.md promises the mark on
+  every clipped fact; no current source is known to supply a wide character, so this is latent, not
+  observed. Measure the clip in cells and pin one wide-character fact in a frame. The second-round review
+  of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [ ] **D99 — the unchecked row count in `draw_table`.** `lines.len() as u16` (`src/tui.rs:1185`) truncates on a
+  fact list past `u16::MAX` instead of refusing; unreachable today, because the panel composes a fixed set of ten
+  lines at most. Make it a conversion with a stated fallback, so a growing fact list cannot wrap the panel height
+  silently. The second-round review of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md]
+- [ ] **D100 — a small terminal drops facts without saying so.** The panel takes the rows its facts need and
+  never more than leaves three rows of table (`src/tui.rs:1185`), so a short terminal stops listing the last facts and
+  nothing says more exist: the screen shows fewer facts, not a cut panel. A "more facts below" mark would say so, and it
+  costs a content row itself, so it needs the density rule and a glyph in DESIGN.md in the same PR. The
+  security pass on #180 found it; it predates that PR. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
