@@ -806,7 +806,8 @@ constructed environment to any child.
   pin `taiki-e/install-action@v2` by commit SHA because it is what decides the `cross` version and therefore the
   image — or record why each float stays acceptable.
 
-- [x] **D105 — DONE as [#190](https://github.com/tdslot/apt-scout/pull/190).** The threat model's TUI section
+- [x] **D105 — DONE as [#190](https://github.com/tdslot/apt-scout/pull/190), squash-merged as `e2e8e84`.** The
+  threat model's TUI section
   described the TUI of two milestones earlier: section 0 item 4 said it "writes nothing, so terminal input still
   reaches no decision, path, byte or exit code", B7 said "`src/tui.rs` is read only", and B7's selection bullet
   said the checked set held row indices. D16a gave the TUI a writer seam and D16b moved the checked set to mirror
@@ -826,8 +827,8 @@ constructed environment to any child.
   decision records, not the section the item started from. Pinned counts held — nine numbered `7.x`
   rulings, three `G` rulings, nine boundary sections, "Twelve rulings" once — no gap carries the
   `OPEN — needs a human ruling` marker, and `check-docs` is `failures 0`.
-  [SPEC: no requirement changed; docs/AGENTS.md ownership, docs/threat-model.md section 0 items 3–4, A10 and B7,
-  docs/decisions/0012, and the `src/tui.rs` module doc]
+  [SPEC: no requirement changed; docs/AGENTS.md ownership and its mirror bullet in the root AGENTS.md,
+  docs/threat-model.md section 0 items 3–4, A10 and B7, docs/decisions/0012, and the `src/tui.rs` module doc]
 
 ## Change log
 
