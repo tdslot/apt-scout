@@ -9,7 +9,7 @@ Durable design records for apt-scout: the normative spec chapters (`spec/`), the
 
 ## Ownership
 
-The architect writes and maintains these records. The human approves any change to a ruling, to the S1–S17 acceptance set, or the closure of an open design gap; an agent may not soften or re-open one.
+The architect writes and maintains these records. Any change to a ruling, to the S1–S17 acceptance set, or the closure of an open design gap is approved by the human, or by an Oracle audit that names the ruling, states what it changes and why, and is quoted in the pull request that makes the change; an agent may not approve its own change, and no one may soften or re-open a ruling. Adding a boundary the record does not hold is not a change to a ruling: it is a decision for the human.
 
 Task order, task states, merged PRs, and verification evidence live in `ROADMAP.md`, except the evidence archive under `history/`; otherwise never here.
 
@@ -21,7 +21,7 @@ Task order, task states, merged PRs, and verification evidence live in `ROADMAP.
 - Superseded rulings are replaced in place, never annotated as history.
 - Appendix A is the delta ledger: every `SPEC.md` change is either `APPLIED` with its section or `PENDING` with its owner. An item with neither is a defect.
 - `plans/` is untracked scratch for the coder and the reviewer; nothing durable lives there. That is a working convention, not an enforced rule: `.gitignore` does not list it, so keeping it out of commits is the author's job.
-- A gap is a question until a human rules it. Section 8 records the rulings that closed the three gaps; an agent may not re-open one, soften one, or read a ruling as if it answered a different question.
+- A gap is a question until it is ruled — by the human, or by an Oracle audit recorded as the ownership paragraph requires. Section 8 records the rulings that closed the three gaps; an agent may not re-open one, soften one, or read a ruling as if it answered a different question.
 
 ## Work Guidance
 

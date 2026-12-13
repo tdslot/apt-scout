@@ -69,10 +69,12 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    it are a usage error (exit 2) that names the typed flag and is refused in the parser, before any backup is opened
    (`src/main.rs:158`).
    D81 ruled the mirror-list cache out of v1, so no task builds one.
-4. **The TUI exists and is read only.** `Cargo.toml` carries `ureq`, `crossterm` and `ratatui` (ADR-0013); 
-   `--tui` draws the ranked table from what the run already read, opens no apt file of its own, opens
-   no backup and writes nothing, so terminal input still reaches no decision, path, byte or exit code
-   (B7).
+4. **The TUI exists and reaches the writer only through its driver.** `Cargo.toml` carries `ureq`,
+   `crossterm` and `ratatui` (ADR-0013); `--tui` draws the ranked table from what the run already read,
+   opens no apt file of its own and opens no backup. A keystroke is authorization for exactly one thing,
+   the confirm step, and it carries no data: the plan is built and validated before the dialog prints it,
+   `Driver::commit()` takes no arguments (`src/tui.rs:162-168`, ADR-0014), and a non-root run prints the
+   `sudo apt-scout --tui` line and exits 3 instead of writing (B7).
    Terminal *status* is read, through `std::io::IsTerminal`: whether stdout is a terminal decides whether the report
    carries colour (`src/main.rs:2089–2093`), and whether stderr is a terminal decides whether a progress line is drawn
    at all (`src/main.rs:2169`), so the same run under a pipe prints the same words and no escapes.
@@ -406,22 +408,26 @@ The plan handed from one process to a root process, which this entry used to des
 
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
-Existing: `src/tui.rs` is read only. The key match is `src/tui.rs:195-216` (`q`, `Esc`, Ctrl-C,
-arrows, `j`, `k`, a resize, everything else ignored), and the module imports no
-`apply`, `plan` or `sources` item (`src/tui.rs:7-23`). The area comes from `window_size()`
-(`src/tui.rs:142`) with a fixed 80x24 fallback, so building the terminal calls no
-`backend.size()` and therefore never resolves `tput` through `PATH` (`src/tui.rs:142-157`).
+Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item (`src/tui.rs:27-29`); it reaches the
+writer only through `trait Driver` (`src/tui.rs:162-168`), which `src/main.rs` implements, and `commit()`
+takes no arguments, so a key has nothing to pass it. The key match is `fn route` (`src/tui.rs:1917`):
+`q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r`, `?` and a resize,
+everything else ignored. The area comes from `window_size()` (`src/tui.rs:20`, `:1872`) with a fixed
+80x24 fallback, so building the terminal calls no `backend.size()` and therefore never resolves `tput`
+through `PATH`.
 
 What the design imposes now so D13 does not have to revisit it:
 - A keystroke is authorization for exactly one thing: the confirm step. It never carries data.
 - Custom mirror URLs typed in the TUI (docs/spec/apply.md, Custom URLs) are input A4: they are validated and probed
   before the plan is built and reach it only through B4's re-validation.
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
-- The selection TUI-5 adds is a set of **row indices**, not of display strings: `State::checked` holds
-  indices and `primary_and_alternatives` returns indices, because `escape::control_free` is not
-  injective — two mirrors can escape to the same text, and a lookup by string would tick one row and
-  prepare another. A URI is never minted from anything the screen holds: the plan takes the probed
-  entry at that index.
+- The selection TUI-5 adds is a set of **mirror identities**, never display strings and never row
+  numbers: `State::checked` holds `MirrorId`, the mirror's own URL (`src/tui.rs:151-154`, `:294`), and
+  `primary_and_alternatives` (`src/tui.rs:370`) resolves each identity to its current row, because
+  `escape::control_free` is not injective — two mirrors can escape to the same text, and a lookup by
+  string would tick one row and prepare another — and because a re-probe rebuilds the table, so a row
+  number from before it would tick one mirror and prepare another (TUI-15, ADR-0016). A URI is never
+  minted from anything the screen holds: the plan takes the probed entry that identity resolves to.
 - TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the
   confirmation, so `Enter` on the dialog confirms a plan that already exists and is already on screen.
   The keystroke still carries no data — it selects between two options a keystroke is allowed to
