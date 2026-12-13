@@ -380,25 +380,48 @@ A merged slice is not a completed user inspection.
   switch does less than this item asked. The three notes the review and the security pass carried out of the
   merge are D98, D99 and D100; none of them is D97, which is a table column constraint and not the panel.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D16b — IN PROGRESS: spec pass written, no code.** Unblocked by D16a merged as
-  [#180](https://github.com/tdslot/apt-scout/pull/180). [S5 interaction and responsive layout](docs/tasks/D16b.md).
-  Spec pass on `feat/tui-interaction-layout`, before any code: `docs/spec/tui.md` gains `TUI-14` (a view too
-  small to show the whole plan confirms nothing, a plan line wraps instead of ending in an ellipsis, a resize
-  re-lays-out or keeps the dialog with an inert `Enter`) and `TUI-15` (a re-probe invalidates every plan built
-  before it, a key pressed while it ran acts on nothing, and the checked set survives by mirror URI, never by
-  row index), `TUI-6` gains the help dialog and the rule that only a dialog's own footer keys act, and `TUI-1`
-  gains the panel's counted cut mark. The why is
-  [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md).
-  `D100` is folded in below, so the small-height rule and the mark are one change. `SPEC.md` moves `TUI-1` from
-  `implemented` to `partial` (the mark does not exist yet) and adds the two new rows as `planned`.
-  No code, no test and no pull request exists yet; acceptance is those four requirement bodies plus the layouts
-  the brief names (wide, docked, 80x24, undersized, and resize during confirmation).
-  The code PR also rewrites the LIMITATIONS paragraph of `man/apt-scout.1`, which still says the TUI lacks
-  "the rest of the key map".
-  One sentence outside the agents' reach goes stale with it: `AGENTS.md`'s `src/tui.rs` bullet says the checked
-  set is stable by row index because the entries are fixed for the run, which a re-probe makes false; that needs
-  the human's own `chore:` change, and `TUI-15` is the authority until it lands.
-  [SPEC: docs/spec/tui.md, SPEC.md, docs/decisions/0016]
+- [x] **D16b — DONE as [#188](https://github.com/tdslot/apt-scout/pull/188).** S5 interaction and responsive
+  layout, unblocked by D16a merged as [#180](https://github.com/tdslot/apt-scout/pull/180). The spec pass landed in
+  the same PR, before the code: `docs/spec/tui.md` gained `TUI-14` (a view too small to show the whole plan
+  confirms nothing, a plan line wraps instead of ending in an ellipsis, a resize keeps the dialog with an inert
+  `Enter`) and `TUI-15` (a re-probe invalidates every plan built before it, a key pressed while it ran acts on
+  nothing, and the checked set survives by mirror identity, never by row index), `TUI-6` gained the help dialog
+  and the rule that only a dialog's own footer keys act, and `TUI-1` gained the panel's counted cut mark. The why
+  is [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md). `D100` was folded into
+  this item, so the small-height rule and the mark are one change, and `SPEC.md` moved `TUI-1` and the two new
+  rows to `implemented`.
+  What shipped, each with the test that holds it: `Tab`/`Shift+Tab` focus with a mark that survives
+  `Palette::off` and a footer per focused section (`tab_cycles_focus_and_the_footer_names_the_focused_section`);
+  `?` opens the key map and changes nothing
+  (`the_help_dialog_shows_the_key_map_and_changes_nothing`,
+  `no_dialog_acts_on_a_key_its_footer_does_not_name`); `r` re-probes and rebuilds
+  (`the_first_enter_after_a_re_probe_builds_the_new_plan_and_writes_nothing`,
+  `the_keys_queued_while_the_run_worked_are_dropped`, `a_result_that_arrives_after_the_run_left_the_table_is_discarded`);
+  the checked set survives by identity
+  (`a_re_probe_keeps_only_the_checks_the_new_result_still_ranks`, which reorders the rows and proves an
+  index-keyed set would fail); the plan does not open on a screen that cannot draw it
+  (`a_plan_the_terminal_cannot_draw_does_not_open`, `an_undersized_confirmation_keeps_its_plan_and_refuses_enter`,
+  `a_refused_resize_keeps_enter_off_a_plan_the_screen_cannot_draw`); the panel counts what it kept back
+  (`a_short_terminal_counts_the_facts_the_panel_left_out`). `tests/fixtures/tui/table-80x24.txt` was regenerated
+  by `regenerate_the_frame_fixture`, and its three changed lines are the focus mark, one title space and the key
+  bar.
+  Gates on the head that merged: `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D
+  warnings`, `cargo test --locked` (409 + 7, 1 ignored), the `--cfg apt_scout_write_harness` build,
+  `check-docs` (`124` rows, `0` failures), `check-c-surface.sh` (5 PASS), and `scripts/docker-test.sh`
+  **61 PASS / 0 FAIL**. That last number is also a correction: earlier runs on this branch, and the 52 PASS
+  recorded for D16a, stopped at the seven-minute command bound rather than at the end of the suite, so they
+  reported a subset. The suite now runs detached and is polled, which is how a bound of that kind is reported.
+  Review: `PASS WITH NOTES` after three rounds — round 1 ran out of inspection budget and round 2 declared the
+  gaps instead of greening them, so round 3 answered C, D, drain, harness, docs and style explicitly. Security:
+  `PASS WITH NOTES`. Both verdicts name the head they judged, and both notes were closed in this PR rather than
+  carried: the review's P2 was that the key gate measured a size the frame might not be drawn at, and the fix
+  made the measured size and the drawn size one number on every path, falling back to the drawn size when a
+  resize is refused. Security found no P0/P1 across two rounds and confirmed `src/apply.rs` and `src/plan.rs`
+  byte-identical to `develop`.
+  What it does not do: `Insert` and `Delete` stay unassigned with D18 and D19; the panel's pocket scopes the
+  signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16 and
+  runs next, which is why this item is DONE and the milestone is not.
+  [SPEC: docs/spec/tui.md]
 - [ ] **D16c — BLOCKED by D16b.** [S6 review and result](docs/tasks/D16c.md).
 - [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition

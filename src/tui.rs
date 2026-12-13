@@ -2155,6 +2155,22 @@ fn drain_queued(
     }
 }
 
+/// The size the key gate measures after the terminal was asked for `measured`: `measured` when the
+/// terminal accepted it, and `current` — the size the frame is still drawn at — when it refused.
+///
+/// The frame is drawn at the terminal's own viewport, and only an accepted resize moves it, so the
+/// gate and the drawing are one number on every path. The refusal is dropped on purpose rather than
+/// surfaced: a terminal that keeps its size is still a terminal at that size, so what a refused
+/// resize must not do is believe itself. Keeping `current` is the fail-closed half of TUI-14 — a
+/// terminal that grew while the resize failed cannot arm `Enter` on a plan the smaller frame still
+/// cannot draw, and growing again retries the same plan (docs/spec/tui.md, TUI-14; ADR-0016).
+fn adopt_area(current: Rect, measured: Rect, resize: impl FnOnce(Rect) -> io::Result<()>) -> Rect {
+    match resize(measured) {
+        Ok(()) => measured,
+        Err(_) => current,
+    }
+}
+
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
 /// read or draw error, and a panic (the hook restores before it chains to the previous one).
 pub fn run(
@@ -2232,15 +2248,16 @@ pub fn run(
                             let mut work = Working::start(&mut session.terminal, palette);
                             driver.reprobe(&mut work)
                         };
+                        let mut drained = area;
                         drain_queued(
                             || event::poll(std::time::Duration::ZERO),
                             event::read,
-                            &mut area,
+                            &mut drained,
                         );
                         // The frame is drawn against a fixed viewport, so a size the drain measured
-                        // is the size the next draw is given — the same pair the `Resize` arm above
-                        // applies.
-                        session.terminal.resize(area).ok();
+                        // is the size the next draw is given — the same pair the `Resize` arm below
+                        // applies, and refused the same way.
+                        area = adopt_area(area, drained, |size| session.terminal.resize(size));
                         if let Some(next) = install_reprobe(&screen, &mut state, answer) {
                             owned = Some(next);
                         }
@@ -2249,8 +2266,8 @@ pub fn run(
                 }
             }
             Ok(Event::Resize(width, height)) => {
-                area = Rect::new(0, 0, width, height);
-                session.terminal.resize(area).ok();
+                let measured = Rect::new(0, 0, width, height);
+                area = adopt_area(area, measured, |size| session.terminal.resize(size));
                 false
             }
             Ok(_) => false,
@@ -2276,10 +2293,10 @@ mod tests {
     use super::{
         CONFIRM_KEYS, Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView,
         Model, NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route,
-        Screen, State, Token, Tone, TooSmall, WORDMARK, area_of, clip, counted_cut, drain_queued,
-        draw, draw_dialog, install_reprobe, key_bar_text, lag_cell, letter, live_frame, plan_fits,
-        plan_rows, primary_and_alternatives, progress_bar, route, scheme_of, speed_bar, spin_of,
-        split_stage, wordmark_lines, wrapped,
+        Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, clip, counted_cut,
+        drain_queued, draw, draw_dialog, install_reprobe, key_bar_text, lag_cell, letter,
+        live_frame, plan_fits, plan_rows, primary_and_alternatives, progress_bar, route, scheme_of,
+        speed_bar, spin_of, split_stage, wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -4409,6 +4426,64 @@ mod tests {
                 "the plan needs {needs} rows and the terminal has 12"
             )),
             "{text}"
+        );
+    }
+
+    /// A terminal that reports a size it then refuses to take keeps drawing at the size it had, so
+    /// the gate has to measure that size rather than the one it was told about: a grow the terminal
+    /// refused leaves `Enter` disarmed on a plan the smaller frame cannot draw, which is the
+    /// fail-closed direction TUI-14 names (docs/spec/tui.md, TUI-14; ADR-0016).
+    #[test]
+    fn a_refused_resize_keeps_enter_off_a_plan_the_screen_cannot_draw() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        driver.plan = tall_plan();
+        // The size the terminal reported fits the plan; the size it kept does not, so the two
+        // measurements disagree and the one the frame is drawn at decides.
+        let kept = Rect::new(0, 0, 80, 12);
+        assert!(
+            plan_fits(&driver.plan, SCREEN),
+            "the reported size must be able to draw the fixture plan"
+        );
+        assert!(
+            !plan_fits(&driver.plan, kept),
+            "the kept size must not be able to draw the fixture plan"
+        );
+
+        // The terminal grew while the resize failed: `Enter` is pressed with the frame still at the
+        // size it refused to leave.
+        let area = adopt_area(kept, SCREEN, |_| {
+            Err(std::io::Error::other("resize refused"))
+        });
+        assert_eq!(
+            area, kept,
+            "a refused resize armed the gate on a size the screen does not have"
+        );
+        let confirm = Screen::Confirm {
+            lines: driver.plan.clone(),
+        };
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            area,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("a refused resize let `Enter` through on a view too small for the plan"),
+        }
+        assert_eq!(
+            driver.commits, 0,
+            "a refused resize let the plan be written by a view that cannot draw it"
         );
     }
 
