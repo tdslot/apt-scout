@@ -380,8 +380,9 @@ A merged slice is not a completed user inspection.
   switch does less than this item asked. The three notes the review and the security pass carried out of the
   merge are D98, D99 and D100; none of them is D97, which is a table column constraint and not the panel.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [x] **D16b — DONE as [#188](https://github.com/tdslot/apt-scout/pull/188).** S5 interaction and responsive
-  layout, unblocked by D16a merged as [#180](https://github.com/tdslot/apt-scout/pull/180). The spec pass landed in
+- [x] **D16b — DONE as [#188](https://github.com/tdslot/apt-scout/pull/188), merged as `3bf9723`.** S5
+  interaction and responsive layout, unblocked by D16a merged as
+  [#180](https://github.com/tdslot/apt-scout/pull/180). The spec pass landed in
   the same PR, before the code: `docs/spec/tui.md` gained `TUI-14` (the dialog opens only when the terminal
   can draw every plan line wrapped plus its frame and footer, a view below that confirms nothing and says how
   many rows it needs, no key bar names `Enter` there, a plan line wraps instead of ending in an ellipsis, and a
@@ -422,10 +423,10 @@ A merged slice is not a completed user inspection.
   resize is refused. Security found no P0/P1 across two rounds and confirmed `src/apply.rs` and `src/plan.rs`
   byte-identical to `develop`.
   What it does not do: `Insert` and `Delete` stay unassigned with D18 and D19; the panel's pocket scopes the
-  signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16 and
-  runs next, which is why this item is DONE and the milestone is not.
+  signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16,
+  which comes after D16c and D16d, and that is why this item is DONE and the milestone is not.
   [SPEC: docs/spec/tui.md]
-- [ ] **D16c — BLOCKED by D16b.** [S6 review and result](docs/tasks/D16c.md).
+- [ ] **D16c — READY.** [S6 review and result](docs/tasks/D16c.md).
 - [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
@@ -448,14 +449,15 @@ A merged slice is not a completed user inspection.
   fact list past `u16::MAX` instead of refusing; unreachable today, because the panel composes a fixed set of ten
   lines at most. Make it a conversion with a stated fallback, so a growing fact list cannot wrap the panel height
   silently. The second-round review of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md]
-- [ ] **D100 — FOLDED INTO D16b.** The panel takes the rows its facts need and
-  never more than leaves three rows of table (`src/tui.rs:1185`), so a short terminal stops listing the last facts and
+- [x] **D100 — DONE, folded into D16b as [#188](https://github.com/tdslot/apt-scout/pull/188).** The panel takes the
+  rows its facts need and never more than leaves three rows of table (`src/tui.rs:1185`), so a short terminal
+  stops listing the last facts and
   nothing says more exist: the screen shows fewer facts, not a cut panel. `TUI-1` now requires the last line the
   panel draws to state how many facts it kept back, as `… N more`, and
   [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) is why it is a counted mark
   and not a scrolling panel; `DESIGN.md`'s density paragraph and its `…` glyph row state the appearance. D16b's
-  layout work moves the same arithmetic, so this is one change, not two: the row closes with D16b's pull request
-  and carries no work of its own. The security pass on #180 found it; it predates that PR.
+  layout work moved the same arithmetic, so it was one change, not two: the mark landed with that pull request,
+  and this row carried no work of its own. The security pass on #180 found it; it predates that PR.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
