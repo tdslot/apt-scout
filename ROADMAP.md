@@ -747,9 +747,10 @@ constructed environment to any child.
   B9 states that the container compiling the C is chosen by `cross` itself, that neither workflow names an image
   or a digest, and that `taiki-e/install-action@v2` floats on a major tag, so a new image reaches the shipped
   artifact with no diff in this repository. That risk is stated and owned by nobody: no ledger item decides
-  whether to pin the image, and no check observes it. This item is that decision — pin the container by digest in
-  a `Cross.toml` or in the workflow, or record why the float stays acceptable — made before the next release, not
-  carried silently by the threat model.
+  whether to pin the image, and no check observes it. This item is that decision, made before the next release,
+  not carried silently by the threat model: pin the container by digest in a `Cross.toml` or in the workflow, and
+  pin `taiki-e/install-action@v2` by commit SHA because it is what decides the `cross` version and therefore the
+  image — or record why each float stays acceptable.
 
 ## Change log
 
