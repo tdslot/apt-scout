@@ -496,8 +496,10 @@ A merged slice is not a completed user inspection.
   `stty -g` before and after, a manifest naming the revision, the dirty flag, `--version` and every capture's
   uid, exit code and restoration result, and `scripts/tui-capture-text.py` writing the last screen beside each
   capture so a reader without a terminal sees what the check asserted on.
-  Evidence on the merged head: `TUI-DEMO 10 checks, 10 PASS, 0 FAIL, 7 captures`, `SUITE 62 PASS, 0 FAIL, 0 SKIP`,
-  `cargo test` 422 + 7, clippy clean under both cfgs, `check-docs` `failures 0`.
+  Evidence: `TUI-DEMO 10 checks, 10 PASS, 0 FAIL, 7 captures` and `SUITE 62 PASS, 0 FAIL, 0 SKIP`, the captures taken
+  at `1341c06` with the tree dirty and the matrix on `606430b`, which carry the same `.rs` tree the merge has
+  (`git diff 1341c06 82d5cab -- '*.rs'` is empty); `cargo test` 422 + 7, clippy clean under both cfgs, `check-docs`
+  `failures 0`.
   What the review and the security audit found, all closed in the PR: the fixture build was indistinguishable
   from a release one and now appends ` offline-demo` to `--version`; the new MUST had no check behind it, and
   proving one found two defects in the harness itself (a `fail` call before `fail` was defined, `--smoke` reusing
@@ -558,10 +560,11 @@ A merged slice is not a completed user inspection.
   waits on it, because `TEST-11`'s build and captures are `scripts/tui-demo.sh`'s own. [SPEC: docs/spec/testing.md]
 - [ ] **D109 — PENDING.** The live screen prints its own escape sequence as text. `Sink::rewrite` and
   `Reporter::rewrite` assign `escape::control_free(line)` (`src/tui.rs:673-676`, `:695-698`) because every line they
-  hold was composed elsewhere, while the run hands them a line it composed itself with the spinner's colour in it
-  (`main.rs:1357`, `phase()` → `draw()`). The escaping boundary therefore turns the app's own SGR into the visible
-  text `\x1b[38;2;233;84;32m` for as long as the working screen is up, and `spin_of(&self.line)` reads that
-  backslash instead of a Braille glyph (`src/tui.rs:718-720`), so the spinner TUI-13 promises never animates there.
+  hold was composed elsewhere, while the run hands them a line it composed itself with the spinner's colour in it:
+  the accent is chosen at `main.rs:847` and the composed phase line is pinned by a test at `main.rs:9523`. The
+  escaping boundary therefore turns the app's own SGR into the visible text `\x1b[38;2;233;84;32m` for as long as
+  the working screen is up, and `spin_of` (`src/tui.rs:727`, called at `:596` and `:657`) reads that backslash
+  instead of a Braille glyph, so the spinner TUI-13 promises never animates there.
   Found by D16d's offline launch, which is what it is for: the final frame is clean, so no fixture text and no
   assertion would have caught it (`/tmp/apt-scout-captures/c4db13e-dirty/wide.ansi`, one line after a drawn
   frame). Closing it moves composition and not the boundary: the accent the screen draws the line with has to reach
@@ -579,6 +582,12 @@ A merged slice is not a completed user inspection.
   without a terminal exits 2 and names the terminal`), and the live container run printed the rewrite plan for the
   fixture sources. D16 is the visual inspection; nothing here claims visual acceptance.
 - [ ] **D16 — READY.** User visually inspects the finished laptop terminal UI.
+  The run to inspect is `bash scripts/tui-demo.sh` on the laptop, and the captures in
+  `/tmp/apt-scout-captures/<revision>/` beside it, each `<name>.txt` readable without a terminal.
+  What is already known and is not a new defect: the AS cell and the panel's `ip:`/`as:` read `unknown` (the scene
+  answers no geolocation), localization is a non-decision (`D79`), `D97` collapses the host cell at a narrow width,
+  `D98` can lose a wide character's ellipsis, `D106` leaves checked alternatives out of the plan, and `D109` shows
+  the working screen's own escape sequence as text with no spinner.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
 - [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
