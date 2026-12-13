@@ -481,7 +481,26 @@ A merged slice is not a completed user inspection.
   `Char('y')` carrying a modifier other than Ctrl still confirms (`D107`), which needs a loop seam or an untested
   guard and is not urgent.
   [SPEC: docs/spec/tui.md, SPEC.md, docs/spec/apply.md, GLOSSARY.md]
-- [ ] **D16d — READY.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
+- [ ] **D16d — IN PROGRESS.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
+  The spec pass settled the shape before any code: `apt_scout_offline_demo` is the second test-only cfg, it compiles
+  `src/demo.rs`, whose `Fetch` answers the whole scene from constants and `tests/fixtures/tui/`, and `net()` in
+  `main.rs` is the one seam the cfg swaps, so the production `run()` → `tui::run` path draws fixture data with no
+  request leaving the process
+  ([ADR-0017](docs/decisions/0017-why-the-fixture-launch-is-a-compiled-in-answer-set.md) carries why that shape and
+  not a runtime knob, a `__demo` subcommand or a local server; `TEST-11` carries the rules: the cfg, the scene's
+  content, the seven captures, `stty -g`, the manifest and the container rules).
+  What the coder builds: `src/demo.rs` with the page fixture and the per-mirror answers, the two `net()` call sites,
+  the `build.rs` name, the unit tests that tie the page to the answer table, and `scripts/tui-demo.sh --capture-all`
+  writing `/tmp/apt-scout-captures/<revision>/`, with `scripts/tui-capture-text.py` reading a capture back as the
+  screen it drew.
+  What the inspection is expected to show, and what it must not read as a new defect: the table's AS cell and the
+  panel's `ip:` and `as:` read `unknown`, because the scene answers no geolocation and no DNS; localization is a
+  non-decision, since `D79` ships no catalogue, so every capture is English and claims no locale; a second checked
+  row states `primary: <host> · 1 alternative` while the plan and the write carry the primary only (`D106`); at the
+  undersized width the host cell collapses (`D97`); and a wide-character fact that overflows by one cell can lose
+  its ellipsis (`D98`, latent until this scene supplies a wide character).
+  Captures are what the user inspects: `D16` is the acceptance and nothing here claims it.
+  [SPEC: docs/spec/testing.md, docs/spec/tui.md, GLOSSARY.md]
 - [ ] **D96 — PENDING.** The last unescaped dialog lines. The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
   `relative` path (the `(new file, mode 0600)` and `{relative}:{line}` lines), and the `Refused` branch forwards
@@ -522,6 +541,22 @@ A merged slice is not a completed user inspection.
   `Terminal::run`'s event match that a unit test can drive or a guard nothing tests, and it prefers failing the
   session closed when `EnableBracketedPaste` errors to continuing without it. Picked up with the TUI review
   leftovers above; it blocks nothing and no ruling moves. [SPEC: docs/spec/tui.md]
+- [ ] **D108 — READY, human `chore:` PR; no delivery agent may make it.** The agent-forbidden files `D16d` makes
+  stale. `AGENTS.md` needs a Project bullet for `src/demo.rs` and one for `scripts/tui-capture-text.py`, the
+  `build.rs` sentence says it declares one cfg and now declares two, and the `scripts/tui-demo.sh` bullet does not say
+  the script can capture, build a second configuration, or read a capture back as the screen it drew. The rule that
+  keeps every agent out of `AGENTS.md` is what puts this in a human's hands; no code depends on it and no requirement
+  waits on it, because `TEST-11`'s build and captures are `scripts/tui-demo.sh`'s own. [SPEC: docs/spec/testing.md]
+- [ ] **D109 — PENDING.** The live screen prints its own escape sequence as text. `Sink::rewrite` and
+  `Reporter::rewrite` assign `escape::control_free(line)` (`src/tui.rs:673-676`, `:695-698`) because every line they
+  hold was composed elsewhere, while the run hands them a line it composed itself with the spinner's colour in it
+  (`main.rs:1357`, `phase()` → `draw()`). The escaping boundary therefore turns the app's own SGR into the visible
+  text `\x1b[38;2;233;84;32m` for as long as the working screen is up, and `spin_of(&self.line)` reads that
+  backslash instead of a Braille glyph (`src/tui.rs:718-720`), so the spinner TUI-13 promises never animates there.
+  Found by D16d's offline launch, which is what it is for: the final frame is clean, so no fixture text and no
+  assertion would have caught it (`/tmp/apt-scout-captures/c4db13e-dirty/wide.ansi`, one line after a drawn
+  frame). Closing it moves composition and not the boundary: the accent the screen draws the line with has to reach
+  it as a role, not woven into the text one boundary earlier. [SPEC: docs/spec/tui.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
@@ -775,17 +810,19 @@ constructed environment to any child.
   [#130](https://github.com/tdslot/apt-scout/pull/130) in `5efd20c`, and `errors.md` (
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
   [#132](https://github.com/tdslot/apt-scout/pull/132) in `f1da477`).
-  The reasons moved out of those nine chapters are cited back from thirty-nine requirements:
+  The reasons moved out of those nine chapters are cited back from forty requirements:
   `APPLY-1`, `APPLY-3`, `APPLY-7`, `APPLY-14`, `RESTORE-1`, `OUT-2`, `OUT-5`, `OUT-6`, `OUT-7`, `OUT-8`,
   `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`, `PLAT-2`, `NFR-1`, `NFR-4`, `NFR-10`, `PIPE-1`, `PIPE-3`, `PIPE-6`, `PIPE-7`,
-  `PIPE-8`, `LOC-3`, `LOC-4`, `LOC-6`, `LOC-7`, `LOC-8`, `LOC-14`, `TEST-1`, `TEST-2`, `TEST-3`, `CLI-3`,
+  `PIPE-8`, `LOC-3`, `LOC-4`, `LOC-6`, `LOC-7`, `LOC-8`, `LOC-14`, `TEST-1`, `TEST-2`, `TEST-3`, `TEST-11`, `CLI-3`,
   `CLI-7`, `CLI-21`, `CLI-23`, `CLI-25`, `TUI-14` and `TUI-15`.
-  One of the thirty-nine is not this pass's: `NFR-1` cites
+  One of the forty is not this pass's: `NFR-1` cites
   [ADR-0015](docs/decisions/0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md) for the
   TLS provider, recorded by D101, so the count moved from thirty-six by that decision and not by a chapter review;
   `TUI-14` and `TUI-15` arrive with
   [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) in D16b's spec pass, which
-  moved it from thirty-seven.
+  moved it from thirty-seven; `TEST-11` arrives with
+  [ADR-0017](docs/decisions/0017-why-the-fixture-launch-is-a-compiled-in-answer-set.md) in D16d's spec pass, which
+  moved it from thirty-nine.
   `platform.md` (the Pop!_OS rewrite in
   [ADR-0001](docs/decisions/0001-pop-os-security-suite-split.md), the codename order in
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as

@@ -1,6 +1,8 @@
 mod apply;
 mod countries;
 mod cymru;
+#[cfg(any(test, apt_scout_offline_demo))]
+mod demo;
 mod digest;
 mod distro;
 mod escape;
@@ -8,6 +10,11 @@ mod fresh;
 mod geo;
 #[cfg(apt_scout_write_harness)]
 mod harness;
+// The fixture launch replaces the network implementation itself, so in that one build `http::Net` and
+// the redirect helpers beside it have no caller at all. The dead-code lint is about a shipped build,
+// where they always do; this keeps the demo configuration's own `clippy -D warnings` pass honest
+// rather than reaching into `http` for item-level annotations (ADR-0017).
+#[cfg_attr(apt_scout_offline_demo, allow(dead_code))]
 mod http;
 mod manifest;
 mod mirrors;
@@ -26,7 +33,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use http::{Fetch, Net};
+use http::Fetch;
 
 /// The Launchpad archive-mirrors page the run reads; the escaping case serves its own body from here.
 pub(crate) const LAUNCHPAD: &str = "https://launchpad.net/ubuntu/+archivemirrors";
@@ -36,6 +43,21 @@ const TEXT_LIST: &str = "http://mirrors.ubuntu.com";
 const MAX_CANDIDATES: usize = 30;
 /// The `--top` default (docs/spec/cli.md: `--top <N>` shows N best mirrors, default 5).
 const DEFAULT_TOP: usize = 5;
+
+/// The one source of bytes a run reads. A fixture-launch build swaps this function's body and
+/// nothing else, so `run()` and the probe threads still hand `&dyn Fetch` to everything downstream
+/// and no type in the pipeline knows which implementation it was given (ADR-0017).
+#[cfg(not(apt_scout_offline_demo))]
+fn net() -> http::Net {
+    http::Net::new()
+}
+
+/// The fixture launch's answer set (`docs/spec/testing.md` TEST-11): built only by
+/// `scripts/tui-demo.sh`, which is the one place a screen is inspected against fixed data.
+#[cfg(apt_scout_offline_demo)]
+fn net() -> demo::Offline {
+    demo::Offline
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Args {
@@ -1473,7 +1495,7 @@ fn probe_candidates<S: Sink>(
         .map(|m| {
             let (codename, arch) = (codename.to_string(), arch.to_string());
             thread::spawn(move || {
-                let net = Net::new();
+                let net = net();
                 let r = probe::probe(&net, &m.url, &codename, &arch);
                 (m, r)
             })
@@ -2815,7 +2837,7 @@ fn run() -> Result<u8, (u8, String)> {
     })?;
     let arch = architecture()?;
     validate_preflight(&args, &arch)?;
-    let net = Net::new();
+    let net = net();
     // Geolocation is optional (SPEC.md, Resilience): failures are reported and the run continues.
     let mut geo = geo::Geo::default();
     if !args.no_geo {
@@ -4312,6 +4334,18 @@ mod tests {
         assert!(
             !compiled_in,
             "a default build must not carry the write harness"
+        );
+    }
+
+    /// The fixture launch is compiled out of every build but the one `scripts/tui-demo.sh` makes, so
+    /// a `build.rs` that ever set its cfg unconditionally fails here instead of shipping a binary
+    /// that answers network requests from a constant (`docs/spec/testing.md` TEST-11, ADR-0017).
+    #[test]
+    fn demo_cfg_is_off_in_a_default_build() {
+        let compiled_in = cfg!(apt_scout_offline_demo);
+        assert!(
+            !compiled_in,
+            "a default build must not carry the fixture launch"
         );
     }
 

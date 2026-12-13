@@ -1,0 +1,43 @@
+<!--
+  The mirror-list page of the fixture launch (ADR-0017, docs/spec/testing.md TEST-11).
+
+  Authored, not saved from a run: one screen has to carry a host long enough to be clipped, a
+  country name with a wide character, a country name with a control character, mirrors that are
+  accepted and mirrors that are refused all at once, and no single response from the live page does.
+
+  The control character is in a country heading, not in a URL, and that is the honest place for it:
+  a heading is foreign HTML that only `strip_tags` touches, so it reaches `Mirror.country` and the
+  renderer has to escape it (`escape::control_free`, docs/threat-model.md B7). A control character in
+  a URL would be refused by `mirrors::validate_url` before it became a row, and a wide character is
+  not a DNS name, so the heading is the one field a page can carry both in.
+-->
+<html><body>
+<table>
+<tr><th colspan="2">Lithuania</th></tr>
+<tr><td><a href="/ubuntu/+mirror/mirror.lt.example-archive">mirror.lt.example</a></td>
+<td><a href="http://mirror.lt.example/ubuntu/">http</a></td>
+<td><a href="https://mirror.lt.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><td><a href="/ubuntu/+mirror/mirror2.lt.example-archive">mirror2.lt.example</a></td>
+<td><a href="https://mirror2.lt.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><td><a href="/ubuntu/+mirror/unverified.example-archive">unverified.example</a></td>
+<td><a href="https://unverified.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><td><a href="/ubuntu/+mirror/gone.example-archive">gone.example</a></td>
+<td><a href="https://gone.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><th colspan="2">Germany</th></tr>
+<tr><td><a href="/ubuntu/+mirror/mirror-with-a-long-hostname.eu.archive.example-mirror.net-archive">mirror-with-a-long-hostname.eu.archive.example-mirror.net</a></td>
+<td><a href="https://mirror-with-a-long-hostname.eu.archive.example-mirror.net/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><td><a href="/ubuntu/+mirror/unreachable.example-archive">unreachable.example</a></td>
+<td><a href="http://unreachable.example/ubuntu/">http</a></td><td>100 Mbps</td></tr>
+<tr><th colspan="2">日本</th></tr>
+<tr><td><a href="/ubuntu/+mirror/mirror.jp.example-archive">mirror.jp.example</a></td>
+<td><a href="https://mirror.jp.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><th colspan="2">Lit[2Jhuania</th></tr>
+<tr><td><a href="/ubuntu/+mirror/mirror.esc.example-archive">mirror.esc.example</a></td>
+<td><a href="http://mirror.esc.example/ubuntu/">http</a></td><td>100 Mbps</td></tr>
+<tr><th colspan="2">France</th></tr>
+<tr><td><a href="/ubuntu/+mirror/notxz.example-archive">notxz.example</a></td>
+<td><a href="https://notxz.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+<tr><td><a href="/ubuntu/+mirror/stale.example-archive">stale.example</a></td>
+<td><a href="https://stale.example/ubuntu/">https</a></td><td>100 Mbps</td></tr>
+</table>
+</body></html>

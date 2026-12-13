@@ -1,27 +1,36 @@
 #!/usr/bin/env bash
-# See the TUI in a real terminal without touching this machine's apt files.
+# See the TUI in a real terminal without touching this machine's apt files or network.
 #
 # The binary always reads /etc/apt, so the only honest way to show it fixture data is a container
-# whose /etc/apt is a fixture. The container gets a TTY, runs as uid 1000 (so the write path is
-# refused and the run ends by printing the sudo apt-scout line), and its apt directory is mounted
-# read-only: nothing here can reach the host.
+# whose /etc/apt is a fixture. Every build here carries `--cfg apt_scout_offline_demo`, so the mirror
+# list, the probes and the geolocation sources come from a scene compiled into the binary
+# (ADR-0017): nothing leaves the container and the screen is reproducible.
 #
 #   bash scripts/tui-demo.sh                  build once, then look
 #   bash scripts/tui-demo.sh --check          print what it would run, and why, then exit
+#   bash scripts/tui-demo.sh --smoke          run the cases that need no terminal
+#   bash scripts/tui-demo.sh --capture-all    write every capture and its manifest under /tmp
 #   bash scripts/tui-demo.sh --image ubuntu:22.04
+#
+# A capture is a picture of one screen for a person to inspect; it is not visual acceptance.
 set -euo pipefail
+
+# The directory this script lives in, so the capture reader is found from any working directory.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 image=ubuntu:24.04
 fixture=tests/fixtures/tui/apt
 check_only=no
 smoke=no
+capture_all=no
 while [ "$#" -gt 0 ]; do
   case $1 in
     --check) check_only=yes ;;
     --smoke) smoke=yes ;;
+    --capture-all) capture_all=yes ;;
     --image) shift; image=$1 ;;
     --fixture) shift; fixture=$1 ;;
-    -h|--help) sed -n "2,11p" "$0"; exit 0 ;;
+    -h|--help) sed -n "2,15p" "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -31,20 +40,67 @@ target=x86_64-unknown-linux-musl
 platform=linux/amd64
 builder=ghcr.io/cross-rs/$target:main
 binary=target/tui-demo/apt-scout
+# The only build configuration that answers from a scene: the same cfg `build.rs` declares and
+# `docs/spec/testing.md` TEST-11 requires. A plain build carries neither the scene nor the name.
+demo_cfg='--cfg apt_scout_offline_demo'
 
 [ -n "$image" ] && [ -n "$fixture" ] || { echo "a flag was given without a value" >&2; exit 2; }
 [ -f "$fixture/sources.list" ] || {
   echo "no $fixture/sources.list: the demo needs a fixture apt directory" >&2; exit 2; }
 
+# Keys are pressed `keys_delay` seconds after the container starts, not as it starts: the run drops
+# the keys queued while it worked, by design (D16b), so input written before the table exists is
+# input the run is right to ignore. The scene is compiled in, so the probe finishes well inside the
+# delay; a run that is slower would keep the keys and fail its own assertions here, loudly.
+keys_delay=4
+
+# The seven captures, in the order `--capture-all` takes them: name|rows|cols|uid|extra args|keys|exit.
+# The keys are printf escapes and reach the run through the pty, which is the only thing the run
+# reads (a pipe on standard input would not be the terminal it draws on).
+cases='
+wide|50|160|1000||\x1b|0
+medium|40|120|1000||\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b|0
+compact|24|80|1000||\x1b|0
+undersized|8|30|1000||\r\r\x1b\x1b|0
+monochrome|30|100|1000|--no-color|\x1b|0
+nonroot-confirm|40|120|1000||\x1b[B\r\ryy\r|3
+root-write|40|120|0||\r\ryy\r|0
+'
+# What each capture's key script means, for the manifest a reader sees beside the picture.
+key_legend() {
+  case $1 in
+    wide|compact|monochrome) echo 'Esc (quit, no changes)' ;;
+    medium) echo 'Down x6 then Esc (panel on the first refused row)' ;;
+    undersized) echo 'Enter x2 then Esc x2 (the plan does not fit, so no dialog)' ;;
+    nonroot-confirm) echo 'Down, Enter, Enter, y, y, Enter (warning, dialog, sudo line, quit)' ;;
+    root-write) echo 'Enter, Enter, y, y, Enter (warning, dialog, write, quit)' ;;
+  esac
+}
+
 if [ "$check_only" = yes ]; then
   cat <<EOF
 This script would, in order:
-  1. build $binary with $builder (linux/amd64, static musl)
-  2. docker run --rm -it --platform $platform \
-       -v "$PWD/$fixture":/etc/apt:ro -v "$PWD/$binary":/apt-scout:ro -u 1000:1000 \
-       --entrypoint /apt-scout "$image" --tui --top 8
+  1. build $binary with $builder (linux/amd64, static musl) and RUSTFLAGS='$demo_cfg'
+  2. run it in $image as uid 1000 against a read-only fixture /etc/apt
 Reads: the fixture sources.list, and read-only /etc/apt inside the container.
-Writes: nothing. uid 1000 cannot write, so the run ends by printing the sudo line.
+Writes: nothing on this machine. uid 1000 cannot write, and every answer comes from the scene.
+The scene (tests/fixtures/tui/launchpad.html and src/demo.rs): a long host, a wide-character
+country, a control-character country, six accepted mirrors and four refused ones. Geolocation
+answers a failure on purpose, so the table's AS column and the panel's ip:/as: read unknown.
+
+--capture-all would take these seven captures, in one run each, under /tmp/apt-scout-captures/<rev>/:
+  name              size     uid    keys
+  wide              160x50   1000   Esc (quit, no changes)
+  medium            120x40   1000   Down x6 then Esc (panel on the first refused row)
+  compact           80x24    1000   Esc (quit, no changes)
+  undersized        40x14    1000   Enter then Esc (the plan does not fit, so no dialog)
+  monochrome        100x30   1000   Esc (quit, no changes), with --no-color
+  nonroot-confirm   80x24    1000   Down, Enter, Enter, y, Enter (warning, dialog, sudo line)
+  root-write        100x30   0      Enter, Enter, y, Enter (warning, dialog, write, quit)
+Each one is taken on a pseudo-terminal whose size was set with stty, records stty -g before the
+launch and after it exits, and passes only when the two are equal (TUI-11). The root case writes a
+container-local copy of the fixture and leaves no container behind; no host directory is mounted
+writable and network is none everywhere.
 Visual checklist:
   [ ] the table names each mirror with rank, country, latency, throughput and lag
   [ ] Space checks a row and the Detail panel follows the cursor
@@ -55,8 +111,38 @@ EOF
   exit 0
 fi
 
+# The one build every mode runs: the scene is compiled in, so nothing here needs a network. The
+# build runs as the host user, not root: a root build leaves root-owned files in target/, and the
+# one thing this script must not need is sudo to clean up after itself (review of #168).
+build_demo() {
+  mkdir -p target/tui-demo
+  echo "building $binary with $demo_cfg ..." >&2
+  docker run --rm --platform "$platform" -v "$PWD":/src -w /src \
+    -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e RUSTFLAGS="$demo_cfg" \
+    -e CARGO_TARGET_DIR=/src/target/tui-demo -e CARGO_HOME=/src/target/docker-cargo \
+    -e RUSTUP_HOME=/src/target/docker-rustup \
+    "$builder" sh -c '
+      set -e
+      # The cross image carries a toolchain but not this target, so the installer always runs; it is a
+      # no-op when the shared CARGO_HOME already has it (scripts/docker-test.sh uses the same one).
+      base=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu
+      cd /tmp
+      curl -sSfLO "$base/rustup-init"
+      curl -sSfLO "$base/rustup-init.sha256"
+      sha256sum -c rustup-init.sha256
+      chmod +x rustup-init
+      ./rustup-init -y --profile minimal --default-toolchain stable -t x86_64-unknown-linux-musl >/dev/null 2>&1
+      rm -f rustup-init rustup-init.sha256
+      . /src/target/docker-cargo/env
+      cd /src
+      cargo build --release --locked --target x86_64-unknown-linux-musl
+    ' >/dev/null
+  cp "target/tui-demo/$target/release/apt-scout" "$binary"
+}
+
 if [ "$smoke" = yes ]; then
-  [ -x "$binary" ] || { echo "run the script once to build $binary" >&2; exit 2; }
+  [ -x "$binary" ] || build_demo
   runner() {
     docker run --rm --platform "$platform" \
       -v "$PWD/$fixture":/etc/apt:ro -v "$PWD/$binary":/apt-scout:ro \
@@ -76,35 +162,267 @@ if [ "$smoke" = yes ]; then
   fi
   exit 0
 fi
-mkdir -p target/tui-demo
-echo "building $binary ..."
-# The build runs as the host user, not root: a root build leaves root-owned files in target/, and the
-# one thing this script must not need is sudo to clean up after itself (review of #168).
-docker run --rm --platform "$platform" -v "$PWD":/src -w /src \
-  -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e CARGO_TARGET_DIR=/src/target/tui-demo -e CARGO_HOME=/src/target/docker-cargo \
-  -e RUSTUP_HOME=/src/target/docker-rustup \
-  "$builder" sh -c '
-    set -e
-    # The cross image carries a toolchain but not this target, so the installer always runs; it is a
-    # no-op when the shared CARGO_HOME already has it (scripts/docker-test.sh uses the same one).
-    base=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu
-    cd /tmp
-    curl -sSfLO "$base/rustup-init"
-    curl -sSfLO "$base/rustup-init.sha256"
-    sha256sum -c rustup-init.sha256
-    chmod +x rustup-init
-    ./rustup-init -y --profile minimal --default-toolchain stable -t x86_64-unknown-linux-musl >/dev/null 2>&1
-    rm -f rustup-init rustup-init.sha256
-    . /src/target/docker-cargo/env
-    cd /src
-    cargo build --release --locked --target x86_64-unknown-linux-musl
-  ' >/dev/null
-cp "target/tui-demo/$target/release/apt-scout" "$binary"
 
-echo "opening the TUI: q or Esc leaves. Nothing is written."
-docker run --rm -it --platform "$platform" \
-  -v "$PWD/$fixture":/etc/apt:ro \
-  -v "$PWD/$binary":/apt-scout:ro \
-  -u 1000:1000 \
-  --entrypoint /apt-scout "$image" --tui --top 8
+if [ "$capture_all" = no ]; then
+  build_demo
+  echo "opening the TUI: q or Esc leaves. Nothing is written."
+  docker run --rm -it --platform "$platform" \
+    -v "$PWD/$fixture":/etc/apt:ro \
+    -v "$PWD/$binary":/apt-scout:ro \
+    -u 1000:1000 \
+    --entrypoint /apt-scout "$image" --tui --top 8 --any
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------------------------
+# --capture-all: every capture of TEST-11 in one run, under /tmp/apt-scout-captures/<revision>/.
+command -v timeout >/dev/null || {
+  echo "no timeout command: every capture is bounded, so this refuses rather than risk a hang" >&2
+  exit 2
+}
+
+revision=$(git rev-parse HEAD)
+short=$(git rev-parse --short HEAD)
+branch=$(git branch --show-current)
+dirty=$(git status --porcelain | wc -l | tr -d ' ')
+tree=clean
+[ "$dirty" = 0 ] || tree="dirty ($dirty files)"
+[ "$dirty" = 0 ] || short="$short-dirty"
+dir="/tmp/apt-scout-captures/$short"
+mkdir -p "$dir"
+manifest="$dir/MANIFEST"
+prefix="apt-scout-capture-$$"
+
+passed=0
+failed=0
+status=0
+pass() { passed=$((passed + 1)); echo "PASS $1"; }
+fail() { failed=$((failed + 1)); echo "FAIL $1"; status=1; }
+
+build_demo
+
+# The container's own shell, one script for every case: the case script arrives base64-encoded as
+# position 1, so no quoting layer can rewrite a key. `script` is what allocates the pty; `docker run`
+# without `-t` hands the container a pipe, and the run would exit 2 with its terminal message there.
+outer='set -u
+printf "%s" "$1" | base64 -d > /tmp/case.sh || { echo "@@HARNESS base64 failed"; exit 1; }
+script -q -e -c "sh /tmp/case.sh" /dev/null
+exit 0'
+
+# One capture. The pty script sets the size, records the modes, launches, and records them again.
+# `stty -icrnl` runs before the modes are recorded and before the launch: a key that reaches the pty
+# before the run's own raw mode would otherwise have its `\r` turned into `\n` by the line
+# discipline, and crossterm reads that as Ctrl-J, not as Enter. The modes compared afterwards are
+# still the ones the run found, so the restoration proof is unchanged. The root case copies the
+# read-only fixture into its own /etc/apt: the fixture is never a target, and no host directory is
+# mounted writable.
+#
+# The keys are written through a held-open pipe. The end of the input is a byte too: when `script`
+# reads its own end of input it writes a 0x00 into the pty, and crossterm reads that as Ctrl-Space.
+# A closed pipe after a lone `Esc` delivers `Esc` and that 0x00 in one read, which crossterm parses
+# as Alt+Space, so the keystroke that was meant to quit ticks a checkbox instead and the capture
+# hangs. The writer sleeps instead of closing, and the pipe ends after the run has already read its
+# keys.
+capture() {
+  local name=$1 rows=$2 cols=$3 run_uid=$4 extra=$5 keys=$6 want=$7
+  local file="$dir/$name.ansi"
+  local container="$prefix-$name"
+  local pty encoded rc=0
+  pty=$(cat <<PTY
+set -u
+if [ "\$(id -u)" = 0 ]; then
+  rm -f /etc/apt/sources.list
+  rm -rf /etc/apt/sources.list.d
+  cp /fixture/sources.list /etc/apt/sources.list || { echo '@@SETUP the fixture could not be copied'; exit 1; }
+  chmod 0644 /etc/apt/sources.list
+fi
+stty rows $rows cols $cols
+stty -icrnl
+printf '@@SIZE %s\n' "\$(stty size)"
+stty -g > /tmp/before
+/apt-scout --tui --top 8 --any $extra
+rc=\$?
+stty -g > /tmp/after
+if [ "\$(cat /tmp/before)" = "\$(cat /tmp/after)" ]; then echo '@@RESTORED yes'; else echo '@@RESTORED no'; fi
+echo "@@EXIT \$rc"
+if [ "\$(id -u)" = 0 ]; then
+  echo '@@BACKUP'
+  ls -la /var/backups/apt-scout/ 2>&1
+  cat /var/backups/apt-scout/*/MANIFEST 2>&1
+  echo '@@SOURCES'
+  cat /etc/apt/sources.list
+fi
+PTY
+)
+  encoded=$(printf '%s' "$pty" | base64 | tr -d '\n')
+  if [ "$run_uid" = 0 ]; then
+    timeout -s KILL 120 docker run --rm -i --name "$container" \
+      --network none --platform "$platform" \
+      -v "$PWD/$fixture":/fixture:ro -v "$PWD/$binary":/apt-scout:ro \
+      -e TERM=xterm-256color -e COLORTERM=truecolor -e LANG=C.UTF-8 \
+      --entrypoint sh "$image" -c "$outer" sh "$encoded" > "$file" 2>&1 \
+      < <(sleep "$keys_delay"; printf '%b' "$keys" || true; sleep 30) || rc=$?
+  else
+    timeout -s KILL 120 docker run --rm -i --name "$container" \
+      --network none --platform "$platform" \
+      -v "$PWD/$fixture":/etc/apt:ro -v "$PWD/$binary":/apt-scout:ro -u 1000:1000 \
+      -e TERM=xterm-256color -e COLORTERM=truecolor -e LANG=C.UTF-8 \
+      --entrypoint sh "$image" -c "$outer" sh "$encoded" > "$file" 2>&1 \
+      < <(sleep "$keys_delay"; printf '%b' "$keys" || true; sleep 30) || rc=$?
+  fi
+  # `timeout` kills the client, not the container, and a plain SIGTERM would not stop it either:
+  # the Docker client forwards the signal into the container and keeps waiting, so the bound is a
+  # SIGKILL. An unresponsive capture is removed here rather than left running behind the next one.
+  docker rm -f "$container" >/dev/null 2>&1 || true
+
+  # The keys are echoed by the line discipline before the case script runs, so a marker is not
+  # necessarily at the start of a line: the echoed bytes precede `@@SIZE` on the first line.
+  cap_measured=$(tr -d '\r' < "$file" | grep -a -o -m1 '@@SIZE [0-9]* [0-9]*' | sed 's/^@@SIZE //' || true)
+  cap_restored=$(tr -d '\r' < "$file" | grep -a -o -m1 '@@RESTORED [a-z]*' | sed 's/^@@RESTORED //' || true)
+  cap_code=$(tr -d '\r' < "$file" | grep -a -o -m1 '@@EXIT [0-9]*' | sed 's/^@@EXIT //' || true)
+  printf 'capture %s %sx%s uid=%s exit=%s measured=%s restored=%s keys=%s file=%s\n' \
+    "$name" "$cols" "$rows" "$run_uid" "${cap_code:-none}" "${cap_measured:-none}" \
+    "${cap_restored:-none}" "$(key_legend "$name")" "$file" >> "$manifest"
+  # Beside every capture, the last screen it drew as text: the same picture, readable without a
+  # terminal, so a reader who cannot open the .ansi can still see what the run showed.
+  screen "$file" > "${file%.ansi}.txt" 2>/dev/null || true
+
+  cap_why=""
+  if [ "$rc" = 137 ] || [ "$rc" = 124 ]; then
+    cap_why="the capture did not finish within 120 s"
+  elif [ -z "$cap_measured" ]; then
+    cap_why="no @@SIZE line: the pty never ran the case"
+  elif [ "$cap_measured" != "$rows $cols" ]; then
+    cap_why="the pty is '$cap_measured', not '$rows $cols'"
+  elif [ "$cap_restored" != yes ]; then
+    cap_why="the terminal was not restored (TUI-11)"
+  elif [ "$cap_code" != "$want" ]; then
+    cap_why="exit $cap_code, not $want"
+  fi
+  return 0
+}
+
+# Every glyph a capture drew, in the order it drew them, without position and colour sequences. A
+# capture is a cell diff, so a word can be split between two cursor moves and reading the bytes for a
+# contiguous string answers the wrong question; this asks "did the run draw this text at all", which is
+# what an assertion on a capture means. It answers from both views of the same picture, because either
+# can split a phrase and neither can invent one: the order the run drew the glyphs in, and the last
+# screen reconstructed by position (`screen()` reports that one on its own, for a person).
+drawn() {
+  awk '{ gsub(/\033\[[0-9;?]*[a-zA-Z]/, ""); gsub(/\r/, ""); print }' "$1"
+  screen "$1"
+}
+
+# The last screen of a capture, reconstructed by position: what a person looking at the terminal would
+# have read. Written beside the capture so the manifest is readable without a terminal.
+screen() {
+  python3 "$here/tui-capture-text.py" "$1"
+}
+
+# The first expected pattern the capture does not show, or the first forbidden one it does. Every
+# pattern after `--` must be absent.
+missing() {
+  local name=$1
+  shift
+  local file="$dir/$name.ansi"
+  local must=yes pattern text
+  # Read it once, into a variable: `grep -q` exits at the first match, and under `pipefail` the reader
+  # it left writing would fail the pipeline instead of passing it.
+  text=$(drawn "$file" 2>/dev/null || true)
+  for pattern in "$@"; do
+    if [ "$pattern" = "--" ]; then
+      must=no
+      continue
+    fi
+    if [ "$must" = yes ]; then
+      if ! grep -a -q -F -- "$pattern" <<<"$text"; then
+        printf '%s' "the capture does not show '$pattern'"
+        return 0
+      fi
+    else
+      if grep -a -q -F -- "$pattern" <<<"$text"; then
+        printf '%s' "the capture shows '$pattern', which it must not"
+        return 0
+      fi
+    fi
+  done
+  return 0
+}
+
+# An SGR sequence that sets a colour: 30-38, 40-48, 90-99 or 100-109 among its parameters. `--no-color`
+# must leave none of them. `39` and `49` are the terminal's own defaults, which a reset selects and a
+# colour does not set, so a run with no palette is allowed to name them; bold and reverse are not
+# colours either.
+colour_problem() {
+  local esc=$'\033'
+  local re="${esc}\[([0-9]+;)*(3[0-8]|4[0-8]|9[0-9]|10[0-9])(;[0-9]+)*m"
+  if LC_ALL=C grep -a -q -E "$re" "$dir/$1.ansi"; then
+    printf '%s' "a colour escape survived --no-color"
+  fi
+  return 0
+}
+
+{
+  echo "revision: $revision"
+  echo "branch: $branch"
+  echo "tree: $tree"
+  echo "binary: apt-scout $(docker run --rm --network none --platform "$platform" \
+    -v "$PWD/$binary":/apt-scout:ro --entrypoint /apt-scout "$image" --version)"
+  echo "build: RUSTFLAGS='$demo_cfg' cargo build --release --locked --target $target"
+  echo "run: docker run --rm -i --network none -e TERM=xterm-256color -e COLORTERM=truecolor -e LANG=C.UTF-8"
+  echo "run: /apt-scout --tui --top 8 --any   (the monochrome case adds --no-color)"
+  echo "image: $image"
+  echo "network: none"
+  echo "env: TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8 NO_COLOR unset"
+  echo "text: beside every <name>.ansi is <name>.txt, the last screen it drew, reconstructed by position"
+  echo "mounts: the fixture read-only at /etc/apt (the root case: read-only at /fixture, copied into its own /etc/apt); the binary read-only at /apt-scout; no host directory writable"
+  echo "scene: authored in src/demo.rs and tests/fixtures/tui/launchpad.html, not saved from a run"
+  echo "scene: not reached: geolocation (no address, so no AS lookup), locale (English only, D79)"
+  echo "captures:"
+} > "$manifest"
+
+while IFS='|' read -r name rows cols run_uid extra keys want_text; do
+  [ -n "$name" ] || continue
+  capture "$name" "$rows" "$cols" "$run_uid" "$extra" "$keys" "$want_text"
+  why=$cap_why
+  if [ -z "$why" ]; then
+    case $name in
+      wide)
+        why=$(missing wide "mirror.lt.example" "REC" "日本" "mirror-with-a-long" "accepted") ;;
+      medium)
+        why=$(missing medium "rejected" "reason" "check") ;;
+      compact)
+        why=$(missing compact "MB/s" "BEHIND" "VERIFIED") ;;
+      undersized)
+        why=$(missing undersized "the plan needs" -- "Apply changes?") ;;
+      monochrome)
+        why=$(missing monochrome "mirror.lt.example" "REC")
+        [ -n "$why" ] || why=$(colour_problem monochrome) ;;
+      nonroot-confirm)
+        why=$(missing nonroot-confirm "Before you confirm" "Apply changes?" "y print sudo line" \
+          "sudo apt-scout --any" "@@EXIT 3") ;;
+      root-write)
+        why=$(missing root-write "Before you confirm" "Apply changes?" "y write" "@@BACKUP" \
+          "files 1" "mirror.lt.example") ;;
+    esac
+  fi
+  if [ -z "$why" ]; then
+    pass "$name ($cols x $rows, uid $run_uid, exit $cap_code, restored)"
+  else
+    fail "$name: $why"
+  fi
+done <<< "$cases"
+
+# `docker run --rm` removes the container it ran; a killed client does not, so the run says which
+# containers with its own name are still there instead of assuming none are.
+left=$(docker ps -aq --filter "name=$prefix" | tr '\n' ' ')
+if [ -z "$left" ]; then
+  pass "no container was left behind"
+else
+  fail "containers still running: $left"
+  docker rm -f $left >/dev/null 2>&1 || true
+fi
+
+echo "CAPTURES $((passed + failed)) checked, $passed PASS, $failed FAIL, written to $dir"
+echo "A capture is a picture to inspect, not visual acceptance: the acceptance is the user's."
+exit $status

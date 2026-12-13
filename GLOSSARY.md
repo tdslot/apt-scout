@@ -62,6 +62,10 @@
 
 **TUI**: The interactive terminal interface for reviewing mirrors and choosing which to use.
 
+**Fixture launch**: A run that answers from inside the binary, so one fixed scene is shown and no request leaves.
+
+**Capture**: A fixture launch's bytes on a fixed-size terminal, kept outside the repository with its revision.
+
 **Zero-effort flow**: The default TUI path where the recommended mirror is pre-checked, so saving it needs no choice:
 `Enter` opens the plan and `y` confirms it.
 

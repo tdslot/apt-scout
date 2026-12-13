@@ -83,9 +83,9 @@ Network answers in automated tests are otherwise injected from fixtures.
   `src/harness.rs` is reported by that pass and by no other.
   Run it before opening a PR that changes `.rs` files or build configuration, and state the result
   in the PR.
-  TUI milestone additionally requires a laptop launch against safe fixture/mock data for user visual
-  inspection, followed by runtime checks in local Ubuntu Docker emulation; visual acceptance
-  requires explicit user confirmation.
+  TUI milestone additionally requires a laptop launch against the fixture data `TEST-11` defines, for user visual
+  inspection, followed by runtime checks in local Ubuntu Docker emulation; visual acceptance requires explicit user
+  confirmation.
 - `TEST-6` Pop!_OS MUST be tested in an Ubuntu 22.04 container with the real `pop-default-settings` package
   downloaded from `apt.pop-os.org` (pinned by file checksum in the test fixtures, downloaded once
   and cached; the download is a test setup step, not a test of the live service): its `os-release`
@@ -106,3 +106,43 @@ Network answers in automated tests are otherwise injected from fixtures.
   visible text: a `--cfg apt_scout_write_harness` build MUST serve a list whose URL carries one, print what the run
   says about it, and the case MUST fail on a raw control byte in that output. `mirrors::validate_url` rejects such
   a URL before it is probed, so the case proves the escaping at the print site and not the rejection.
+- `TEST-11` A fixture launch MUST render its scene through the production renderer, and one command MUST
+  reproduce every capture of it.
+  The launch MUST be built with the test-only `apt_scout_offline_demo` cfg, which `scripts/tui-demo.sh` MUST set with
+  a build flag passed to that crate's own compilation, and a release build MUST NOT set it; `build.rs` MUST declare
+  the name, for the reason it declares `apt_scout_write_harness` (ADR-0017).
+  That build MUST carry its answers in the binary or under `tests/fixtures/tui/`: the mirror list page, the reference
+  `InRelease`, every candidate's `InRelease` and sample, and the geolocation sources, whose answer MUST be a failure
+  and never an address, because an address sends the run to Team Cymru over plain DNS and no `Fetch` can answer it.
+  It MUST read no environment variable and no path for those answers, MUST answer a URL its scene does not carry
+  with an error, and MUST still read the `/etc/apt` it is given, so no build gains a path override (ADR-0017).
+  A plain build MUST carry neither the fixture nor the cfg, and a unit test MUST assert the cfg is off in one.
+  The scene MUST hold a host long enough to be clipped, a country name carrying a wide character, a country name
+  carrying a control character, accepted rows and at least one refused row with its reason, and it MUST be authored
+  rather than a saved response, because one screen has to carry all of those at once.
+  The manifest MUST name what the scene does not reach — no geolocation answer, no AS lookup and no locale — so a
+  gap the run already carries is not read as a defect the inspection found.
+  `scripts/tui-demo.sh --capture-all` MUST write every capture in one run, under
+  `/tmp/apt-scout-captures/<revision>/`: `wide` at 160x50, `medium` at 120x40, `compact` at 80x24, `monochrome` at
+  100x30 with `--no-color`, `undersized` at 30x8, which MUST show the line TUI-14 requires instead of the dialog,
+  `nonroot-confirm` at 120x40, where `y` prints the `sudo` line and the run exits 3, and `root-write` at 120x40, where
+  `y` writes and the capture shows the backup directory the write created.
+  The confirm captures MUST be taken on a terminal tall enough for the whole plan, because a plan the frame cannot
+  hold is exactly what makes `y` inert (TUI-14); the size of that frame is a property of the scene, so the check
+  MUST fail rather than pass when the plan stops fitting it.
+  Keys MUST be pressed only once the table exists: a run drops the input queued before it started working
+  (TUI-10), so a capture that writes its keys at launch proves only that the run ignores them.
+  Each capture MUST be taken on a pseudo-terminal whose size was set with `stty` and recorded beside it, and `stty -g`
+  MUST be recorded before the launch and after it exits, so the two equal strings are what prove the terminal was
+  restored (TUI-11).
+  A capture MUST be checked against the picture and not the byte stream: it is a cell diff, so one phrase can be
+  split between two cursor moves and a reader looking for a contiguous string in the raw bytes misses text that is
+  on the screen. Beside each capture the run MUST write its last screen as text, reconstructed by position, so a
+  reader without a terminal can see the same picture the check asserted on.
+  The directory MUST hold a manifest naming the revision the binary was built from (`git rev-parse HEAD`), the branch,
+  whether the tree was dirty, the binary's `--version` line, the commands, and each capture's size, uid, keys, exit
+  code and restoration result; the captures MUST live under `/tmp` and MUST NOT enter the repository.
+  The launch MUST run with no network and no write outside its container: a non-root uid against a read-only fixture
+  directory, and the one root case as root inside a disposable `--rm` container whose `/etc/apt` was copied from that
+  read-only mount, so no host directory is ever a write target and no container is left behind.
+  A capture is not visual acceptance.
