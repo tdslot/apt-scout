@@ -806,6 +806,29 @@ constructed environment to any child.
   pin `taiki-e/install-action@v2` by commit SHA because it is what decides the `cross` version and therefore the
   image — or record why each float stays acceptable.
 
+- [x] **D105 — DONE as [#190](https://github.com/tdslot/apt-scout/pull/190).** The threat model's TUI section
+  described the TUI of two milestones earlier: section 0 item 4 said it "writes nothing, so terminal input still
+  reaches no decision, path, byte or exit code", B7 said "`src/tui.rs` is read only", and B7's selection bullet
+  said the checked set held row indices. D16a gave the TUI a writer seam and D16b moved the checked set to mirror
+  identities, so all three were false, and the record is what a security review reads instead of the code. The
+  three passages were replaced in place, with the citations the code now has (`src/tui.rs:162-168`, `:294`,
+  `:370`, `:1917`). The same PR carries the ownership change the user directed: a ruling, the S1–S17 acceptance
+  set or the closure of an open design gap may now be approved by an Oracle audit, provided it names the ruling,
+  shows the old and the new text side by side, and is recorded here — while five lowering acts stay the user's
+  alone (weakening an S-ID, narrowing a section 3 boundary, adding a boundary the record does not hold,
+  contradicting a ruling, and lowering any other stated control such as an Appendix B risk or a section 5
+  validation). The count went from four to five during review: the four left Appendix B and section 5 with no
+  human gate, and "a privileged surface" was narrower than the "any added boundary" rule it replaced. That
+  enumeration is the sentence two security rounds demanded, the first having found that an agent chain could
+  otherwise write a relaxation, dispatch the audit and quote it. The audit also found further places that called
+  the TUI read only, beyond the three this item started from: section 0 item 3, the A10 asset row, the
+  `src/tui.rs` module header and two phrases of ADR-0012. The sweep is the whole record, the module and the
+  decision records, not the section the item started from. Pinned counts held — nine numbered `7.x`
+  rulings, three `G` rulings, nine boundary sections, "Twelve rulings" once — no gap carries the
+  `OPEN — needs a human ruling` marker, and `check-docs` is `failures 0`.
+  [SPEC: no requirement changed; docs/AGENTS.md ownership, docs/threat-model.md section 0 items 3–4, A10 and B7,
+  docs/decisions/0012, and the `src/tui.rs` module doc]
+
 ## Change log
 
 Historical log: [docs/history/change-log.md](docs/history/change-log.md).

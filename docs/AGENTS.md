@@ -9,7 +9,7 @@ Durable design records for apt-scout: the normative spec chapters (`spec/`), the
 
 ## Ownership
 
-The architect writes and maintains these records. The human approves any change to a ruling, to the S1–S17 acceptance set, or the closure of an open design gap; an agent may not soften or re-open one.
+The architect writes and maintains these records. Approval for a change to a ruling, to the S1–S17 acceptance set, or the closure of an open design gap comes from the human, or from an Oracle audit that names the ruling, states what it changes and why, shows the old and the new text side by side, and is recorded in `ROADMAP.md` with the pull request that makes it. An agent may not approve its own change and may not soften or re-open a ruling. Five acts are the human's alone, whatever audit exists, because each one lowers the boundary rather than amending the words around it: removing or weakening an S1–S17 acceptance test; narrowing a boundary that section 3 rules on; adding a boundary the record does not hold; contradicting a ruling the record already holds; and lowering any other control the record states, including an accepted risk in Appendix B and a validation in section 5.
 
 Task order, task states, merged PRs, and verification evidence live in `ROADMAP.md`, except the evidence archive under `history/`; otherwise never here.
 
@@ -21,7 +21,7 @@ Task order, task states, merged PRs, and verification evidence live in `ROADMAP.
 - Superseded rulings are replaced in place, never annotated as history.
 - Appendix A is the delta ledger: every `SPEC.md` change is either `APPLIED` with its section or `PENDING` with its owner. An item with neither is a defect.
 - `plans/` is untracked scratch for the coder and the reviewer; nothing durable lives there. That is a working convention, not an enforced rule: `.gitignore` does not list it, so keeping it out of commits is the author's job.
-- A gap is a question until a human rules it. Section 8 records the rulings that closed the three gaps; an agent may not re-open one, soften one, or read a ruling as if it answered a different question.
+- A gap is a question until it is ruled — by the human, or by an Oracle audit recorded as the ownership paragraph requires. Section 8 records the rulings that closed the three gaps; an agent may not re-open one, soften one, or read a ruling as if it answered a different question.
 
 ## Work Guidance
 
