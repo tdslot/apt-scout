@@ -712,10 +712,11 @@ constructed environment to any child.
   what this ruling grants — for one crate and no other.
   Evidence on `aecd843`, whose `Cargo.lock` carries `ureq 3.6.0`, `aws-lc-rs 1.20.0`, `aws-lc-sys 0.48.0`,
   `cmake 0.1.58` and `rustls 0.23.49`: `cargo build --locked` exits 0, `cargo test --locked` 387 + 7 pass, and
-  `cargo deny check` passes with the three OpenSSL bans untouched and no `aws-lc` ban. Gates on this branch:
-  `python3 scripts/check-docs.py origin/develop` exits 0. Not run: the Docker matrix, which `Cargo.toml` and
-  `Cargo.lock` make the lead's call before merge, and `scripts/check-c-surface.sh`, which this branch does not
-  carry yet — `NFR-1` and the `deny` job name it, so it is outstanding for this pull request.
+  `cargo deny check` passes with the three OpenSSL bans untouched and no `aws-lc` ban. The gate itself:
+  `scripts/check-c-surface.sh` exits 0 with five PASS lines, and it also has a recorded red run — with
+  `ureq = "3.5.1"` and the lock stepped back to `3.5.2`, checks 1, 2 and 3 fail and check 1 names `ring` as the
+  crate outside the allowlist, so the gate is not a green that cannot go red. `python3 scripts/check-docs.py
+  origin/develop` exits 0, and `scripts/docker-test.sh` reports 49 PASS and no FAIL or SKIP on this head.
   [SPEC: docs/spec/non-functional.md]
 
 - [ ] **D102 — PENDING, opened by an external change; evidence, not work.** Re-measure the hybrid group against

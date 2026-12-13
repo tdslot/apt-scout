@@ -143,7 +143,9 @@ fi
 # --- 2. cmake is reachable only through aws-lc-sys --------------------------------------
 
 if run_tree cmake; then
-  deps=$(printf '%s\n' "$tree" | direct_dependents)
+  # sort -u makes this a set: a lock carrying two aws-lc-sys versions for a moment is the same
+  # dependency, not a second C build surface.
+  deps=$(printf '%s\n' "$tree" | direct_dependents | sort -u)
   if [ "$deps" = "aws-lc-sys" ]; then
     pass "[2] cmake is reachable only through aws-lc-sys (dependents: aws-lc-sys)"
   else

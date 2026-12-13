@@ -49,10 +49,12 @@ negotiates. The measurements above are `openssl`'s. `D102` is that gap as a ledg
   carries `cmake`, so `musl-build` and the release workflow did not have to change: a green `musl-build` job on a
   head that already carried `aws-lc-sys` is the evidence, not a reading of the image.
 - Eight package entries enter `Cargo.lock`, 122 to 130: `aws-lc-rs`, `aws-lc-sys`, `cmake`, `dunce`,
-  `jobserver`, `pkg-config`, `r-efi`, and a second `getrandom` (`0.4.4` beside `0.2.17`).
+  `jobserver`, `pkg-config`, `r-efi`, and a second `getrandom` (`0.4.4` beside `0.2.17`). `rustls` itself moves
+  0.23.46 to 0.23.49 in the same `cargo update`, a patch bump inside the minor `ureq 3.6` requires.
 - `ring` 0.17.14 stays in `Cargo.lock` as `rustls-webpki`'s alternative provider, so the lock carries two
   cryptography crates and `cargo deny check` still vets both. The build graph resolves only `aws-lc-rs`
-  (`cargo tree -i ring --locked` prints nothing), so one of them is in the binary.
+  (`cargo tree -i ring --locked` prints no tree, only cargo's "nothing to print" warning), so one of them is
+  in the binary.
 - A larger static binary. No number is claimed here, because none was measured.
 - AWS-LC is a fork of BoringSSL, which is itself a fork of OpenSSL, and `aws-lc-sys` declares a long licence
   expression. `deny.toml` needed no new entry: every disjunction in that expression is satisfied by
