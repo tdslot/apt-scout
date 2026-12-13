@@ -36,7 +36,9 @@ sudo apt install gpgv ubuntu-keyring
 
 Install the two packages yourself with the tarball: nothing declares them for you, and without them no write is allowed.
 
-From source, with a stable Rust toolchain (edition 2024):
+From source, with a stable Rust toolchain (edition 2024) plus `cmake` and a C toolchain: the TLS
+provider is `aws-lc-rs`, and `aws-lc-sys` builds its C through `cmake` (ADR-0015). Without `cmake` the
+build stops in `aws-lc-sys`, so `apt install cmake build-essential` or their equivalents first.
 
 ```sh
 cargo build --release --locked            # target/release/apt-scout, linked against the host
