@@ -821,9 +821,9 @@ constructed environment to any child.
   human gate, and "a privileged surface" was narrower than the "any added boundary" rule it replaced. That
   enumeration is the sentence two security rounds demanded, the first having found that an agent chain could
   otherwise write a relaxation, dispatch the audit and quote it. The audit also found further places that called
-  the TUI read only, beyond the four this item started from: section 0 item 3, the A10 asset row, the
-  `src/tui.rs` module header and two phrases of ADR-0012. The sweep is the whole record and the module, not the
-  section the item started from. Pinned counts held — nine numbered `7.x`
+  the TUI read only, beyond the three this item started from: section 0 item 3, the A10 asset row, the
+  `src/tui.rs` module header and two phrases of ADR-0012. The sweep is the whole record, the module and the
+  decision records, not the section the item started from. Pinned counts held — nine numbered `7.x`
   rulings, three `G` rulings, nine boundary sections, "Twelve rulings" once — no gap carries the
   `OPEN — needs a human ruling` marker, and `check-docs` is `failures 0`.
   [SPEC: no requirement changed; docs/AGENTS.md ownership, docs/threat-model.md section 0 items 3–4, A10 and B7,
