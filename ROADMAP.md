@@ -345,8 +345,9 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
 
 ## Milestone 3 — TUI core and laptop inspection
 
-**Status: READY** — D12 closed the Milestone 2 audit, and Milestone 2 is complete on the evidence; the TUI
-  chain starts at D13.
+**Status: READY** — finish the Afterglow work below before asking for visual acceptance.
+Resume active PRs before opening a new task.
+A merged slice is not a completed user inspection.
 
 - [x] **D13 — DONE.** The TUI is drawn, interactive and writes only through the CLI writer:
   read-only half [#149](https://github.com/tdslot/apt-scout/pull/149), detail panel
@@ -356,8 +357,18 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   [#171](https://github.com/tdslot/apt-scout/pull/171), density and palette
   [#175](https://github.com/tdslot/apt-scout/pull/175). The container case W34 proves the seam writes through the
   CLI writer with its backup and manifest; `drop(progress)` runs the sink cleanup before the table opens, pinned by
-  `finishing_the_progress_leaves_the_sink_with_one_owner`. Not landed: the rest of the key map (TUI-6: `Tab`, `r`, `?`),
-  the Afterglow frame (wordmark, inspector, bars), and the two steps TUI-8 cannot reach without D18/D19.
+  `finishing_the_progress_leaves_the_sink_with_one_owner`.
+- [x] **Afterglow S1–S3 — merged.** [#177](https://github.com/tdslot/apt-scout/pull/177) added tokens and a spinner,
+  [#178](https://github.com/tdslot/apt-scout/pull/178) the frame and wordmark, and
+  [#179](https://github.com/tdslot/apt-scout/pull/179) the wide and compact table.
+  The wide AS column shows a number, not a match; the panel can truncate long values.
+- [ ] **D16a — READY.** S4 inspector: resume [#180](https://github.com/tdslot/apt-scout/pull/180), not a second PR.
+  Check TUI-2/3/6 against actual panel widths and data, including missing data and long values.
+  Show the selected pocket's date and lag; only updates supply signature evidence for ranking.
+  Check the recommendation against the actual tie-break and keep rejected reasons reachable.
+- [ ] **D16b — BLOCKED by D16a.** [S5 interaction and responsive layout](docs/tasks/D16b.md).
+- [ ] **D16c — BLOCKED by D16b.** [S6 review and result](docs/tasks/D16c.md).
+- [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
   `relative` path (the `(new file, mode 0600)` and `{relative}:{line}` lines), and the `Refused` branch forwards
@@ -381,8 +392,8 @@ Merged PRs: #13, #14, #15, #16, D6a PR #18, D6b PR #19, D7 PR #21, D8 PR #23, D6
   and the four-point checklist, `--smoke` runs the two non-TTY cases (`PASS --version: apt-scout 1.1.1`, `PASS --tui
   without a terminal exits 2 and names the terminal`), and the live container run printed the rewrite plan for the
   fixture sources. D16 is the visual inspection; nothing here claims visual acceptance.
-- [ ] **D16 — BLOCKED by D15.** User visually inspects the laptop terminal UI; capture feedback and fix accepted
-  issues.
+- [ ] **D16 — BLOCKED by D16d.** User visually inspects the finished laptop terminal UI.
+  Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
 

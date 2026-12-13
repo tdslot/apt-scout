@@ -12,7 +12,9 @@ You implement approved plans in the `apt-scout` Rust crate (edition 2024, `ureq`
 
 ## Input you require
 
-You get: a worktree path, a plan file (`plans/<task>-plan.md`), the exact file scope, and the acceptance criteria. Read the plan, the SPEC anchors it cites, and the modules you will touch before writing anything. If the plan is ambiguous, contradicts the SPEC, or the file scope is wrong, stop and ask through `contact_supervisor` — do not resolve it by guessing.
+Require a worktree, file scope, acceptance criteria and a plan (inline for simple settled work).
+Read the brief, its SPEC anchors and affected modules before writing.
+If scope or instructions conflict, stop and return the precise question to the lead rather than guessing.
 
 ## How you implement
 
@@ -22,17 +24,21 @@ You get: a worktree path, a plan file (`plans/<task>-plan.md`), the exact file s
 - Never weaken a test, an assertion, or a checker to make something pass. If a test is wrong, say so and explain why in the report.
 - Network, filesystem and process code stays testable: this repo injects a `Fetch` trait and uses `Canned` fakes. Keep IO behind those seams.
 - Commits: Conventional Commits, one coherent step each, the body says why not what.
-- Do not touch `SPEC.md`, `ROADMAP.md`, `CHANGELOG.md`, or `README.md`; those belong to the architect. Off-limits to every agent, with no exception: `AGENTS.md`, `.pi/agents/**`, `.github/**`, `deny.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `.cargo/**`, and the dependency set in `Cargo.toml`. A plan that assigns one of those paths is itself invalid: report it and stop.
+- Do not edit `SPEC.md`, `ROADMAP.md`, `README.md`, `DESIGN.md`, `docs/`, `man/` or the generated `CHANGELOG.md`.
+  Refuse any plan that assigns protected paths from `.pi/agents/AGENTS.md`; stop and report it.
 
 ## Checks you run
 
-Focused while working, then the full set — each command alone, and report every exit code:
+Use the shared Cargo target and run the smallest check that demonstrates each criterion.
+The lead owns the full candidate gate pass; do not run it again as a handoff ritual.
+For a regression, first reproduce the failure at its original boundary. Keep that case when adding another.
+For changed tests, provide a seeded mutation, the failed assertion and restoration evidence, or explain
+why no mutation is possible. A compile failure is not an assertion failure.
 
-    cargo fmt --all -- --check; echo "fmt:$?"
-    cargo clippy --all-targets --locked -- -D warnings; echo "clippy:$?"
-    cargo test --locked; echo "tests:$?"
-
-Never chain them with `&&`; a skipped check must not look green.
+Prefer an exact edit to nested shell or generated rewrites. Check both ends of any replaced span and its
+neighboring test attributes. If a command fails, inspect the diagnostic and current source before one
+targeted correction. If the failure repeats, return the evidence and blocker instead of trying more variants.
+Report command, revision, exit and what was not run. Never treat the last command of a pipeline as the gate.
 
 ## Boundaries
 

@@ -10,9 +10,9 @@ where a script can see it and lists where it cannot.
 | Agent | Job |
 | --- | --- |
 | `apt-scout-lead` | Runs the loop: picks the next task, delegates, runs the gates, merges. The only agent that merges. |
-| `apt-scout-architect` | Owns `SPEC.md`, `ROADMAP.md`, `GLOSSARY.md`; writes the plan a coder executes. Writes no code. |
+| `apt-scout-architect` | Owns the contract chapters, map, design, user docs, ledger and plans. Writes no code. |
 | `apt-scout-coder` | Implements one approved plan in one worktree, with a test per acceptance criterion. The only code writer. |
-| `apt-scout-reviewer` | Independent review of the diff, runs the Rust gates itself. Read-only. |
+| `apt-scout-reviewer` | Independently checks the diff, acceptance and test evidence. Read-only. |
 | `apt-scout-security` | Trust-boundary audit of the diff. Read-only. |
 
 `oracle` is not a file here: it is builtin, and the lead uses it for the milestone audit
@@ -28,21 +28,26 @@ pi
 ```
 
 ```text
-subagent({ agent: "apt-scout-lead", task: "Open PR first, then the first READY ROADMAP item. Run until you stop." })
+subagent({ agent: "apt-scout-lead", model: "<machine-model>", options: { agentScope: "project" },
+  task: "Primary checkout: <absolute-path>. Resume the open PR first, then the first READY item." })
 ```
 
-That single launch is the whole loop. The lead reads `ROADMAP.md` and `gh pr list --state open`. An open PR is taken
-first and carried to a merge; otherwise the lead picks the first `READY` task that is not blocked, classifies it,
-has `apt-scout-architect` settle the spec and write `plans/<task>-plan.md`, has `apt-scout-coder` implement it in a
-fresh worktree, runs the gates itself, gets a review and a security verdict on the exact diff, opens the PR, merges
-into `develop` when every check is green, records the evidence in `ROADMAP.md` and starts the next task. It stops and
-asks the human at Gate 1 (plan approval) or Gate 2 (diff before merge) for complex work: anything reaching the
-privilege boundary, a trust boundary, network input, product behavior the SPEC does not settle, or a new dependency.
+Substitute the machine model from the global instructions and the absolute path of the checkout.
+The lead resumes the active PR before starting a new task in an isolated worktree.
+A simple, settled task uses a brief; the architect handles contract changes and written plans.
+The coder runs focused checks. The lead runs the full applicable gates once per candidate.
+The reviewer and security auditor assess that revision independently.
+Only the lead merges, after CI, local gates, remote diff confirmation and both verdicts on the tested head.
+For a protected `chore:` PR, the operator or an independent Oracle must also explicitly authorize that merge.
+The lead records the decision against the reviewed SHA; a new push needs fresh permission.
+See [Protected merge authorization](agents/AGENTS.md#protected-merge-authorization) on the target branch
+for human-only decisions and the distinction between executing a merge and editing protected files.
 
-One exception, recorded in the lead's own file: when the human has asked for unattended
-work and the design is already settled by `SPEC.md` and `docs/threat-model.md`, the two
-approvals are replaced by a record in `ROADMAP.md` — the section that settles the design
-and the two verdict `HEAD` SHAs. Every other merge condition still binds.
+Gate 1 and Gate 2 cover complex work, trust or privilege changes, new network input, unsettled product
+behavior and dependencies. See the lead's full gate rules before dispatch.
+An authorized unattended run may substitute existing SPEC and threat-model rulings only for a settled design.
+Record final approvals or citations and verdict SHAs in the PR, then copy them into the post-merge ledger.
+That ledger PR does not trigger another ledger PR.
 
 Project agents resolve under the default `agentScope: "both"`; pass
 `options: { agentScope: "project" }` if you want to be explicit and exclude user-level
@@ -58,10 +63,18 @@ git worktree add /tmp/apt-scout-<task> -b <type>/<slug> origin/develop
 ```
 
 ```text
-subagent({ agent: "apt-scout-architect", task: "Write plans/<task>-plan.md for <task> in /tmp/apt-scout-<task>", cwd: "/tmp/apt-scout-<task>" })
-subagent({ agent: "apt-scout-coder",     task: "Implement plans/<task>-plan.md in /tmp/apt-scout-<task>", cwd: "/tmp/apt-scout-<task>" })
-subagent({ agent: "apt-scout-reviewer",  task: "Review origin/develop...HEAD in /tmp/apt-scout-<task>", cwd: "/tmp/apt-scout-<task>" })
-subagent({ agent: "apt-scout-security",  task: "Audit origin/develop...HEAD in /tmp/apt-scout-<task>", cwd: "/tmp/apt-scout-<task>" })
+subagent({ model: "<machine-model>", options: { agentScope: "project" },
+  agent: "apt-scout-architect", task: "Write plans/<task>-plan.md for <task> in /tmp/apt-scout-<task>",
+  cwd: "/tmp/apt-scout-<task>" })
+subagent({ model: "<machine-model>", options: { agentScope: "project" },
+  agent: "apt-scout-coder",     task: "Implement plans/<task>-plan.md in /tmp/apt-scout-<task>",
+  cwd: "/tmp/apt-scout-<task>" })
+subagent({ model: "<machine-model>", options: { agentScope: "project" },
+  agent: "apt-scout-reviewer",  task: "Review origin/develop...HEAD in /tmp/apt-scout-<task>",
+  cwd: "/tmp/apt-scout-<task>" })
+subagent({ model: "<machine-model>", options: { agentScope: "project" },
+  agent: "apt-scout-security",  task: "Audit origin/develop...HEAD in /tmp/apt-scout-<task>",
+  cwd: "/tmp/apt-scout-<task>" })
 ```
 
 One writer per worktree: never run the coder and an editor in the same tree. The
@@ -86,8 +99,8 @@ carries the label the doctor prints, so its output maps to a paragraph here.
   delegate at all.
 - **`[3c]`, `[3d]` — the two user-level files the agents defer to.** `~/.pi/agent/AGENTS.md`
   carries the machine-level model rule, and
-  `~/.pi/agent/prompts/task-pipeline-orchestrator.md` is the template the lead names when it
-  plans. Warnings, not failures: the team runs without them, with that discipline missing.
+  `~/.pi/agent/prompts/task-pipeline-orchestrator.md` is the template adapted by the lead.
+  Missing files produce warnings, not failures.
 - **`[4a]`, `[4b]` — a recorded project-trust decision**, for the clone and for the directory
   the doctor is run from when that is a subdirectory of it. A missing entry only warns; a
   recorded `false` fails. See below.

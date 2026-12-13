@@ -87,7 +87,17 @@ When the user requests a durable behavior change, record it here or in the relev
 - Delivery team lives in the repo, not in the global config: `.pi/agents/` holds `apt-scout-lead` (owns the ROADMAP loop and merges), `apt-scout-architect` (owns SPEC/ROADMAP/plans), `apt-scout-coder` (the only code writer), `apt-scout-reviewer` (independent code review) and `apt-scout-security` (trust-boundary audit). Edit them here. Delegation must pass `agentScope: project` (or `both`); the runtime default is already `both`, which loads the user-level agents and this folder, so `project` is what keeps a same-named user agent from shadowing the team. The lead is the only agent that merges into `develop`, and only through a PR with green checks plus a review and security verdict. Model choice is not a project rule: the machine-level rule in the global agent config decides it.
 - Long-running commands: never leave an open-ended blocking command. Bound it and log it (`timeout 420 bash scripts/docker-test.sh > /tmp/docker.log 2>&1`), then poll the log with short calls. Ceiling per command: 7 min for `scripts/docker-test.sh`, 5 min for cargo/deny, 5 min for `gh pr checks --watch` (no log file: it prints its own final table); a bound hit is a result to report, not a reason to retry bigger.
 - Shared cargo target: all agent work runs with `CARGO_TARGET_DIR=/tmp/apt-scout-target` so worktrees reuse incremental builds. `scripts/docker-test.sh` is a pre-merge runtime gate, not a per-task one; docs-only tasks run no cargo.
-- Standing merge authority: green checks plus a review verdict and a security verdict on the exact head are the whole condition for merging into `develop`. The lead merges without asking; red checks or an open P0/P1 are fixed until green, not escalated. Only a ruling change, unsettled product behavior, credentials, or a surface the threat model does not already rule on — a new privileged or trust-boundary surface, or a dependency it has not ruled — go to the user.
+- The lead runs the complete applicable gates once on the candidate, not once per role.
+  Keep final-head evidence in the PR until merge, then copy it to the ledger; never commit a SHA to the head it names.
+  The coder runs focused checks and the reviewer independently checks requirements, tests and evidence.
+  If the same failure recurs after a targeted correction, stop that approach and report the evidence and next owner.
+- Standing merge authority: the lead merges ordinary PRs into `develop` under step 10 of its contract.
+  Fix red checks and open P0/P1 findings before merging.
+  Ruling changes, unresolved product behavior, credentials and uncovered trust surfaces require the human.
+  Protected paths require separate permission to merge, not permission to edit.
+  For a protected `chore:` PR, either the operator or an independent Oracle may explicitly authorize the lead
+  to merge the reviewed head under the rules in `.pi/agents/AGENTS.md` on the target branch.
+  All other gates remain mandatory. Oracle cannot replace a decision reserved to the human.
 - Quality over speed: do not batch unrelated roadmap tasks into one PR to save wall time, and do not trim a gate (full Docker matrix, review, security audit, Gate 2) for speed. One task, one coherent PR. Speed comes only from removing fixed cost — shared build cache, parallel read-only reviews, no wall-clock polling — never from weaker verification. Gate 2 is the standing merge authority above, not a second approval: when the human has asked for unattended work and `SPEC.md` plus `docs/threat-model.md` already settle the design, the lead merges on the condition step 10 of its own file lists — green required checks, the local gate set on that head (the Docker matrix included when `.rs` or build files change), and a review verdict plus a security verdict naming that head — and records in `ROADMAP.md` what settled the design, instead of stopping to ask. A design the documents do not settle is still a human decision.
 
 ## Project
@@ -107,7 +117,7 @@ When the user requests a durable behavior change, record it here or in the relev
 - `docs/tasks/`: the brief of each unstarted task, one file per id, moved out of `ROADMAP.md` by D85;
   forward-looking and deleted when the task lands. `docs/history/`: the evidence archive behind the roadmap — one file per roadmap section (`m1` to `m5`, `backlog.md`) and `change-log.md` — read-only history that states no rules. `docs/spec/`: the normative chapters, one or more requirement prefixes per file (`cli.md`, `output.md`, `pipeline.md`, `apply.md`, `errors.md`, `localization.md`, `testing.md`, `non-functional.md`, `platform.md`, `tui.md`). `docs/decisions/`: one ADR per decision the requirement text does not explain, plus an index of the ids recorded in `docs/threat-model.md`.
 - `GLOSSARY.md`: project vocabulary only, no implementation detail
-- `DESIGN.md`: the TUI visual contract — the sixteen-colour roles and what each one means, the glyph
+- `DESIGN.md`: the TUI visual contract — the colour tokens and fallbacks and what each one means, the glyph
   alphabet, the order of visual weight, the density rule, and the rule that nothing moves unless the data
   moved. It states appearance, never a requirement: `docs/spec/tui.md` owns the `MUST`s it cites, and a
   change to a role or a glyph is a change to this file in the same PR.
