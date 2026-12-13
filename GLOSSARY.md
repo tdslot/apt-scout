@@ -62,7 +62,8 @@
 
 **TUI**: The interactive terminal interface for reviewing mirrors and choosing which to use.
 
-**Zero-effort flow**: The default TUI path where pressing `Enter` at every step saves the recommended mirror.
+**Zero-effort flow**: The default TUI path where the recommended mirror is pre-checked, so saving it needs no choice:
+`Enter` opens the plan and `y` confirms it.
 
 **Custom mirror**: A mirror URL added by the user with `Insert`; probed and ranked like any other candidate.
 

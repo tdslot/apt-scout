@@ -49,6 +49,7 @@ Visual checklist:
   [ ] the table names each mirror with rank, country, latency, throughput and lag
   [ ] Space checks a row and the Detail panel follows the cursor
   [ ] Enter shows the plan, and its warning step when a mirror earns one
+  [ ] y on that dialog prints the sudo line; Enter there does nothing
   [ ] q and Esc both leave the terminal as it was
 EOF
   exit 0

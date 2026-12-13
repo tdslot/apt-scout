@@ -34,7 +34,10 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
     (e.g. the `-updates` and `-security` detail tabs) or collapse/expand details.
   - `Tab`/`Shift+Tab`: cycle focus between sections (mirror table, detail panel, buttons).
   - `Space`: toggle checkbox on the highlighted mirror.
-  - `Enter`: confirm the current step or dialog (accept, yes).
+  - `Enter`: confirm the current step or dialog (accept, yes); the confirmation dialog is not one of
+    those steps, and `Enter` there acts on nothing.
+  - `y`: in the confirmation dialog only, confirm the plan it shows and write it; in a non-root run it
+    prints the `sudo apt-scout --tui` line and writes nothing.
   - `Esc`: cancel the current action or close a dialog; on the main screen, quit without changes
     (asks to confirm if the selection was changed).
   - `Insert` (implemented in the last milestone): add an entry: opens an input dialog for a
@@ -47,20 +50,27 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
     check, no plan.
   While a dialog is open only the keys its footer names act: `r`, `?` and `Space` MUST do nothing
   there, and Ctrl-C MUST still restore the terminal and leave.
-- `TUI-7` Zero-effort flow: defaults MUST be right, so pressing `Enter` through the flow MUST
-  save the best fresh mirror among the existing candidates.
+- `TUI-7` Zero-effort flow: defaults MUST be right, so `Enter` on the table and one `y` on the
+  confirmation MUST save the best fresh mirror among the existing candidates.
   The TUI SHOULD keep the step count minimal, but MUST never hide information the user needs.
   The plan is built **before** the confirmation dialog and the dialog shows that plan, not a description of one:
-  the files, the old URI and the new one, and the backup path the write will create. A keystroke confirms a plan
-  that already exists and is already on screen, which is what keeps the privilege rule intact — the key carries no
-  data, because the data was read and validated before the key was pressed (docs/threat-model.md, A10).
+  the files, the old URI and the new one, and the backup path the write will create.
+  The backup path is part of the plan from the moment the plan is built: the run fixes the backup directory
+  name there, the dialog prints it as `backup: /var/backups/apt-scout/<id>`, and the write creates that
+  directory and no other, so the path the user read is the path the write makes.
+  A directory that already exists at the write MUST be a refusal that writes nothing, never a second name
+  chosen after the dialog printed one.
+  A keystroke confirms a plan that already exists and is already on screen, which is what keeps the
+  privilege rule intact — the key carries no data, because the data was read and validated before the
+  key was pressed (docs/threat-model.md, A10).
   Base path (3 steps):
   1. Mirror table with the `Recommended` mirror pre-checked and a one-line summary of what will
      change; `Enter` continues.
   2. Confirmation dialog `Apply changes? [Yes]`: lists the files to change, old URI -> new URI,
-     alternatives, and the backup path; `Yes` focused. As root, `Enter` validates the plan and
-     writes it, so the dialog is the confirmation and `--yes` is not needed. As a non-root uid,
-     `Enter` prints the one line `sudo apt-scout --tui` and exits 3; the TUI writes nothing.
+     alternatives, and the backup path; `Yes` focused. As root, `y` validates the plan and
+     writes it, so the dialog is the confirmation and `--yes` is not needed; `Enter` there acts on
+     nothing. As a non-root uid, `y` prints the one line `sudo apt-scout --tui` and exits 3; the TUI
+     writes nothing.
   3. Result screen: as root, `applied <mirror> to <files>`, the backup path the write created, how
      to undo (`--restore`), and the suggested `sudo apt update`; as a non-root uid,
      `nothing written, run sudo apt-scout --tui`, the files the write would change and the backup
@@ -72,11 +82,20 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   Three warnings exist, and each names the mirror it is about: an `http` mirror, a lag within a fifth of
   `MAX_LAG_SECS`, and a mirror in a country other than the run`s. The step appears only when one applies,
   and it sits between the table and the confirmation, so a warning is read before the plan is confirmed.
-  A failed write says that nothing was written, because the writer refuses before its first byte.
-- `TUI-9` Every dialog MUST show its available keys in a footer bar.
-- `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the
+  A failed write names the state it left: a refusal before the first byte says that nothing was written, and a
+  failure after some targets were written names the files it had already changed and says those changes stand.
+- `TUI-9` Every dialog MUST show its available keys in a footer bar, naming only the keys that act on
+  it and what each one does in this run.
+  The confirmation dialog's bar reads `y write · Esc back` in a root run and MUST NOT name a write in a
+  non-root one, where `y` prints the `sudo` line and writes nothing; `Esc` closes the dialog and
+  returns to the table with the checked set unchanged, and a key the bar does not name MUST do
+  nothing there.
+- `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `y` on the
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
   the `sudo apt-scout --tui` line.
+  The write is authorized by `y` on the confirmation dialog and by nothing else: `Enter` there acts on
+  nothing, and the key that opens the dialog is never the key that confirms it, so no held or
+  repeated key can authorize a write.
   Every other Apply rule below holds unchanged.
 - `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
 - `TUI-12` The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the
@@ -98,21 +117,21 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   on its own and nothing is redrawn once the ranking exists (`DESIGN.md`, motion rule).
   Nothing on this screen may claim a write: the ranking
   and the confirmation come after it.
-- `TUI-14` (planned) A view too small to show the whole plan MUST NOT be able to confirm it.
+- `TUI-14` A view too small to show the whole plan MUST NOT be able to confirm it.
   The dialog shows the plan's own lines — the files, the old and the new URI, the backup path — and a
   plan line wider than the dialog wraps onto the next row rather than being cut, so the ellipsis that
   marks a clipped fact never marks a decision screen.
   The confirmation opens only when the terminal can draw every plan line, wrapped, together with the
   dialog's own frame and key footer; below that the TUI MUST stay on the table, MUST NOT open the
   dialog, and MUST say why in one line: `the plan needs N rows and the terminal has M`.
-  While the plan does not fit, no key bar MAY name `Enter`.
+  While the plan does not fit, no key bar MAY name `y`.
   A resize MUST re-lay-out what is on screen from the state already held and MUST change nothing else:
   the cursor, the pocket, the checked set and the plan stay what they were.
   A resize that takes the view below that rule while the dialog is open MUST keep the dialog open, MUST
-  replace its key footer with `too small: needs N rows, has M · Esc back`, and MUST make `Enter` do
-  nothing; growing the terminal back MUST restore `Enter` on the same plan, with no second build and no
+  replace its key footer with `too small: needs N rows, has M · Esc back`, and MUST make `y` do
+  nothing; growing the terminal back MUST restore `y` on the same plan, with no second build and no
   second confirmation (ADR-0016).
-- `TUI-15` (planned) A re-probe MUST invalidate every plan built before it.
+- `TUI-15` A re-probe MUST invalidate every plan built before it.
   `r` probes the run's own candidate set again with the same probe, and the table, the ranking, the
   recommendation and the panel MUST be rebuilt from the new result before any key acts on them.
   No write MAY use a proof measured before a re-probe: the plan a confirmation shows is the one the

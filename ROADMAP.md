@@ -426,7 +426,59 @@ A merged slice is not a completed user inspection.
   signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16,
   which comes after D16c and D16d, and that is why this item is DONE and the milestone is not.
   [SPEC: docs/spec/tui.md]
-- [ ] **D16c — READY.** [S6 review and result](docs/tasks/D16c.md).
+- [ ] **D16c — IN PROGRESS.** The S6 review and result pass. [brief](docs/tasks/D16c.md)
+  The audit ran on `develop` at `9c45710` and found two defects and one ledger gap; settling the partial-write
+  case added a third defect, and the pass found one stale marker. The spec delta is on
+  `feat/tui-distinct-confirmation`; the code lands behind it in this PR.
+  1. **A held `Enter` authorized a write.** `src/tui.rs:2227` gates on `KeyEventKind::Press`, so autorepeat
+     passes as a press; the table's `Enter` opens the plan (`open_plan`, `src/tui.rs:2044-2070`) and the loop
+     draws a frame and reads again (`:2218-2226`) with no drain between the two — `drain_queued` runs only on
+     the re-probe arm (`:2251-2256`) — so one physical press opens the dialog and its repeats write it.
+     The bar said so: `CONFIRM_KEYS = "Enter write  ·  Esc back"` (`src/tui.rs:1189`, drawn at `:1153`), and the
+     `Confirm` arm sends `Enter` to `driver.commit()` (`src/tui.rs:1997-2019`).
+     The human ruled: `y` writes, `Enter` does nothing in that dialog.
+     What the chapters now say: `TUI-10` owns the rule — only `y` on the confirmation authorizes a write,
+     `Enter` there is inert, and the confirming key is never the key that opened the dialog, so no held or
+     repeated key can authorize one; `TUI-6` carries `y` in the key map; `TUI-9` names the bar
+     `y write · Esc back` and forbids a bar that promises a write a non-root run cannot make; `TUI-14`'s inert
+     key becomes `y`; and `GLOSSARY.md`'s zero-effort flow reads `Enter` then `y`.
+  2. **The dialog never printed the backup path `TUI-7` requires.** `prepare` composes its lines with
+     `planned_change_lines(…, None, …)` (`src/main.rs:2009-2015`), while the default run mints the id before it
+     prints (`src/main.rs:3198-3211`) and prints `backup: /var/backups/apt-scout/<id>` (`:2729`).
+     The TUI instead reads the clock inside `commit` (`src/main.rs:2052-2070`), so the id exists only after the
+     key that the dialog is there to confirm.
+     `TUI-7` now requires the plan to carry the backup directory name from the moment it is built, the dialog to
+     print it, the write to create that directory and no other, and a directory that already exists to be a
+     refusal rather than a second name minted after the print.
+  3. **`APPLY-7` was `(planned)` with no owner.** `docs/spec/apply.md:107` requires the checked alternatives
+     written as `# alternative: <uri>`, and no roadmap item carried it. The human ruled it comes after the visual
+     inspection, so `D106` owns it and sits after `D16`.
+  4. **`TUI-8` said a failed write always refuses before its first byte.** Found while settling the partial-write
+     case below: `write_targets` (`src/apply.rs:846-868`) writes creates, then replacements, then removals, and a
+     failure carries what landed through `after_writing` (`src/apply.rs:135-182`), whose message says the earlier
+     changes stand. A run that fails on the second target has changed the first, so `TUI-8` now requires the failed
+     write to name the state it left instead of claiming nothing was written.
+  5. **Two chapter markers disagreed with their own index rows.** `TUI-14` and `TUI-15` still carried
+     `(planned)` in `docs/spec/tui.md:120`, `:134` while `SPEC.md` said `implemented` and D16b's evidence
+     named the tests that shipped them; the stale markers are removed here.
+  Remains for the coder, in this PR: the two fixes; a test that a held or repeated `Enter` cannot authorize a
+  write and that `y` is what a confirmation needs; `y` acting in every dialog path and named in the help map;
+  the backup name minted with the plan, printed by the dialog and handed to the writer; and one container case
+  the audit found missing — `W35`, the next free id: a multi-file plan whose second write fails, recording the
+  actual outcome rather than an assumed rollback. `W10`, `W11`, `W20`, `W21`, `W28`, `W32` and `W33` are all
+  pre-write refusals or prompt semantics, and `W34` is the TUI seam, so no case measures a partial write today.
+  Two audit claims are checks, not new tests: `a_non_root_confirmation_never_calls_the_writer`
+  (`src/tui.rs:2769`) asserts the `sudo` line and zero commits but ignores the exit code, so the coder checks
+  whether TUI-10's exit code is asserted anywhere else; and TUI-9's footer coverage is checked against what the
+  dialog tests already assert rather than padded with a synthetic test.
+  The `TUI-7`, `TUI-9` and `TUI-10` rows describe the merged head; the coder's commit in this branch is what
+  makes them true, and a fix that does not land leaves a row the reviewer must report.
+  What this item does not do: it changes no ruling. Three sentences in `docs/threat-model.md`'s B7 description
+  still name `Enter` on the dialog and a backup-id clock read inside `commit` (`:419`, `:437-438`, `:450-452`),
+  so they age out when the code moves; they are claims about the code, not rulings, and the architect reconciles
+  them in this PR before merge, with one `Appendix A` item for this delta because that ledger records every
+  `SPEC.md` change.
+  [SPEC: docs/spec/tui.md, SPEC.md, docs/spec/apply.md, GLOSSARY.md]
 - [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
@@ -474,6 +526,15 @@ A merged slice is not a completed user inspection.
 - [ ] **D16 — BLOCKED by D16d.** User visually inspects the finished laptop terminal UI.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
+- [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
+  `APPLY-7` owns it: the first checked mirror in rank order is the active URI, and every other checked mirror is
+  written as a commented `# alternative: <uri>` line above the changed line
+  ([ADR-0006](docs/decisions/0006-what-the-writer-refuses.md)), in rank order and never in row order.
+  The confirmation dialog lists the alternatives the plan carries, so the plan the user reads is the plan the
+  writer receives, and `TUI-5`'s selection stops being wider than what the writer is given.
+  The human's ruling places it after the visual inspection of `D16`, so it is blocked there and not by `D16c`.
+  [brief](docs/tasks/D106.md), and what it does not do: no second write path, no non-interactive alternatives.
+  [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
 
 ## Milestone 4 — TUI custom mirror operations
