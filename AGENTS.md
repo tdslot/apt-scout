@@ -109,7 +109,9 @@ When the user requests a durable behavior change, record it here or in the relev
 - Current flow: detect server country and AS (optional; country detection failure asks for `--country`) -> fetch Launchpad mirror list (https://launchpad.net/ubuntu/+archivemirrors) -> filter by country -> probe freshness/speed -> rank -> in a root run, plan the rewrite, back up the replaced files under `/var/backups/apt-scout/<id>/` with a `MANIFEST`, and replace each target atomically after one confirmation (`--yes` skips it). A non-root run recommends and exits 3 with the `sudo apt-scout` line, and `--list` never writes. A root `--restore` puts the newest backup back through the same writer, after one confirmation; a non-root one prints only the `sudo apt-scout --restore` line and exits 3 without opening the backup.
   In a root run `--tui` plans, shows and writes the change through the same writer as the default run; a non-root
   `--tui` run prints the `sudo` line and exits 3. `--refresh` is still a usage error.
-- Constraints: backup apt sources before write; root needed only for write; prefer rustls over openssl; static/musl-friendly
+- Constraints: backup apt sources before write; root needed only for write; prefer rustls over openssl;
+  static/musl-friendly; no new C or C++ dependency — nothing needing a C or C++ compiler, or a `cmake`
+  step; `ring` is the one named exception (ADR-0015)
 - Reference: https://github.com/volitank/nala (`nala fetch`)
 - Name: `apt-scout` (final)
 - `Cargo.toml` / `Cargo.lock`: crate manifest and lockfile

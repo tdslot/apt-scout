@@ -13,8 +13,9 @@ allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# rustls only; OpenSSL must never enter the tree (static musl binary).
-deny = [{ name = "openssl" }, { name = "openssl-sys" }, { name = "native-tls" }]
+# rustls only; OpenSSL must never enter the tree (static musl binary), and neither may a crate that
+# requires a C or C++ compiler or a cmake step: `ring` is the one named exception (NFR-1, ADR-0015).
+deny = [{ name = "openssl" }, { name = "openssl-sys" }, { name = "native-tls" }, { name = "aws-lc-rs" }, { name = "aws-lc-sys" }, { name = "cmake" }]
 
 [sources]
 unknown-registry = "deny"

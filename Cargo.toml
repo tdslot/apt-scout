@@ -8,7 +8,8 @@ repository = "https://github.com/tdslot/apt-scout"
 readme = "README.md"
 
 [dependencies]
-ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+# The 3.5 line only: 3.6 maps its rustls feature to aws-lc-rs, a C build surface (NFR-1, ADR-0015).
+ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
 # The TUI: crossterm for the terminal, ratatui for the widgets. Features are cut to what
 # TUI-1..TUI-10 use: no calendar, no macros, no underline colour, no Windows, and
 # bracketed-paste kept so a pasted URL cannot act as key presses (ADR-0013).

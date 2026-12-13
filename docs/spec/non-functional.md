@@ -3,6 +3,11 @@
 - `NFR-1` Every release MUST ship one static musl binary: `ureq` with rustls, `fluent-templates` for the
   message catalogs, `ratatui` + `crossterm` for the TUI.
   The crate MUST use no async runtime and MUST NOT link OpenSSL.
+  A dependency that requires a C or a C++ compiler, or a `cmake` build step, MUST NOT enter the tree:
+  `cargo tree -i cc` MUST report `ring` as its only dependent, and `cargo tree -i cmake` MUST find no
+  package.
+  `ring`, `rustls`'s provider, is the single exception, and it MUST go once a pure-Rust provider passes
+  the container cases in `testing.md` (ADR-0015).
 - `NFR-2` English MUST be the default and the fallback for every message, help text, error and manual.
   A run in another locale changes display text only; Localization states the rules.
   Source, comments, commit messages and the project's own documentation MUST stay English.

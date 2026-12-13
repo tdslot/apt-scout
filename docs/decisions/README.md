@@ -24,6 +24,7 @@ Evidence about the current code may be cited as `path:line` and is allowed to ag
 | [0012](0012-why-the-command-line-is-shaped-this-way.md) | Why the command line is shaped this way |
 | [0013](0013-why-the-tui-gets-a-second-dependency-family.md) | Why the TUI gets a second dependency family |
 | [0014](0014-why-the-tui-reaches-its-writer-through-a-no-argument-commit.md) | Why the TUI reaches its writer through a no-argument `commit` |
+| [0015](0015-why-the-tree-carries-no-new-c-or-cpp-dependency.md) | Why the tree carries no new C or C++ dependency, and why `ring` is the one exception |
 
 ## Recorded elsewhere
 
