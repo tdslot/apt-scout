@@ -449,14 +449,15 @@ A merged slice is not a completed user inspection.
   fact list past `u16::MAX` instead of refusing; unreachable today, because the panel composes a fixed set of ten
   lines at most. Make it a conversion with a stated fallback, so a growing fact list cannot wrap the panel height
   silently. The second-round review of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md]
-- [ ] **D100 — FOLDED INTO D16b.** The panel takes the rows its facts need and
-  never more than leaves three rows of table (`src/tui.rs:1185`), so a short terminal stops listing the last facts and
+- [x] **D100 — DONE, folded into D16b as [#188](https://github.com/tdslot/apt-scout/pull/188).** The panel takes the
+  rows its facts need and never more than leaves three rows of table (`src/tui.rs:1185`), so a short terminal
+  stops listing the last facts and
   nothing says more exist: the screen shows fewer facts, not a cut panel. `TUI-1` now requires the last line the
   panel draws to state how many facts it kept back, as `… N more`, and
   [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) is why it is a counted mark
   and not a scrolling panel; `DESIGN.md`'s density paragraph and its `…` glyph row state the appearance. D16b's
-  layout work moves the same arithmetic, so this is one change, not two: the row closes with D16b's pull request
-  and carries no work of its own. The security pass on #180 found it; it predates that PR.
+  layout work moved the same arithmetic, so it was one change, not two: the mark landed with that pull request,
+  and this row carried no work of its own. The security pass on #180 found it; it predates that PR.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
