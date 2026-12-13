@@ -3,6 +3,13 @@
 - `NFR-1` Every release MUST ship one static musl binary: `ureq` with rustls, `fluent-templates` for the
   message catalogs, `ratatui` + `crossterm` for the TUI.
   The crate MUST use no async runtime and MUST NOT link OpenSSL.
+  The TLS provider MUST be `aws-lc-rs`, whose `aws-lc-sys` builds C through `cmake`; that build step is accepted
+  deliberately (ADR-0015) and it is the one accepted C build surface.
+  A new C or C++ build surface beyond that provider MUST NOT enter the tree.
+  `scripts/check-c-surface.sh` MUST exit 0: `aws-lc-sys` is the only crate carrying a C build step, and `cmake`
+  is reachable only through it.
+  A `build.rs` that shells out to `$CC` or needs `bindgen` passes that check, so a dependency carrying one MUST be
+  refused at review; a fresh C dependency also changes `Cargo.lock`, which is the gate that does catch it.
 - `NFR-2` English MUST be the default and the fallback for every message, help text, error and manual.
   A run in another locale changes display text only; Localization states the rules.
   Source, comments, commit messages and the project's own documentation MUST stay English.

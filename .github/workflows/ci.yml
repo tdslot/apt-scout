@@ -91,7 +91,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: EmbarkStudios/cargo-deny-action@v2
+      - name: The only C build surface is the TLS provider (NFR-1)
+        run: bash scripts/check-c-surface.sh
 
   musl:
     name: musl-build

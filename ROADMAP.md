@@ -652,11 +652,14 @@ constructed environment to any child.
   [#130](https://github.com/tdslot/apt-scout/pull/130) in `5efd20c`, and `errors.md` (
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
   [#132](https://github.com/tdslot/apt-scout/pull/132) in `f1da477`).
-  The reasons moved out of those nine chapters are cited back from thirty-six requirements:
+  The reasons moved out of those nine chapters are cited back from thirty-seven requirements:
   `APPLY-1`, `APPLY-3`, `APPLY-7`, `APPLY-14`, `RESTORE-1`, `OUT-2`, `OUT-5`, `OUT-6`, `OUT-7`, `OUT-8`,
-  `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`, `PLAT-2`, `NFR-4`, `NFR-10`, `PIPE-1`, `PIPE-3`, `PIPE-6`, `PIPE-7`,
+  `ERR-3`, `ERR-4`, `ERR-5`, `PLAT-1`, `PLAT-2`, `NFR-1`, `NFR-4`, `NFR-10`, `PIPE-1`, `PIPE-3`, `PIPE-6`, `PIPE-7`,
   `PIPE-8`, `LOC-3`, `LOC-4`, `LOC-6`, `LOC-7`, `LOC-8`, `LOC-14`, `TEST-1`, `TEST-2`, `TEST-3`, `CLI-3`,
   `CLI-7`, `CLI-21`, `CLI-23` and `CLI-25`.
+  One of the thirty-seven is not this pass's: `NFR-1` cites
+  [ADR-0015](docs/decisions/0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md) for the
+  TLS provider, recorded by D101, so the count moved from thirty-six by that decision and not by a chapter review.
   `platform.md` (the Pop!_OS rewrite in
   [ADR-0001](docs/decisions/0001-pop-os-security-suite-split.md), the codename order in
   [ADR-0008](docs/decisions/0008-where-self-healing-stops.md), merged as
@@ -697,6 +700,48 @@ constructed environment to any child.
   20 minutes. Fix: the script records each step's start and aborts itself past a per-step ceiling, cleaning the
   container it started; then a bound hit is the script's own verdict instead of the caller's guess. [SPEC:
   docs/spec/testing.md]
+
+- [x] **D101 — DONE as [#185](https://github.com/tdslot/apt-scout/pull/185), pending merge.** The human ruled the
+  TLS provider: `ureq = "3.6"` with its `rustls` feature, which puts the provider on `aws-lc-rs` and accepts the
+  `cmake`-driven C build in `aws-lc-sys` in exchange for hybrid post-quantum key exchange
+  ([ADR-0015](docs/decisions/0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md)). `NFR-1` names
+  the provider, refuses a second C or C++ build surface and names `scripts/check-c-surface.sh` as its check;
+  `SPEC.md`'s row for `NFR-1` is unchanged, because the requirement's first sentence did not move.
+  The ruling reverses the intent of [#184](https://github.com/tdslot/apt-scout/pull/184), a C/C++ ban with `ring`
+  as the only exception: it closed unmerged, nothing of it reached `develop`, and what it would have refused is
+  what this ruling grants — for one crate and no other.
+  Evidence on `aecd843`, whose `Cargo.lock` carries `ureq 3.6.0`, `aws-lc-rs 1.20.0`, `aws-lc-sys 0.48.0`,
+  `cmake 0.1.58` and `rustls 0.23.49`: `cargo build --locked` exits 0, `cargo test --locked` 387 + 7 pass, and
+  `cargo deny check` passes with the three OpenSSL bans untouched and no `aws-lc` ban. The gate itself:
+  `scripts/check-c-surface.sh` exits 0 with five PASS lines, and it also has a recorded red run — with
+  `ureq = "3.5.1"` and the lock stepped back to `3.5.2`, checks 1, 2 and 3 fail and check 1 names `ring` as the
+  crate outside the allowlist, so the gate is not a green that cannot go red. `python3 scripts/check-docs.py
+  origin/develop` exits 0, and `scripts/docker-test.sh` reports 49 PASS and no FAIL or SKIP on `f626444`. The
+  result stands for this head because no commit after that one touches a `.rs` file or a build file, the only
+  file among them the matrix could run is `scripts/check-c-surface.sh`, and `scripts/docker-test.sh` never names
+  it — a claim that stays true without a commit count to keep up to date.
+  The threat model carries the ruling the security review asked for: `docs/threat-model.md` B9 accepts the C build
+  surface as a build-time anchor of the root binary, with the controls that bound it and the residues they leave,
+  on the human's approval of 2026-12-13.
+  [SPEC: docs/spec/non-functional.md]
+
+- [ ] **D102 — PENDING, opened by an external change; evidence, not work.** Re-measure the hybrid group against
+  the Ubuntu CDN — `openssl s_client -connect archive.ubuntu.com:443 -tls1_3 -groups X25519MLKEM768:X25519` — and
+  record whether it is offered. It is not offered today: the server answers `Peer Temp Key: X25519, 253 bits`, so
+  `apt-scout`'s post-quantum support is dormant readiness rather than a protection (ADR-0015). When the CDN offers
+  the group, confirm that `apt-scout`'s own TLS handshake uses it. The client needs no change for that — the
+  provider's default group list already puts `X25519MLKEM768` first — so the item should close with a measurement
+  and no diff; if the handshake does not use the group then, that is a defect and its fix is its own task.
+  [SPEC: docs/spec/non-functional.md]
+
+- [ ] **D103 — PENDING, opened by the security review of [#185](https://github.com/tdslot/apt-scout/pull/185).**
+  `aws-lc-sys` vendors C, so a memory-safety or TLS-verification CVE in AWS-LC can reach a root-run binary through
+  a crate version bump, and RustSec may not carry it as a crate advisory at all, which leaves `cargo deny check
+  advisories` partial. The response obligation: watch `aws-lc-sys` and AWS-LC's own advisories on every
+  `Cargo.lock` change and on a regular cadence, and treat a response as decided before the next release — a bump to
+  the fixed version, or a pin away from the crate, never a chore deferred past it. `docs/threat-model.md` B9 and
+  Appendix B cite this item from the privilege-boundary record.
+  [SPEC: docs/spec/non-functional.md]
 
 ## Change log
 

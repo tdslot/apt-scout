@@ -109,7 +109,10 @@ When the user requests a durable behavior change, record it here or in the relev
 - Current flow: detect server country and AS (optional; country detection failure asks for `--country`) -> fetch Launchpad mirror list (https://launchpad.net/ubuntu/+archivemirrors) -> filter by country -> probe freshness/speed -> rank -> in a root run, plan the rewrite, back up the replaced files under `/var/backups/apt-scout/<id>/` with a `MANIFEST`, and replace each target atomically after one confirmation (`--yes` skips it). A non-root run recommends and exits 3 with the `sudo apt-scout` line, and `--list` never writes. A root `--restore` puts the newest backup back through the same writer, after one confirmation; a non-root one prints only the `sudo apt-scout --restore` line and exits 3 without opening the backup.
   In a root run `--tui` plans, shows and writes the change through the same writer as the default run; a non-root
   `--tui` run prints the `sudo` line and exits 3. `--refresh` is still a usage error.
-- Constraints: backup apt sources before write; root needed only for write; prefer rustls over openssl; static/musl-friendly
+- Constraints: backup apt sources before write; root needed only for write; `rustls` with `aws-lc-rs` and never
+  OpenSSL; static/musl-friendly. `aws-lc-sys` builds C through `cmake`, so `cmake` and a C toolchain are
+  required on every developer machine and in the release path; that is the one accepted C build surface
+  (ADR-0015, `NFR-1`), and any other new C/C++ dependency is refused.
 - Reference: https://github.com/volitank/nala (`nala fetch`)
 - Name: `apt-scout` (final)
 - `Cargo.toml` / `Cargo.lock`: crate manifest and lockfile
@@ -186,7 +189,10 @@ When the user requests a durable behavior change, record it here or in the relev
 - Rust rules: no `unwrap()`/`expect()` outside tests; errors carry context (see docs/spec/errors.md); `unsafe` only with a `// SAFETY:` comment; std over new dependencies; `rustls`, never OpenSSL; pure logic separate from IO; tests use fixtures, never live network
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `feat!:` breaking); the changelog is generated from subjects
 - Repo files are authoritative: `AGENTS.md` for workflow rules, `.github/workflows/ci.yml` for required checks, `.github/workflows/pr-title.yml` for the Conventional Commit PR title, `ROADMAP.md` for task order and status.
-- Verification: `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `cargo deny check`, `scripts/docker-test.sh` (needs Docker). Run the full set before PRs that change Rust/build behavior and record results in ROADMAP.
+- Verification: `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`,
+  `cargo test --locked`, `cargo deny check`, `scripts/check-c-surface.sh`, `scripts/docker-test.sh`
+  (needs Docker).
+  Run the full set before PRs that change Rust/build behavior and record results in ROADMAP.
   Any change under `SPEC.md`, `ROADMAP.md`, `docs/spec/`, `docs/decisions/` or `docs/history/` also runs
   `python3 scripts/check-docs.py origin/develop`: `SPEC.md`'s one table walked row by row, no table row wrapped or
   split across lines, each Requirement cell against its chapter; the 120-character width rule; link resolution;
