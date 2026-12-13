@@ -481,24 +481,33 @@ A merged slice is not a completed user inspection.
   `Char('y')` carrying a modifier other than Ctrl still confirms (`D107`), which needs a loop seam or an untested
   guard and is not urgent.
   [SPEC: docs/spec/tui.md, SPEC.md, docs/spec/apply.md, GLOSSARY.md]
-- [ ] **D16d — IN PROGRESS.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
-  The spec pass settled the shape before any code: `apt_scout_offline_demo` is the second test-only cfg, it compiles
-  `src/demo.rs`, whose `Fetch` answers the whole scene from constants and `tests/fixtures/tui/`, and `net()` in
-  `main.rs` is the one seam the cfg swaps, so the production `run()` → `tui::run` path draws fixture data with no
-  request leaving the process
-  ([ADR-0017](docs/decisions/0017-why-the-fixture-launch-is-a-compiled-in-answer-set.md) carries why that shape and
-  not a runtime knob, a `__demo` subcommand or a local server; `TEST-11` carries the rules: the cfg, the scene's
-  content, the seven captures, `stty -g`, the manifest and the container rules).
-  What the coder builds: `src/demo.rs` with the page fixture and the per-mirror answers, the two `net()` call sites,
-  the `build.rs` name, the unit tests that tie the page to the answer table, and `scripts/tui-demo.sh --capture-all`
-  writing `/tmp/apt-scout-captures/<revision>/`, with `scripts/tui-capture-text.py` reading a capture back as the
-  screen it drew.
-  What the inspection is expected to show, and what it must not read as a new defect: the table's AS cell and the
-  panel's `ip:` and `as:` read `unknown`, because the scene answers no geolocation and no DNS; localization is a
-  non-decision, since `D79` ships no catalogue, so every capture is English and claims no locale; a second checked
-  row states `primary: <host> · 1 alternative` while the plan and the write carry the primary only (`D106`); at the
-  undersized width the host cell collapses (`D97`); and a wide-character fact that overflows by one cell can lose
-  its ellipsis (`D98`, latent until this scene supplies a wide character).
+- [x] **D16d — DONE as [#195](https://github.com/tdslot/apt-scout/pull/195), merged as `82d5cab`.** The offline
+  fixture launch and the seven captures the visual inspection reads.
+  `apt_scout_offline_demo` is the second test-only cfg: `build.rs` declares it, `src/demo.rs` answers the whole
+  scene through `http::Fetch` from constants and `tests/fixtures/tui/`, and `net()` in `main.rs` is the one seam it
+  swaps, so the production `run()` → `tui::run` path draws fixture data with no request leaving the process
+  ([ADR-0017](docs/decisions/0017-why-the-fixture-launch-is-a-compiled-in-answer-set.md) records why that shape and
+  not a runtime knob, a `__demo` subcommand, a local server or a cfg shared with the write harness; `TEST-11`
+  carries the rules it made, and lost `(planned)` in this PR because they hold).
+  `scripts/tui-demo.sh --capture-all` writes `wide` 160x50, `medium` 120x40, `compact` 80x24, `monochrome` 100x30
+  with `--no-color`, `undersized` 30x8 where TUI-14's line replaces the dialog, `nonroot-confirm` 120x40 where `y`
+  prints the `sudo` line and the run exits 3, and `root-write` 120x40 as root in a disposable container whose
+  `/etc/apt` is a copy, where `y` writes and the backup directory is shown; each on a pty sized with `stty`, with
+  `stty -g` before and after, a manifest naming the revision, the dirty flag, `--version` and every capture's
+  uid, exit code and restoration result, and `scripts/tui-capture-text.py` writing the last screen beside each
+  capture so a reader without a terminal sees what the check asserted on.
+  Evidence on the merged head: `TUI-DEMO 10 checks, 10 PASS, 0 FAIL, 7 captures`, `SUITE 62 PASS, 0 FAIL, 0 SKIP`,
+  `cargo test` 422 + 7, clippy clean under both cfgs, `check-docs` `failures 0`.
+  What the review and the security audit found, all closed in the PR: the fixture build was indistinguishable
+  from a release one and now appends ` offline-demo` to `--version`; the new MUST had no check behind it, and
+  proving one found two defects in the harness itself (a `fail` call before `fail` was defined, `--smoke` reusing
+  a stale binary and exiting 0 on a failure); and the capture reader's control class was unproven, which its
+  `--self-test` now proves by mutation.
+  What this item does not do: it fixes nothing it found outside its scope. The offline launch revealed that the
+  live screen escapes its own spinner colour into visible text, which also kills the animation TUI-13 promises;
+  that is `D109`, found here and fixed nowhere yet. `D97` (a narrow terminal collapses the host cell), `D98` (a
+  wide character can lose its ellipsis) and `D106` (checked alternatives do not reach the plan) stay pre-declared
+  for the inspection, and `D108` is the human `chore:` this item makes stale in the root `AGENTS.md`.
   Captures are what the user inspects: `D16` is the acceptance and nothing here claims it.
   [SPEC: docs/spec/testing.md, docs/spec/tui.md, GLOSSARY.md]
 - [ ] **D96 — PENDING.** The last unescaped dialog lines. The security pass on #167 (PASS WITH NOTES) found two composition
@@ -569,7 +578,7 @@ A merged slice is not a completed user inspection.
   and the four-point checklist, `--smoke` runs the two non-TTY cases (`PASS --version: apt-scout 1.1.1`, `PASS --tui
   without a terminal exits 2 and names the terminal`), and the live container run printed the rewrite plan for the
   fixture sources. D16 is the visual inspection; nothing here claims visual acceptance.
-- [ ] **D16 — BLOCKED by D16d.** User visually inspects the finished laptop terminal UI.
+- [ ] **D16 — READY.** User visually inspects the finished laptop terminal UI.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
 - [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
