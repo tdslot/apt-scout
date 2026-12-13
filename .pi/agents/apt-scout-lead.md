@@ -152,7 +152,9 @@ Report to the parent through `contact_supervisor`; do not stall silently.
   `bash -n scripts/docker-test.sh` and the full `timeout 420 bash scripts/docker-test.sh` on the final head before PR.
   A write-only run, a single image or a filtered test is focused evidence only. Run any applicable docs gates too.
 - For other changes run the relevant checks under the root contract; never infer a local pass from skipped CI.
-- Save SHA, command, exit code and log path for each gate. Capture status before filtering output.
+- Create a fresh log per gate outside the checkout. Include candidate SHA and command in the log.
+  Record path, exit code and SHA-256 of the completed log. Capture status before filtering output.
+  Never run `gh run watch`; the bounded PR check in step 9 is the only watch command.
   Failed, timed out and not reached are distinct. No trailing echo, match count or stale log proves success.
 - Bound child tasks to ten minutes. For parallel read-only work use one parallel dispatch with the machine model
   explicit for each child. Native completion wakes the session; do not sleep, poll or call bg_wait for children.

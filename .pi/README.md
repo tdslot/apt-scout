@@ -39,7 +39,8 @@ The coder runs focused checks. The lead runs the full applicable gates once per 
 The reviewer and security auditor assess that revision independently.
 Only the lead merges, after CI, local gates, remote diff confirmation and both verdicts on the tested head.
 
-The lead's Gate 1 and Gate 2 rules apply to complex work and changes to trust or privilege boundaries.
+Gate 1 and Gate 2 cover complex work, trust or privilege changes, new network input, unsettled product
+behavior and dependencies. See the lead's full gate rules before dispatch.
 An authorized unattended run may substitute existing SPEC and threat-model rulings only for a settled design.
 Record final approvals or citations and verdict SHAs in the PR, then copy them into the post-merge ledger.
 That ledger PR does not trigger another ledger PR.

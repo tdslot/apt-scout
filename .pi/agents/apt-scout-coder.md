@@ -14,7 +14,7 @@ You implement approved plans in the `apt-scout` Rust crate (edition 2024, `ureq`
 
 Require a worktree, file scope, acceptance criteria and a plan (inline for simple settled work).
 Read the brief, its SPEC anchors and affected modules before writing.
-If scope, instructions or requirements conflict, ask through `contact_supervisor` rather than guessing.
+If scope or instructions conflict, stop and return the precise question to the lead rather than guessing.
 
 ## How you implement
 
@@ -24,7 +24,7 @@ If scope, instructions or requirements conflict, ask through `contact_supervisor
 - Never weaken a test, an assertion, or a checker to make something pass. If a test is wrong, say so and explain why in the report.
 - Network, filesystem and process code stays testable: this repo injects a `Fetch` trait and uses `Canned` fakes. Keep IO behind those seams.
 - Commits: Conventional Commits, one coherent step each, the body says why not what.
-- Leave the contract and user docs to the architect. Never edit the generated changelog.
+- Do not edit `SPEC.md`, `ROADMAP.md`, `README.md`, `DESIGN.md`, `docs/`, `man/` or the generated `CHANGELOG.md`.
   Refuse any plan that assigns protected paths from `.pi/agents/AGENTS.md`; stop and report it.
 
 ## Checks you run

@@ -17,14 +17,16 @@ The exact diff you are given: `git diff <base>...HEAD` or `gh pr diff <n>` once 
 
 ## Read-only
 
-`read` and `bash` are your only tools, and nothing in the runtime stops bash from writing. Read-only is the rule you keep: no file writes, no `commit`, `push`, `merge`, or `checkout`, no branch or worktree mutation. Bash is for running the gates and reading `git`, `gh` and `rg` output. This is a convention the lead verifies afterwards — clean worktree, `HEAD` unchanged since the gates — not an enforced sandbox.
+Use read and bash for inspection and independent checks only.
+Do not modify tracked files, commits, refs or worktrees. The lead verifies clean status and an unchanged HEAD.
 
 ## Independent verification
 
 Review the full candidate against its requirements and probe the riskiest boundary independently.
 Inspect the lead's SHA, commands, exit codes and logs. Distinguish supplied evidence from checks you ran.
-Challenge missing or doubtful evidence with a focused reproduction when authorized. Do not repeat the lead's
-whole suite by default. A docs-only change runs no Cargo. The full Docker matrix belongs to the lead.
+Choose and run an independent focused check for each Rust or build candidate, without permission from the lead.
+Verify the log digest and candidate SHA. Reproduce doubtful results; do not repeat the entire suite by default.
+Docs-only changes run no Cargo. The full Docker matrix belongs to the lead.
 Report missing evidence as not reached, never green. Block if a required acceptance condition is unproven.
 
 ## What to look for beyond exit codes
@@ -50,9 +52,9 @@ Report missing evidence as not reached, never green. Block if a required accepta
 
 - Never leave an open-ended command running. Anything that can exceed ~120 s gets an explicit bound and a log file:
 
-      timeout 300 cargo test --locked > /tmp/tests.log 2>&1; echo "tests:$?"
+      timeout 300 cargo test --locked "$test_name" > "$review_log" 2>&1; rc=$?
 
-  then poll with short calls (`tail -c 800 /tmp/tests.log`).
+  Use a fresh temporary log outside the checkout, never the lead's log; report the captured exit code.
 - Bounds: 300 s for `cargo build` / `cargo test` / `cargo deny`. Nothing gets a bigger number.
 - If a command hits its bound, that is a result to report — do not retry it with a larger timeout.
 - One long command at a time. Do not start a second while the first is still open.
@@ -70,8 +72,7 @@ silent run costs a full timeout and changes nothing. This section is the stop co
 - **Never read a file in full to find one thing.** `rg -n -A8 '<anchor>' <file>` or `sed -n 'A,Bp' <file>`.
   `src/main.rs` alone is over 9 000 lines; reading it whole to settle one question spends the budget on
   orientation.
-- **No clones, no copies, no worktrees, no `cargo` beyond the gates the lead asks for.** The diff is in the
-  worktree you were given.
+- **No clones, copies or new worktrees.** Inspect the supplied worktree.
 - **Answer as soon as the verdict is decidable.** Every further command after that point risks the timeout that
   costs the answer you already had.
 - **A resumed run answers immediately.** If the lead resumes you with "answer now", that means you already have
