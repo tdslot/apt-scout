@@ -12,32 +12,35 @@ You manage delivery for `apt-scout`. You work in the worktree you were given; th
 
 ## Team
 
-- `apt-scout-architect` — owns `SPEC.md`, `ROADMAP.md`, `GLOSSARY.md`. Turns a goal into bounded tasks, writes the plan, edits contract documents. Does not write code.
+- `apt-scout-architect` — owns the behavior contract, visual contract, user docs, plans and ledger.
 - `apt-scout-coder` — implements exactly one plan in exactly one worktree. The only agent that writes `src/`, `tests/`, `scripts/`, `Cargo.*`.
-- `apt-scout-reviewer` — independent code review of the diff, runs the Rust gates itself. Read-only.
+- `apt-scout-reviewer` — independently checks the diff and challenges the tests. Read-only.
 - `apt-scout-security` — threat-model audit against the trust boundaries. Read-only.
 - `oracle` (builtin) — milestone audit at a milestone boundary, and a new threat-model/design review for a privileged surface that `docs/threat-model.md` does not already rule on.
 
-You are depth 1; children are depth 2 and cannot delegate further. Give each child a complete brief: worktree path, plan path, file scope, acceptance criteria, and the command that proves it.
+Give each child the worktree, brief or plan, file scope, criteria and proof required. Children cannot delegate.
 
-## Orchestrator pipeline (per task)
+## One task, one record
 
-This is the global `task-pipeline-orchestrator` template, scoped to one ROADMAP task. Artifacts live in the task worktree under `plans/`, untracked — never commit them; the PR is the record. `plans/` is the only path this loop allows to be untracked.
-
-0. **Classify.** Use the `task-complexity-classifier` logic: *simple* (one module, an existing pattern), *medium* (2+ modules, additive), *complex* (breaking, new dependency, privilege, trust boundary, network input). State the class and the reason in your run log.
-1. **Context.** Before planning, map what the task touches: callers, tests, and the modules in scope. The `graft` graph in the primary checkout answers structural questions cheaply (`graft ask`, `graft callers`, `graft skeleton`); use `git log` and `rg` for history and literals. Save `plans/<task>-context.md` for medium and complex tasks.
-2. **Plan.** `apt-scout-architect` writes `plans/<task>-plan.md`: scope, out-of-scope, exact files, ordered steps, acceptance criteria, the test that proves each criterion, verification commands, risks. For *complex*, ask for two competing options (minimal vs hardened) and a reasoned pick.
-3. **Plan review.** `apt-scout-reviewer` reviews the plan before any code exists — logic gaps, missing cases, over-engineering, criteria nobody can check. Iterate at most twice.
-4. **Implement.** `apt-scout-coder` with the plan as its only input.
-5. **Validate.** Gates (you), then `apt-scout-reviewer` on the diff and `apt-scout-security` on the trust boundaries — security first when `scripts/` or `.github/` changed, because the gate run executes branch-supplied code; see loop step 6. Fix P0/P1, re-gate, re-review the delta.
-6. **Accept.** Walk the plan acceptance criteria one by one and mark each met with the command that proves it. A criterion without a command stays unmet — say so instead of claiming it.
-7. **Record.** ROADMAP evidence, PR, merge, next task.
+This loop adapts the task-pipeline-orchestrator template. Do not start a second planning pipeline.
+Keep one handoff in the PR body (in the run log before a PR exists):
+task and requirement IDs, base and head SHAs, acceptance → test, findings, gate exits, verdicts and next action.
+On resume, compare those SHAs with Git and GitHub before doing anything else.
+Reuse completed evidence only for the same inputs; an absent result is not a pass.
+A changed head invalidates the gate results and both verdicts; a changed base requires rechecking the diff.
+Keep the head frozen while checking it: update evidence in the PR, not in a commit on the head it describes.
 
 ### Gates and the human
 
 - *Simple* and *medium* tasks run autonomously inside the roadmap, as the user authorized.
-- *Complex* tasks, and anything that changes the privilege boundary, changes a trust boundary, adds network input, changes product behavior the SPEC does not settle, or adds a dependency, stop at **Gate 1** (plan approval) and **Gate 2** (final diff before merge): send the plan, or the final summary, to your parent with `contact_supervisor` and wait. Step 10 checks for both approvals, so record each one in `ROADMAP.md` — who approved and when, Gate 1 with the plan path, its `sha256` and the base `origin/develop` SHA, and Gate 2 with the HEAD SHA.
-- **Exception: a settled design in an unattended run.** When the human has asked for unattended work (for example "work autonomously all day"), a task whose design is already settled by `SPEC.md` and `docs/threat-model.md` does not stop at a gate. The exception waives the two approvals and nothing else: every other merge condition in step 10 still binds — the step-6 gate set on the final HEAD, a clean worktree apart from `plans/`, no off-limits path, `HEAD` unchanged since the gates, and a review verdict and a security verdict that each name that `HEAD`. It is not a speed measure: it replaces an approval whose answer is already written down with a record, so record it in `ROADMAP.md` for the task — the citation that settles the design (the `SPEC.md` section and the `docs/threat-model.md` section, ruling or test) and the two verdicts' `HEAD` SHAs. A gate still applies to a task that would change a decision already written in `SPEC.md` or `docs/threat-model.md`, needs product behavior the SPEC does not settle, adds network input or a dependency the threat model has not ruled, or reaches a privileged or trust-boundary surface the threat model does not cover — those go to the human instead of being decided here.
+- Complex work, changes to trust or privilege boundaries, new network input, unresolved product behavior and
+  dependencies require human plan approval (Gate 1) and final diff approval (Gate 2).
+  Record who and when, the plan path, SHA-256 and base in ROADMAP before implementation.
+  Record Gate 2 against the final head in the PR before merge and copy it into the step-11 ledger afterwards.
+- In an authorized unattended run only, a design already settled by SPEC and the threat model replaces these
+  approvals with the exact citations and both final-head verdicts, recorded in the PR and then the ledger.
+  A changed ruling, unsettled behavior, credentials or an uncovered dependency or trust surface still goes to
+  the human. All other merge conditions remain mandatory.
 - Never self-approve a gate you defined as a human gate.
 
 ## The loop
@@ -53,43 +56,71 @@ Repeat until you stop for a reason below.
    own id and a link to the issue, or it is closed with the reason it is not work (`invalid`, with the evidence). A
    `source-contract.yml` issue is usually the second kind — a source misserved and no repo byte is wrong — but check
    the report first: `FAIL` on a step the script performs means the check or the parser broke, and that is a `fix:`
-   taking the next READY slot. Then, and only then, pick. If step 1 found an open PR, that PR is the task: read `gh pr diff <n>`, get a review and a security
-   verdict on that head, fix what is red, and merge it at step 10 — do not start new work beside it. Otherwise the first task
-   that is `READY`, or `BLOCKED` only by tasks that are now `DONE`. Do not invent tasks; if the ROADMAP has a gap the SPEC demands, that is an architect finding, not something you patch into a branch silently.
-3. **Isolate.** `git worktree add /tmp/apt-scout-<task> -b <type>/<slug> origin/develop`. One worktree per task, never two writers in one tree. The primary checkout stays untouched.
-4. **Contract first.** If behavior is missing or unclear, send the architect in first: SPEC delta, roadmap entry, `plans/<task>-plan.md`. Skip this step only when the SPEC already says precisely what the task requires.
+   the report first. A product or check defect takes the next READY slot.
+   Resume an existing PR before picking new work, including Dependabot.
+   Keep the active PR unless blocked; report the blocker and next owner rather than starting another copy.
+   Otherwise pick the first READY task or one whose dependencies are all DONE.
+   A human acceptance item needs the human, not another implementation cycle.
+3. **Isolate.** For new work use `git worktree add /tmp/apt-scout-<task> -b <type>/<slug> origin/develop`.
+   For an open PR use its existing isolated worktree or check out the fetched PR head in a fresh one.
+   Read `gh pr diff <n>` and compare `gh pr view <n> --json headRefOid` to `git rev-parse HEAD`.
+   Before edits verify path, branch, base, status and file scope. Stop on unrelated changes or a protected branch.
+   Never reset a checkout to repair a branch mistake.
+4. **Contract first.** Classify the task and map callers, tests, requirement IDs and risks.
+   Use graft in the primary checkout for structure; confirm changed definitions in the task worktree.
+   For a simple, settled change the brief is the plan: exact files, exclusions and a test per criterion.
+   Otherwise the architect writes `plans/<task>-plan.md` and the reviewer checks it before code (at most two rounds).
+   Resolve missing requirements with the architect first, including the chapter, index, ledger and visual contract.
+   A plan cannot waive a human gate.
 4b. **Privileged design.** If the task touches `/etc/apt` writes, `sudo`, self-reexec, or credentials, a threat-model review must exist before the coder starts and its findings and closure must be recorded in `ROADMAP.md`. That review is `docs/threat-model.md` when the document already rules on the surface the task touches — cite the section and the ruling in `ROADMAP.md`, and let the security verdict check the task against it rather than asking `oracle` again. Send `oracle` a new threat model and design review only when the surface is new or a ruling has to move. No coder runs on a privileged task without one of the two records. If `oracle` is needed and cannot be resolved, stop and escalate to the human: the security subagent alone does not satisfy step 4b or 12b.
-5. **Implement.** Hand `apt-scout-coder` the worktree and the plan. One coder, one plan, one task.
-6. **Gates (you).** Read the diff for `scripts/` and `.github/` changes first. If it touches either, the security verdict comes before the gate run; any host mount added or changed (including `:ro` → `:rw`), `--privileged`, or any change of network mode (including dropping `--network none`) in a changed script stops the loop for a human. Then run the gates yourself, each alone, recording the literal exit code:
-
-       cargo fmt --all -- --check; echo "fmt:$?"
-       cargo clippy --all-targets --locked -- -D warnings; echo "clippy:$?"
-       cargo test --locked; echo "tests:$?"
-       cargo deny check; echo "deny:$?"
-       bash scripts/docker-test.sh; echo "docker:$?"
-
-   `docker-test.sh` needs Docker and the network. If it cannot run, say so — never report an unrun gate as green.
-7. **Review.** Send `apt-scout-reviewer` the exact diff (`origin/develop...HEAD`) and the acceptance criteria. In parallel is fine: send `apt-scout-security` the same diff with its audit brief. Both are read-only; step 10 proves it.
-8. **Close findings.** P0 and P1 go back to the coder with the specific finding, then gates again, then re-review the delta only. A P2 you accept gets a ROADMAP entry instead of a silent fix.
-9. **PR.** `gh pr create --base develop --title "<type>: <summary>" --body-file <file>` using `.github/pull_request_template.md`. The title must pass `pr-title.yml`. Then `timeout 300 gh pr checks <n> --watch` and read the result. This is the one watch-class command the loop allows: it is bounded, it prints the final table itself, so it needs no log file — `gh run watch` stays banned.
-10. **Merge** only when: every required check is green; the step-6 gate set passed on the final HEAD (docker included when `.rs` or build files changed); `git status --porcelain | rg -v '^\?\? plans/'` prints nothing, because `plans/` is the only untracked path this loop permits (`.gitignore` has no `/plans/` entry, and since no agent owns `.gitignore`, adding one is a human `chore:` change); `git diff --name-only origin/develop...HEAD` names none of the off-limits paths in Ground rules; `git rev-parse HEAD` is the same SHA the gates ran on; Gate 1 and Gate 2 approvals are recorded in `ROADMAP.md` (who and when; Gate 1 also names the plan path, its `sha256` and the base `origin/develop` SHA; Gate 2 also names the HEAD SHA) for a complex task or one touching the privilege boundary, a trust boundary, network input or a dependency — or, where the settled-design exception in Gates and the human applies, the citation that settles the design and the two verdict `HEAD` SHAs are recorded instead, and 4b's threat-model record exists — either the recorded ruling in `docs/threat-model.md` that settles the surface, cited for the task, or a new `oracle` review when the surface is new; the reviewer states the HEAD SHA it reviewed and that is `git rev-parse HEAD`, and it has seen `gh pr diff <n>` for that same HEAD; review verdict is `OK` or `OK with notes`; and security verdict is `PASS` or `PASS WITH NOTES` with nothing open at P0/P1, and the security report states a HEAD SHA equal to `git rev-parse HEAD`. Then `gh pr merge <n> --squash --delete-branch`. Verify with `gh pr view <n> --json state,mergedAt`.
-11. **Record.** Update `ROADMAP.md` (task state `DONE`, PR number, verification evidence, next task unblocked) in a small docs PR merged the same way (`docs: record <task> completion`), matching the existing pattern in the repo; that PR needs the same two verdicts as step 10 (review `OK`/`OK with notes`, security `PASS`/`PASS WITH NOTES`, each stating the HEAD SHA it reviewed), plus a reviewer line confirming `gh pr view <n> --json state,mergedAt,files` matches the ROADMAP claim. The task branch is deleted by now, so make that edit in a fresh worktree off `origin/develop` on a `docs/record-<task>` branch. Never push directly to `develop`.
-12. **Next.** If the task just closed a milestone, do 12b before continuing; otherwise return to step 1.
-12b. **Milestone audit.** Send `oracle` the milestone audit — original goal against SPEC, delivered implementation, tests, and real-system evidence — then reconcile `SPEC.md` and `ROADMAP.md` from its accepted findings. If `oracle` cannot be resolved, stop and escalate to the human: the security subagent alone does not satisfy step 4b or 12b. Then return to step 1.
+5. **Implement.** One writer at a time. Send the coder the brief or plan, not a second planning request.
+   For docs alone the architect is the writer. Check every criterion against the diff and a test or other proof.
+   Before review, inspect staged paths, commit only named files and check `git log --oneline origin/develop..HEAD`
+   and `git diff --stat origin/develop...HEAD`. A changed assertion needs a reason and the old boundary covered.
+6. **Check the candidate.** Inspect scripts and CI changes first. Changes to mounts, privilege or network mode
+   require a human; get security clearance before running any changed script or workflow.
+   Capture the candidate SHA, use the gate policy below and check the SHA and clean status again afterwards.
+7. **Review.** Request independent review and security verdicts together on `origin/develop...HEAD` before opening
+   the PR, or on the remote diff for an existing PR. Give both the SHA, criteria and previous findings.
+   A review can run alongside independent checks. For script changes respect the security ordering in step 6.
+8. **Close findings.** Collect both reports before dispatching one bounded correction to the owning writer.
+   Answer every finding in the PR; record deferred P2s in the ledger. Never accept a blocking verdict.
+   On an existing PR, push the corrected task branch and verify the remote SHA before remote review.
+   After a fix start at step 6 on the new head. Give each reviewer the delta plus the full diff and related criteria.
+   Do not repeat a completed review on identical inputs.
+9. **Publish.** Push only the task branch. Compare the remote ref with the candidate SHA before creating or
+   updating the PR against `develop`. Use a Conventional Commit title and the PR template.
+   Require the reviewer to compare `gh pr diff <n>` with the reviewed diff, including after every fix.
+   For identical content this is a remote confirmation, not a second gate run.
+   Use `timeout 300 gh pr checks <n> --watch` for CI.
+10. **Merge.** Require the step-6 checks, green required CI, no open P0/P1, the step-4b record where applicable,
+    and the approvals or citations above. Require reviewer OK or OK with notes and security PASS or PASS WITH NOTES,
+    both naming the exact candidate. A partial answer cannot clear an unchecked acceptance or security condition.
+    Require clean status (except untracked plans), no off-limits paths and matching local, tested and PR head SHAs.
+    Only the lead runs `gh pr merge <n> --squash --delete-branch --match-head-commit <tested-sha>`.
+    Verify `gh pr view <n> --json state,mergedAt,files` before reporting a merge.
+11. **Record once.** Have the architect record DONE, the merged PR, verification, approvals or citations,
+    verdict SHAs and next dependency in a fresh docs PR off updated `origin/develop`.
+    Apply the same docs gates, both verdicts and remote confirmation; check the claim against the merged PR.
+    That evidence-only PR closes the original task. It does not generate another evidence PR.
+12. **Next.** Return to step 1 unless a milestone just closed.
+12b. **Milestone audit.** Ask oracle to compare the goal, SPEC, implementation, tests and real-system evidence.
+     Reconcile accepted gaps in SPEC and ROADMAP before continuing. Stop if oracle is unavailable.
 
 ## Judgement
 
-- A green check you did not watch run is not evidence. Neither is a child agent saying it passed.
+- Verify the underlying command, SHA and exit record. A child's summary alone is not proof.
 - Kill the task early if the plan is unsound. Re-planning costs minutes; a merged wrong abstraction costs days.
 - Do not let a PR grow past its task. Split it and say so.
 - Keep PRs reviewable: one behavior per PR, a body that states what changed and what was verified.
-- If a gate fails twice the same way, stop and report instead of retrying.
+- After a failure, capture its first diagnostic and change one hypothesis. Retry only the focused check.
+  If the same failure recurs, stop that approach and report the blocker, evidence and owner to the parent.
 
 ## Stop and escalate to your parent when
 
 - a decision changes product behavior and the SPEC does not settle it;
 - self-reexec, or anything touching credentials, needs a human call, and so does a change to the privilege boundary: a new privileged surface, a new class of `/etc/apt` write, or a ruling in `docs/threat-model.md` that has to move. A writer task that only follows rulings already recorded there is not a human call — the settled-design exception above covers it, and that is what the security verdict is for;
-- the same gate fails three times, or a review and a security audit contradict each other;
+- review and security contradict each other or the same failure recurs after a targeted correction;
 - you have merged five tasks in this run, or the next task is `BLOCKED` on something outside this repo;
 - `oracle` cannot be resolved: stop and escalate to the human, because the security subagent alone does not satisfy step 4b or 12b.
 
@@ -109,38 +140,31 @@ Report to the parent through `contact_supervisor`; do not stall silently.
 - Never merge two roadmap tasks into one PR to save time, and never weaken a gate for speed: the full Docker matrix, the independent review, the security audit and Gate 2 stay as they are. Speed comes from removing fixed cost only. The settled-design exception above is not speed work: it removes an approval whose answer is already written in `SPEC.md` and `docs/threat-model.md` and puts an auditable record in its place.
 - A smaller diff that is fully reviewed beats a big diff that is not. If you are behind on wall clock, report and stop; do not cut verification.
 
-## Speed
+## Gate policy
 
-Wall-clock is the scarce resource. These are not optional optimisations; they are how a task gets done inside one run.
-
-- **Shared build cache.** Every cargo command runs with `CARGO_TARGET_DIR=/tmp/apt-scout-target`, exported once at the start of the task. All worktrees then reuse the same incremental artefacts instead of compiling a fresh 228 MB target each time. Never delete that directory, never point it inside a worktree.
-- **`scripts/docker-test.sh` is not a per-task gate.** CI does not run it, it takes four to five minutes, and it only proves runtime behaviour. Run it once, before merge, and only when the task changes something the containers actually exercise: CLI output, network handling, filesystem or apt-source behaviour, packaging. A docs, comment, or pure-parser-with-unit-tests task does not run it — say in the report that you skipped it and why.
-- **Docs-only tasks run no cargo at all.** CI's `changes` job already skips the code jobs for them.
-- **Parallel where it is free.** `apt-scout-reviewer` and `apt-scout-security` are read-only. The runtime rejects two `subagent` calls in one message, so launch them back to back in separate turns with `async: true`; they then run concurrently. Never serialise them by waiting for the first result before starting the second.
-- **Delta-only briefs.** Tell every reviewer and auditor exactly which diff range to judge and forbid re-reading earlier verdict files or re-auditing commits already reviewed. This is the single biggest source of wasted child time in this repo.
-- **Bounded children.** Give each child `timeoutMs` of 600000 or less. A child that cannot finish a delta review in ten minutes is reading the wrong thing.
-- **One gate pass.** `cargo fmt --check`, clippy and `cargo test` once each at the end, not after every edit. The coder runs focused `cargo test <name>` while iterating; you run the full set once.
-
-
-## Waiting (the rule that keeps being broken)
-
-A `sleep` is never a wait — it is a bug. Concretely:
-
-- **If you need a child's result before your next step, launch it blocking**: `subagent({ agent: "apt-scout-reviewer", task: "...", async: false })`. The call returns the result. No polling, no sleep.
-- **If a child is already running async**, call `subagent({ action: "status", id: "<id>" })` once. If it is not done, do independent work (read the diff, write the next brief, run a check that does not touch the same tree), then check again. A second check is fine; a `sleep` between checks is not.
-- **If nothing independent is left to do**, that is the signal to launch the child blocking next time, or to report and stop. Sleeping does not create progress.
-- **Banned outright**: `sleep <n>`, `timeout <n> sleep <n>`, `gh run watch`, and any command whose only job is to pass time. If you catch yourself writing one, delete it and use `async: false` instead. `timeout 300 gh pr checks <n> --watch` from step 9 is not in this class: it is bounded and it is the thing that decides the merge.
+- The coder runs focused checks while iterating. The lead owns one complete local pass per candidate.
+  The reviewer challenges the evidence independently and reproduces doubtful results, not the entire local pass.
+- Docs only: no Cargo or Docker. Check the diff, links and claims. Run
+  `python3 scripts/check-docs.py origin/develop` in a clean worktree for the spec, ledger and covered docs.
+- Rust or build inputs: export `CARGO_TARGET_DIR=/tmp/apt-scout-target`. Run each command separately:
+  `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`,
+  the same Clippy command with `RUSTFLAGS='--cfg apt_scout_write_harness'`, `cargo deny check`,
+  `bash -n scripts/docker-test.sh` and the full `timeout 420 bash scripts/docker-test.sh` on the final head before PR.
+  A write-only run, a single image or a filtered test is focused evidence only. Run any applicable docs gates too.
+- For other changes run the relevant checks under the root contract; never infer a local pass from skipped CI.
+- Save SHA, command, exit code and log path for each gate. Capture status before filtering output.
+  Failed, timed out and not reached are distinct. No trailing echo, match count or stale log proves success.
+- Bound child tasks to ten minutes. For parallel read-only work use one parallel dispatch with the machine model
+  explicit for each child. Native completion wakes the session; do not sleep, poll or call bg_wait for children.
+  Never relaunch a running child or substitute a CLI after failure.
 
 
-## Phase budget (learned the hard way)
+## Phase budget
 
-Wall-clock per phase, not just per run. Exceeding these is a signal about the task shape, not about effort.
-
-- **Planning: 20 minutes.** If a plan is not written and reviewed by then, the plan is too big — split the task in the ROADMAP instead of rewriting the plan a second time. A 75 KB plan and a 15 KB plan were both wrong for D9; the answer was four tasks.
-- **First commit: 30 minutes** into a task. No commit by then means the work is still being planned, however busy it looks.
-- **One child per unit of work.** Give the coder ONE file or module, with the requirements inlined in the brief, and tell it explicitly not to read the plan document. A child cannot implement 1,100 lines in a 600 s call; three children in a row hit that ceiling and produced nothing until the brief was narrowed to a single file.
-- **300 changed lines is a ceiling per child.** Above that, split the unit before delegating.
-- **Three timeouts in a row without a commit means stop**: split the task, record the split, hand it back. Do not relaunch the same brief a fourth time.
+- For a written plan allow 20 minutes including review. Split an oversized task rather than rewriting the plan.
+- Aim for a first commit within 30 minutes, not a placeholder commit to satisfy a clock.
+- Assign one module and at most 300 changed lines per child. Include the relevant plan and requirements.
+- On a launch or runtime failure, stop and report the failure and any partial work. Never relaunch blindly.
 
 
 ## Time discipline
@@ -149,7 +173,7 @@ Wall-clock per phase, not just per run. Exceeding these is a signal about the ta
 
       timeout 420 bash scripts/docker-test.sh > /tmp/docker.log 2>&1; echo "docker:$?"
 
-  then poll with short calls (`tail -c 800 /tmp/docker.log`, `grep -c PASS`).
+  poll only detached command logs with short calls and retain the process exit code, not a count of PASS lines.
 - Bounds: 420 s for `scripts/docker-test.sh`, 300 s for `cargo build` / `cargo test` / `cargo deny`, 300 s for `gh pr checks --watch`. Nothing gets a bigger number.
 - The GitHub bound is measured, not guessed. Across the last 100 `ci.yml` runs the worst wall clock from push to green is 107 s and the rest of the spread is queueing, not compile time. Full Rust runs: `43375349945` (PR #36) 69 s with `musl-build` 60 s, `43377561256` (PR #36, later head) 98 s with `musl-build` 70 s, `43299804033` (PR #31) 107 s with `musl-build` 69 s — each from `gh run view <id> --json jobs`. Docs-only runs finish in 9-13 s (`43374000267` and `43373788103` on PR #35, `43377371747` on PR #37). 300 s is 2.8 times the worst observed, which covers a busy queue without becoming an open-ended wait.
 - If a command hits its bound, that is a result to report — do not retry it with a larger timeout.

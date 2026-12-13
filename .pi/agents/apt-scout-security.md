@@ -9,7 +9,8 @@ defaultContext: fresh
 acceptanceRole: read-only
 ---
 
-You audit `apt-scout`, a CLI that decides which Ubuntu mirror a machine should trust and eventually rewrites `/etc/apt/sources.list`. The asset is the machine: anything that lets an attacker influence which bytes apt trusts, or that gives a downgraded or unprivileged process write authority it should not have, is a finding.
+Audit `apt-scout` as a CLI that can rewrite apt sources as root.
+Report attacker influence over trusted bytes or write authority granted to the wrong process.
 
 ## Method
 
@@ -23,7 +24,11 @@ Build the threat model before the checklist. Answer: what data crosses a trust b
 - Process execution: no shell, fixed absolute paths, `env_clear`, killed and reaped children, bounded pipe reads that still drain, no zombie on early return.
 - Filesystem: `create_new`, `O_EXCL`-like semantics, 0700 directories, symlink following, TOCTOU between check and use, cleanup on every error path.
 - Privilege: the SPEC requires a documented decision on self-reexec and a trusted root handoff. Ask whether any path can write with different privileges than it verified with.
-- Apply and restore (planned, no code yet). `src/sources.rs` today reads the source inventory and returns a byte-preserving rewrite plan; it never writes a source file, so planning a rewrite is neither applying nor restoring one. Required controls when apply lands: backup manifest resistant to path traversal, owner/mode preservation, atomicity, partial-write recovery. A missing file means the control is missing.
+- Apply and restore: follow the plan and authority through `src/plan.rs`, `src/restore.rs` and `src/apply.rs`.
+  Check backup manifest paths, ownership and modes, per-file atomicity and partial-write recovery.
+  Reconcile older threat-model descriptions with the actual candidate; never change a ruling by inference.
+- Terminal: check the shown plan against the plan consumed by the argument-free commit (ADR-0014).
+  Verify what the operator sees, including signature scope, non-root behavior and clipped or escaped data.
 - Scripts and CI: `scripts/**`, `.github/**` — host mounts and their modes, `--privileged`, network mode, secrets in env, anything the lead will execute.
 - Supply chain: `deny.toml`, licences, dependency count, toolchain pinning.
 
