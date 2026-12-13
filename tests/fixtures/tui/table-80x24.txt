@@ -6,19 +6,19 @@
 │▌[x]  01  mirror.example   21 ms    12.4 MB/s 3h        yes       Recommended │
 │ [ ]  02  slow.example ?   88 ms    ?         ahead     no                    │
 │  -   --  gone.example                                  404       HTTP 404 not│
-│                                                                              │
-│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-┌ Detail ──────────────────────────────────────────────────────────────────────┐
+┌ Detail  [ -updates ]   -security ────────────────────────────────────────────┐
 │mirrors: https://launchpad.net/ubuntu/+archivemirrors                         │
 │http://mirror.example/ubuntu/                                                 │
-│[ -updates ]   -security                                                      │
 │country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)         │
 │scheme: http  latency: 21 ms  throughput: 12.4 MB/s                           │
 │-updates: 2026-11-12 08:29 UTC, 5m lag                                        │
 │-security: no InRelease                                                       │
 │signature: verified  (InRelease -updates)                                     │
+│redirects to mirror.example.net                                               │
+│status: accepted                                                              │
+│selected: primary mirror.example  Recommended · 0 alternatives                │
 └──────────────────────────────────────────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────
 PRIMARY  mirror.example   /   0 ALT                                             
- q/Esc quit · ↑↓ move · Space check · Enter review the plan                     
+ q/Esc quit · ↑↓ move · ←/→ pocket · Space check · Enter review the plan        
