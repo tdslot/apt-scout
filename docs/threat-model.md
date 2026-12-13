@@ -502,7 +502,7 @@ Missing, and not closed by the ruling below:
 - The container that compiles the C is chosen by `cross` itself: neither `.github/workflows/ci.yml` nor
   `.github/workflows/release.yml` names an image or a digest, and `taiki-e/install-action@v2` floats on a major
   tag, so a new image reaches the shipped artifact with no diff in this repository (review P2-2; ADR-0015 states
-  the cost).
+  the cost; the decision is the `ROADMAP.md` D104 obligation, Appendix B).
 - A memory-safety or TLS-verification CVE in AWS-LC may not appear in RustSec as a crate advisory at all, so
   `cargo deny check advisories` cannot be the whole response (review P2-3; the obligation is `D103`, Appendix B).
 
@@ -1385,3 +1385,8 @@ Recorded so nothing here is dropped silently; none of these is an open decision.
   The duty — watch `aws-lc-sys` and AWS-LC's own advisories on every `Cargo.lock` change and on a regular cadence,
   and decide a bump or a pin away from the crate before the next release — is the `ROADMAP.md` D103 obligation.
   Owner: D103, with no SPEC delta.
+- The container that compiles the C and the action that installs `cross` are pinned by nothing, so a new image
+  reaches the shipped artifact with no diff in this repository (B9).
+  The decision — pin the image by digest and `taiki-e/install-action` by commit SHA, or record why each float
+  stays acceptable, before the next release — is the `ROADMAP.md` D104 obligation.
+  Owner: D104, with no SPEC delta.
