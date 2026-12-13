@@ -569,6 +569,12 @@ A merged slice is not a completed user inspection.
   assertion would have caught it (`/tmp/apt-scout-captures/c4db13e-dirty/wide.ansi`, one line after a drawn
   frame). Closing it moves composition and not the boundary: the accent the screen draws the line with has to reach
   it as a role, not woven into the text one boundary earlier. [SPEC: docs/spec/tui.md]
+- [ ] **D110 — PENDING.** `key_legend` keeps the capture keys as prose ("Enter, Enter, y, y, Enter") while
+  `$cases` holds them as escapes (`"Down" "\r\ryy\r"`), and nothing compares the two, so a changed sequence
+  leaves the manifest and the `--check` checklist describing a run the script no longer takes - the drift #197 fixed
+  one representation deeper. Found by the review of #197, which took the sizes out of the copy but left the keys.
+  Closing it renders the prose from the escapes through one token map, which changes what a reader of the manifest
+  sees and so needs its own change; asserting a token count would only detect the drift. [SPEC: docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
