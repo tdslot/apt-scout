@@ -9,7 +9,7 @@ Durable design records for apt-scout: the normative spec chapters (`spec/`), the
 
 ## Ownership
 
-The architect writes and maintains these records. Any change to a ruling, to the S1–S17 acceptance set, or the closure of an open design gap is approved by the human, or by an Oracle audit that names the ruling, states what it changes and why, and is quoted in the pull request that makes the change; an agent may not approve its own change, and no one may soften or re-open a ruling. Adding a boundary the record does not hold is not a change to a ruling: it is a decision for the human.
+The architect writes and maintains these records. Approval for a change to a ruling, to the S1–S17 acceptance set, or the closure of an open design gap comes from the human, or from an Oracle audit that names the ruling, states what it changes and why, shows the old and the new text side by side, and is recorded in `ROADMAP.md` with the pull request that makes it. An agent may not approve its own change and may not soften or re-open a ruling. Four acts are the human's alone, whatever audit exists, because each one lowers the boundary rather than amending the words around it: removing or weakening an S1–S17 acceptance test, narrowing a boundary that section 3 rules on, adding a privileged or trust-boundary surface, and contradicting a ruling the record already holds.
 
 Task order, task states, merged PRs, and verification evidence live in `ROADMAP.md`, except the evidence archive under `history/`; otherwise never here.
 

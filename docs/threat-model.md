@@ -408,7 +408,8 @@ The plan handed from one process to a root process, which this entry used to des
 
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
-Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item (`src/tui.rs:27-29`); it reaches the
+Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crate imports are `src/tui.rs:27-29`
+and, in the test module, `:2301` — and it reaches the
 writer only through `trait Driver` (`src/tui.rs:162-168`), which `src/main.rs` implements, and `commit()`
 takes no arguments, so a key has nothing to pass it. The key match is `fn route` (`src/tui.rs:1917`):
 `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r`, `?` and a resize,
@@ -422,7 +423,8 @@ What the design imposes now so D13 does not have to revisit it:
   before the plan is built and reach it only through B4's re-validation.
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
 - The selection TUI-5 adds is a set of **mirror identities**, never display strings and never row
-  numbers: `State::checked` holds `MirrorId`, the mirror's own URL (`src/tui.rs:151-154`, `:294`), and
+  numbers: `State::checked` holds `MirrorId` — the mirror's own URL and how many times that URL had already
+  appeared, `{ url, nth }` (`src/tui.rs:151-154`, `:294`) — and
   `primary_and_alternatives` (`src/tui.rs:370`) resolves each identity to its current row, because
   `escape::control_free` is not injective — two mirrors can escape to the same text, and a lookup by
   string would tick one row and prepare another — and because a re-probe rebuilds the table, so a row
