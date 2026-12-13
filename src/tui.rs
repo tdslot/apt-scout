@@ -1319,7 +1319,22 @@ fn panel_lines(model: &Model<'_>, state: &State, list_source: &str, width: usize
     ));
     out.push(clip(&format!("-updates: {}", facts.updates_text), width));
     out.push(clip(&format!("-security: {}", facts.security_text), width));
-    out.push(clip(&format!("signature: {}", facts.signature_text), width));
+    // The signature line is scoped to the pocket above it: the panel holds one proof, the `-updates`
+    // one the ranking used, so in the `-security` pocket it says what that pocket has rather than
+    // lending the updates proof to a suite it never described (security pass on #180).
+    match state.pocket {
+        Pocket::Updates => out.push(clip(
+            &format!("signature: {}  (InRelease -updates)", facts.signature_text),
+            width,
+        )),
+        Pocket::Security => out.push(clip(
+            &format!(
+                "-security: {}  (signature not measured for this pocket)",
+                facts.security_text
+            ),
+            width,
+        )),
+    }
     if let Some(host) = &facts.redirect {
         out.push(clip(&format!("redirects to {host}"), width));
     }
@@ -2884,6 +2899,34 @@ mod tests {
         );
     }
 
+    /// The signature line is scoped to the pocket above it: the panel holds the `-updates` proof that
+    /// decided the ranking, and the `-security` pocket must not borrow it (security pass on #180).
+    #[test]
+    fn the_signature_line_is_scoped_to_the_pocket() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let updates = render(&model, &state);
+        assert!(
+            updates.contains("signature: verified  (InRelease -updates)"),
+            "{updates}"
+        );
+        state.pocket = Pocket::Security;
+        let security = render(&model, &state);
+        assert!(
+            security.contains("signature not measured for this pocket"),
+            "{security}"
+        );
+        assert!(
+            !security.contains("signature: verified"),
+            "the updates proof must not appear in the security pocket: {security}"
+        );
+    }
     /// The pocket is what the inspector shows, and the arrows switch it without touching the selection:
     /// `-updates` decides the ranking and `-security` is reported beside it (TUI-3).
     #[test]
