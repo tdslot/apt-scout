@@ -701,7 +701,7 @@ constructed environment to any child.
   container it started; then a bound hit is the script's own verdict instead of the caller's guess. [SPEC:
   docs/spec/testing.md]
 
-- [x] **D101 — DONE as [#185](https://github.com/tdslot/apt-scout/pull/185), pending merge.** The human ruled the
+- [x] **D101 — DONE as [#185](https://github.com/tdslot/apt-scout/pull/185), merged `a8b113f`.** The human ruled the
   TLS provider: `ureq = "3.6"` with its `rustls` feature, which puts the provider on `aws-lc-rs` and accepts the
   `cmake`-driven C build in `aws-lc-sys` in exchange for hybrid post-quantum key exchange
   ([ADR-0015](docs/decisions/0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md)). `NFR-1` names
@@ -742,6 +742,14 @@ constructed environment to any child.
   the fixed version, or a pin away from the crate, never a chore deferred past it. `docs/threat-model.md` B9 and
   Appendix B cite this item from the privilege-boundary record.
   [SPEC: docs/spec/non-functional.md]
+
+- [ ] **D104 — PENDING, opened by the security re-audit of [#185](https://github.com/tdslot/apt-scout/pull/185).**
+  B9 states that the container compiling the C is chosen by `cross` itself, that neither workflow names an image
+  or a digest, and that `taiki-e/install-action@v2` floats on a major tag, so a new image reaches the shipped
+  artifact with no diff in this repository. That risk is stated and owned by nobody: no ledger item decides
+  whether to pin the image, and no check observes it. This item is that decision — pin the container by digest in
+  a `Cross.toml` or in the workflow, or record why the float stays acceptable — made before the next release, not
+  carried silently by the threat model.
 
 ## Change log
 
