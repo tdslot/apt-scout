@@ -382,10 +382,12 @@ A merged slice is not a completed user inspection.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D16b — DONE as [#188](https://github.com/tdslot/apt-scout/pull/188).** S5 interaction and responsive
   layout, unblocked by D16a merged as [#180](https://github.com/tdslot/apt-scout/pull/180). The spec pass landed in
-  the same PR, before the code: `docs/spec/tui.md` gained `TUI-14` (a view too small to show the whole plan
-  confirms nothing, a plan line wraps instead of ending in an ellipsis, a resize keeps the dialog with an inert
-  `Enter`) and `TUI-15` (a re-probe invalidates every plan built before it, a key pressed while it ran acts on
-  nothing, and the checked set survives by mirror identity, never by row index), `TUI-6` gained the help dialog
+  the same PR, before the code: `docs/spec/tui.md` gained `TUI-14` (the dialog opens only when the terminal
+  can draw every plan line wrapped plus its frame and footer, a view below that confirms nothing and says how
+  many rows it needs, no key bar names `Enter` there, a plan line wraps instead of ending in an ellipsis, and a
+  resize that takes the view below the rule keeps the dialog with an inert `Enter`) and `TUI-15` (a re-probe
+  invalidates every plan built before it, a key pressed while it ran acts on nothing, and the checked set
+  survives by mirror identity, never by row index), `TUI-6` gained the help dialog
   and the rule that only a dialog's own footer keys act, and `TUI-1` gained the panel's counted cut mark. The why
   is [ADR-0016](docs/decisions/0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md). `D100` was folded into
   this item, so the small-height rule and the mark are one change, and `SPEC.md` moved `TUI-1` and the two new
@@ -413,7 +415,8 @@ A merged slice is not a completed user inspection.
   reported a subset. The suite now runs detached and is polled, which is how a bound of that kind is reported.
   Review: `PASS WITH NOTES` after three rounds — round 1 ran out of inspection budget and round 2 declared the
   gaps instead of greening them, so round 3 answered C, D, drain, harness, docs and style explicitly. Security:
-  `PASS WITH NOTES`. Both verdicts name the head they judged, and both notes were closed in this PR rather than
+  `PASS WITH NOTES`. Both verdicts name the head they judged (`dd4a5f4` then `8158d9b`, plus the head this
+  ledger edit produced), and both notes were closed in this PR rather than
   carried: the review's P2 was that the key gate measured a size the frame might not be drawn at, and the fix
   made the measured size and the drawn size one number on every path, falling back to the drawn size when a
   resize is refused. Security found no P0/P1 across two rounds and confirmed `src/apply.rs` and `src/plan.rs`
