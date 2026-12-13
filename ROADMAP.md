@@ -482,24 +482,24 @@ A merged slice is not a completed user inspection.
   guard and is not urgent.
   [SPEC: docs/spec/tui.md, SPEC.md, docs/spec/apply.md, GLOSSARY.md]
 - [ ] **D16d — READY.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
-- [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
+- [ ] **D96 — PENDING.** The last unescaped dialog lines. The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
   `relative` path (the `(new file, mode 0600)` and `{relative}:{line}` lines), and the `Refused` branch forwards
   `build_plan` error text. Both sit on root-owned paths, so severity is low, but the rule is D93's: escape at the
   boundary that composes the string. Fix both, move `ESCAPE_SITES`, register the pinning tests, and quote a mutation
   for each. [SPEC: docs/spec/output.md, docs/spec/apply.md]
-- [ ] **D97 — the table on a narrow terminal.** The security pass on #166 found that `Constraint::Fill(1)` on the host column
+- [ ] **D97 — PENDING.** The table on a narrow terminal. The security pass on #166 found that `Constraint::Fill(1)` on the host column
   takes only what the fixed columns leave, so below roughly 48 columns the host cell collapses to nothing while the
   selection is still a row index: at that width the checked row does not name its mirror. Display only — the confirmation
   dialog prints the full mirror — but the fix is a `Min` on the host column and a second pinned frame at a narrow size, so
   the regression is a diff next time. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D98 — a fact with wide characters loses its ellipsis.** `clip` (`src/tui.rs:1269`) measures
+- [ ] **D98 — PENDING.** A fact with wide characters loses its ellipsis. `clip` (`src/tui.rs:1269`) measures
   `text.chars().count()` against a cell budget, so a two-cell character counts as one and a fact that
   overflows by a cell is cut by the rect edge instead of ending in `…`. DESIGN.md promises the mark on
   every clipped fact; no current source is known to supply a wide character, so this is latent, not
   observed. Measure the clip in cells and pin one wide-character fact in a frame. The second-round review
   of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D99 — the unchecked row count in `draw_table`.** `lines.len() as u16` (`src/tui.rs:1185`) truncates on a
+- [ ] **D99 — PENDING.** The unchecked row count in `draw_table`. `lines.len() as u16` (`src/tui.rs:1185`) truncates on a
   fact list past `u16::MAX` instead of refusing; unreachable today, because the panel composes a fixed set of ten
   lines at most. Make it a conversion with a stated fallback, so a growing fact list cannot wrap the panel height
   silently. The second-round review of #180 found it; it predates that PR. [SPEC: docs/spec/tui.md]
@@ -513,7 +513,7 @@ A merged slice is not a completed user inspection.
   layout work moved the same arithmetic, so it was one change, not two: the mark landed with that pull request,
   and this row carried no work of its own. The security pass on #180 found it; it predates that PR.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D107 — the confirmation also accepts a modified `y`.** The security audit of #192 found that the
+- [ ] **D107 — PENDING.** The confirmation also accepts a modified `y`. The security audit of #192 found that the
   `Screen::Confirm` arm is `KeyCode::Char('y') if !ctrl` (`src/tui.rs:2020`), so `Char('y')` carrying `ALT` confirms
   and writes, and so would a lone `y` that arrived as a press because `EnableBracketedPaste` failed on a terminal
   that does not honour it. `Ctrl` is the only modifier the loop extracts (`src/tui.rs:2245-2246`), and no key map

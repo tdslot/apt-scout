@@ -81,7 +81,7 @@ build plain; cp "target/docker/$target/release/apt-scout" target/docker/apt-scou
 build cfg;   cp "target/docker/$target/release/apt-scout" target/docker/apt-scout-harness
 echo "PLAIN $(sha256sum target/docker/apt-scout-plain | cut -d' ' -f1)"
 echo "HARNESS $(sha256sum target/docker/apt-scout-harness | cut -d' ' -f1)"
-if [ "$mode" = build ]; then exit 0; fi
+if [ "$mode" = build ]; then echo "SUITE 0 PASS, 0 FAIL, 0 SKIP"; exit 0; fi
 # The cfg build leaves its own artifact in the build directory, so the plain copy is what every
 # read-only case below mounts: pointing `bin` at the build directory would silently run the harness
 # in the other sixteen.
@@ -96,9 +96,16 @@ done
 # Run the binary in an image; the platform is explicit so Docker prints no mismatch warning.
 # `net` is "none" for offline cases (they must not need the network) or "bridge" for live ones.
 run() { local net=$1; shift; docker run --rm --network "$net" --platform "$platform" -v "$PWD/$bin":/apt-scout:ro "$@"; }
+# A run is finished when its last line is the SUITE terminator, and only then: a log that stops at its
+# last PASS is a log that was cut, by a wall-clock bound or by a failure under `set -e`, and it looks
+# exactly like a green run otherwise.
 status=0
-pass() { echo "PASS $1"; }
-fail() { echo "FAIL $1"; status=1; }
+passed=0
+failed=0
+skipped=0
+pass() { passed=$((passed + 1)); echo "PASS $1"; }
+fail() { failed=$((failed + 1)); echo "FAIL $1"; status=1; }
+skip() { skipped=$((skipped + 1)); echo "SKIP $1"; }
 
 # The plain and cfg copies the build step above made. `wplain` is the same file `bin` names.
 wplain=target/docker/apt-scout-plain      # the plain binary; `bin` is re-pointed at this copy
@@ -1151,5 +1158,7 @@ if [ "$rc" -eq 0 ] && [[ "$got" == *"paused=yes"* ]] && [[ "$got" != *"PAUSE_MAR
 else
   fail "W35 second write fails -> exit $rc: $(echo "$got" | head -16)"
 fi
+
+printf 'SUITE %s PASS, %s FAIL, %s SKIP\n' "$passed" "$failed" "$skipped"
 
 exit $status
