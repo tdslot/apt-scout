@@ -1168,29 +1168,33 @@ fn draw_table(
     palette: Palette,
     area: Rect,
 ) {
-    // The panel's own width, minus the two border cells, is what a fact has to fit in.
-    let inner = usize::from(area.width.saturating_sub(2));
-    let lines = panel_lines(model, state, list_source, inner);
-    // Eight facts (ten rows with the border) wherever the terminal has room for them; below that
-    // the panel takes what is left above three rows of table, because a table that shows nothing is
-    // worse than a panel that holds fewer lines (DESIGN.md, density).
+    // Where the inspector goes decides its width, and its width decides how a fact is clipped: a side
+    // panel is 47 wide whatever the screen is, so a clip calibrated to the screen would cut every fact
+    // mid-word (review of #180).
+    let inspector_beside = area.width >= 120;
+    let panel_width = if inspector_beside { 47 } else { area.width };
+    let panel_inner = usize::from(panel_width.saturating_sub(2));
+    let lines = panel_lines(model, state, list_source, panel_inner);
+    // Eight facts (ten rows with the border) wherever the terminal has room for them; below that the
+    // panel takes what is left above three rows of table (DESIGN.md, density).
     let floor = 10u16.min(area.height.saturating_sub(4));
     let panel_height = (lines.len() as u16 + 2)
         .min((area.height / 2).max(floor))
         .min(area.height.saturating_sub(4));
-    // Two rows: the table, and the panel under it. The frame owns the key bar, so this screen has
-    // exactly one (DESIGN.md, hierarchy).
     // A wide terminal puts the inspector beside the table, where the demo puts it; a narrow one keeps
-    // the panel underneath, because a side panel at eighty columns would leave nothing to compare
-    // (DESIGN.md, geometry).
-    let inspector_beside = area.width >= 120;
+    // the panel underneath (DESIGN.md, geometry).
     let areas = if inspector_beside {
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(47)]).split(area)
     } else {
         Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area)
     };
+    // The panel's own width, minus its two border cells, is what a fact has to fit in: the
+    // side panel is 47 wide whatever the screen is, and a clip calibrated to the screen would cut
+    // every fact mid-word (review of #180).
     // Below a hundred columns the bar goes before the number does (DESIGN.md, the table).
-    let bars = area.width >= 100;
+    // The column set is what fits the *table*, not the screen: beside a 47-column inspector a
+    // 120-column terminal leaves 73 for the table, and eleven columns need a hundred (review of #180).
+    let bars = areas[0].width >= 100;
     let widths: Vec<Constraint> = if bars {
         vec![
             Constraint::Length(5),
@@ -2843,14 +2847,22 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        // 154 is the demo width: the table keeps 107 columns beside the 47-column inspector.
+        // 154 leaves the table 107 columns beside the 47-column inspector: the wide columns fit.
         let text = render_at(&model, &state, 154, 40);
         for header in ["CC", "LINK", "AS", "VERIFIED", "HOST", "LATENCY"] {
-            assert!(text.contains(header), "{header} is missing: {text}");
+            assert!(text.contains(header), "{header} is missing at 154: {text}");
         }
-        // The fastest row's bar is full: ten filled cells, none clipped.
-        let bar = "\u{2588}".repeat(10);
-        assert!(text.contains(&bar), "the bar is not ten cells: {text}");
+        let bar = "██████████";
+        assert!(text.contains(bar), "the bar is not ten cells: {text}");
+        // 120 leaves the table 73, below the hundred the wide set needs: the compact set must be drawn,
+        // and it must fit (review of #180).
+        let narrow = render_at(&model, &state, 120, 40);
+        assert!(narrow.contains("HOST"), "{narrow}");
+        assert!(
+            !narrow.contains("LINK"),
+            "the wide set does not fit 73 columns: {narrow}"
+        );
+        assert!(narrow.contains("12.4 MB/s"), "the speed survives: {narrow}");
     }
     /// The whole frame at 80x24, pinned: a layout change that no assertion names still shows up
     /// here as a diff (docs/spec/testing.md, D14).
