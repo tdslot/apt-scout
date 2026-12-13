@@ -814,13 +814,18 @@ constructed environment to any child.
   three passages were replaced in place, with the citations the code now has (`src/tui.rs:162-168`, `:294`,
   `:370`, `:1917`). The same PR carries the ownership change the user directed: a ruling, the S1–S17 acceptance
   set or the closure of an open design gap may now be approved by an Oracle audit, provided it names the ruling,
-  shows the old and the new text side by side, and is recorded here — while four lowering acts stay the user's
-  alone (weakening an S-ID, narrowing a section 3 boundary, adding a privileged surface, contradicting a ruling),
-  which is the sentence the security audit of the first head demanded after it found that an agent chain could
-  otherwise write a relaxation, dispatch the audit and quote it. Pinned counts held
-  (`7.x` = 9, `G` = 3, `### B` = 9, "Twelve rulings"), no gap carries the `OPEN — needs a human ruling` marker,
-  and `check-docs` is `failures 0`.
-  [SPEC: no requirement changed; docs/AGENTS.md ownership, docs/threat-model.md B7 and section 0]
+  shows the old and the new text side by side, and is recorded here — while five lowering acts stay the user's
+  alone (weakening an S-ID, narrowing a section 3 boundary, adding a boundary the record does not hold,
+  contradicting a ruling, and lowering any other stated control such as an Appendix B risk or a section 5
+  validation). The count went from four to five during review: the four left Appendix B and section 5 with no
+  human gate, and "a privileged surface" was narrower than the "any added boundary" rule it replaced. That
+  enumeration is the sentence two security rounds demanded, the first having found that an agent chain could
+  otherwise write a relaxation, dispatch the audit and quote it. The audit also found three more places that
+  called the TUI read only (section 0 item 3 and the A10 asset row, beside section 0 item 4 and B7), so the
+  sweep is the whole record and not the section the item started from. Pinned counts held — nine numbered `7.x`
+  rulings, three `G` rulings, nine boundary sections, "Twelve rulings" once — no gap carries the
+  `OPEN — needs a human ruling` marker, and `check-docs` is `failures 0`.
+  [SPEC: no requirement changed; docs/AGENTS.md ownership, docs/threat-model.md section 0 items 3–4, A10 and B7]
 
 ## Change log
 

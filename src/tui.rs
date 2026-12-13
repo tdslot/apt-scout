@@ -1,8 +1,9 @@
-//! The read-only TUI: one frame of the ranked table, a footer of keys, and `q` or `Esc` to leave.
+//! The TUI: one frame of the ranked table, a footer of keys, and `q` or `Esc` to leave.
 //!
-//! Nothing here decides anything and nothing here writes: the entries are what the pipeline already
-//! ranked, and this module only shows them. The confirmation and the write are TUI-10's, and they
-//! reach the writer through the same plan the default run builds.
+//! Nothing here writes, and nothing here decides what the bytes are: the entries are what the pipeline
+//! already ranked, and the write is reached only through `Driver::commit()`, which takes no arguments.
+//! The plan is built and validated before the dialog prints it, and it is the plan the default run
+//! builds (docs/spec/tui.md, TUI-10; ADR-0014).
 
 use std::collections::BTreeSet;
 use std::io::{self, Stdout};
