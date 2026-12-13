@@ -18,6 +18,17 @@ set -euo pipefail
 # The directory this script lives in, so the capture reader is found from any working directory.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
+# The counters and their three verbs are declared before anything that can fail: `build_demo` asserts
+# what it built, and a call to `fail` from a function defined earlier than `fail` is a "command not
+# found" that exits 127 with no FAIL line and no terminator (mutation test of #195).
+passed=0
+failed=0
+skipped=0
+status=0
+pass() { passed=$((passed + 1)); echo "PASS $1"; }
+fail() { failed=$((failed + 1)); echo "FAIL $1"; status=1; }
+skip() { skipped=$((skipped + 1)); echo "SKIP $1"; }
+
 image=ubuntu:24.04
 fixture=tests/fixtures/tui/apt
 check_only=no
@@ -139,28 +150,38 @@ build_demo() {
       cargo build --release --locked --target x86_64-unknown-linux-musl
     ' >/dev/null
   cp "target/tui-demo/$target/release/apt-scout" "$binary"
+  # TEST-11: the fixture build must say what it is, because it answers every request from compiled-in
+  # constants. The line is asserted where the artifact is made, so a build that lost the marker fails
+  # here and not in a reader's head.
+  demo_version=$(docker run --rm --network none --platform "$platform" \
+    -v "$PWD/$binary":/apt-scout:ro --entrypoint /apt-scout "$image" --version)
+  case "$demo_version" in
+    *offline-demo*) ;;
+    *) fail "the fixture build's --version does not name it: $demo_version" ;;
+  esac
 }
 
 if [ "$smoke" = yes ]; then
-  [ -x "$binary" ] || build_demo
+  # The artifact these cases describe is the one this tree builds: a binary left by an earlier run
+  # would make every line below a statement about a file nobody just compiled (mutation test of #195).
+  build_demo
   runner() {
     docker run --rm --platform "$platform" \
       -v "$PWD/$fixture":/etc/apt:ro -v "$PWD/$binary":/apt-scout:ro \
       -u 1000:1000 --entrypoint /apt-scout "$image" "$@"
   }
-  version=$(runner --version)
-  echo "PASS --version: $version"
+  pass "--version: $(runner --version)"
   set +e
   out=$(runner --tui 2>&1)
   rc=$?
   set -e
   if [ "$rc" = 2 ] && printf "%s" "$out" | grep -q terminal; then
-    echo "PASS --tui without a terminal exits 2 and names the terminal"
+    pass "--tui without a terminal exits 2 and names the terminal"
   else
-    echo "FAIL --tui without a terminal: rc=$rc out=$out" >&2
-    exit 1
+    fail "--tui without a terminal: rc=$rc out=$out"
   fi
-  exit 0
+  echo "SMOKE $((passed + failed)) checked, $passed PASS, $failed FAIL"
+  exit $status
 fi
 
 if [ "$capture_all" = no ]; then
@@ -192,12 +213,6 @@ dir="/tmp/apt-scout-captures/$short"
 mkdir -p "$dir"
 manifest="$dir/MANIFEST"
 prefix="apt-scout-capture-$$"
-
-passed=0
-failed=0
-status=0
-pass() { passed=$((passed + 1)); echo "PASS $1"; }
-fail() { failed=$((failed + 1)); echo "FAIL $1"; status=1; }
 
 build_demo
 
@@ -299,10 +314,10 @@ PTY
   fi
 
   cap_why=""
-  if [ -n "$text_why" ]; then
-    cap_why="$text_why"
-  elif [ "$rc" = 137 ] || [ "$rc" = 124 ]; then
+  if [ "$rc" = 137 ] || [ "$rc" = 124 ]; then
     cap_why="the capture did not finish within 120 s"
+  elif [ -n "$text_why" ]; then
+    cap_why="$text_why"
   elif [ -z "$cap_measured" ]; then
     cap_why="no @@SIZE line: the pty never ran the case"
   elif [ "$cap_measured" != "$rows $cols" ]; then

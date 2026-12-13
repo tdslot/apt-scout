@@ -19,7 +19,7 @@ OTHER_ESC = re.compile(r"\x1b[()#][A-Za-z0-9]|\x1b[=>78]")
 # from whoever wrote the file, and what this prints must be the picture, never a sequence a terminal
 # would execute when a person opens the .txt.
 STRING_ESC = re.compile(r"\x1b([\]P^_X])[^\x07\x1b]*(?:\x07|\x1b\\)?")
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def width(ch):

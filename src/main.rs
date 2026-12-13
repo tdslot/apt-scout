@@ -4516,20 +4516,25 @@ mod tests {
         // are separate manifest reads, so a constant that stopped naming the crate version — a
         // hardcoded one, a changed prefix — fails here instead of matching itself. `PRE` carries no
         // leading hyphen, so one is added only when the version has a pre-release part.
-        let pre = env!("CARGO_PKG_VERSION_PRE");
-        let version = format!(
-            "{}.{}.{}{}{}",
-            env!("CARGO_PKG_VERSION_MAJOR"),
-            env!("CARGO_PKG_VERSION_MINOR"),
-            env!("CARGO_PKG_VERSION_PATCH"),
-            if pre.is_empty() { "" } else { "-" },
-            pre
-        );
-        assert_eq!(
-            VERSION_LINE,
-            format!("apt-scout {version}"),
-            "the line names the crate version"
-        );
+        // Only a default build: a fixture-launch build appends what it is, and that build's own test
+        // (`demo_cfg_is_off_in_a_default_build`) rules the configuration out (delta review of #195).
+        #[cfg(not(apt_scout_offline_demo))]
+        {
+            let pre = env!("CARGO_PKG_VERSION_PRE");
+            let version = format!(
+                "{}.{}.{}{}{}",
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                env!("CARGO_PKG_VERSION_MINOR"),
+                env!("CARGO_PKG_VERSION_PATCH"),
+                if pre.is_empty() { "" } else { "-" },
+                pre
+            );
+            assert_eq!(
+                VERSION_LINE,
+                format!("apt-scout {version}"),
+                "the line names the crate version"
+            );
+        }
         // One line, ending in no newline of its own: `println!` adds the one terminator.
         assert_eq!(VERSION_LINE.lines().count(), 1, "{VERSION_LINE}");
         assert!(!VERSION_LINE.contains('\n'), "{VERSION_LINE}");
