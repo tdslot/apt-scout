@@ -17,7 +17,9 @@ Base: `origin/develop` with `8bbfa72` (D6f, PR #29) merged into `docs/d6e-threat
   shipped `NO_COLOR` read against `23907a2`; the D10 backup-and-restore citations in B5 and section 5 are taken at the
   head of PR #59, and the D11b ones in section 0, B5, sections 5 and 6 at the D11b branch head and again after PR
   #62's review split the restore engine; and every `path:line` citation in this record was re-pointed at `fa2a955` to
-  the definition the sentence names, which is the re-check section 6 now states the rule for.
+  the definition the sentence names, which is the re-check section 6 now states the rule for; the A10 and B7
+  citations were last re-pointed at `a051efb`, in the docs PR that reconciled those two passages with D16c's merge
+  and added Appendix A item 22.
   Roadmap item: D6e (blocks D9, D10, D11, D12, and every later write).
 Authority: `ROADMAP.md` D6e/D6f/D9–D12, `SPEC.md` "Privilege boundary and threat model", "Apply", "Pipeline",
   "Testing", "TUI", and `AGENTS.md:108` (`Privilege-security gates`).
@@ -191,10 +193,11 @@ Every value below reaches the one process that writes as root, because discovery
 | A9 | A plan or selection handed in from another process | Does not exist | — | No — removed 2026-11-12: no plan
   crosses a process boundary (B6, 7.2) |
 | A10 | Terminal input | `src/tui.rs` (keys, paste); the writer is reachable only through `Driver::commit()`,
-  which takes no arguments (`src/tui.rs:162-168`) | The user, and anything that can inject bytes into the TTY |
+  which takes no arguments (`src/tui.rs:164-168`) | The user, and anything that can inject bytes into the TTY |
   Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
   is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
-  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`. Its panel
+  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `y`, `r` and `?`, and `y` alone
+  authorizes a write, and only on the confirmation. Its panel
   and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection kind and
   reason — so mirror-controlled text
   reaches the terminal with no control character |
@@ -412,12 +415,13 @@ The plan handed from one process to a root process, which this entry used to des
 
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
-Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crate imports are `src/tui.rs:27-29`
-and, in the test module, `:2301` — and it reaches the
-writer only through `trait Driver` (`src/tui.rs:162-168`), which `src/main.rs` implements, and `commit()`
-takes no arguments, so a key has nothing to pass it. The key match is `fn route` (`src/tui.rs:1917`):
-`q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r`, `?` and a resize,
-everything else ignored. The area comes from `window_size()` (`src/tui.rs:20`, `:1872`) with a fixed
+Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crate imports are `src/tui.rs:28-30`
+and, in the test module, `:2312` — and it reaches the
+writer only through `trait Driver` (`src/tui.rs:164-168`), which `src/main.rs` implements, and `commit()`
+takes no arguments, so a key has nothing to pass it. The key match is `fn route` (`src/tui.rs:1933`):
+`q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `y`, `r`, `?` and a resize,
+everything else ignored; `y` is the only key that reaches `commit()`, and only from the confirmation
+dialog. The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed
 80x24 fallback, so building the terminal calls no `backend.size()` and therefore never resolves `tput`
 through `PATH`.
 
@@ -428,28 +432,34 @@ What the design imposes now so D13 does not have to revisit it:
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
 - The selection TUI-5 adds is a set of **mirror identities**, never display strings and never row
   numbers: `State::checked` holds `MirrorId` — the mirror's own URL and how many times that URL had already
-  appeared, `{ url, nth }` (`src/tui.rs:151-154`, `:294`) — and
-  `primary_and_alternatives` (`src/tui.rs:370`) resolves each identity to its current row, because
+  appeared, `{ url, nth }` (`src/tui.rs:153-155`, `:296`) — and
+  `primary_and_alternatives` (`src/tui.rs:372`) resolves each identity to its current row, because
   `escape::control_free` is not injective — two mirrors can escape to the same text, and a lookup by
   string would tick one row and prepare another — and because a re-probe rebuilds the table, so a row
   number from before it would tick one mirror and prepare another (TUI-15, ADR-0016). A URI is never
   minted from anything the screen holds: the plan takes the probed entry that identity resolves to.
 - TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the
-  confirmation, so `Enter` on the dialog confirms a plan that already exists and is already on screen.
-  The keystroke still carries no data — it selects between two options a keystroke is allowed to
-  select — and the bytes the writer receives came from the plan builder, not from the key.
+  confirmation, so `y` on the dialog writes a plan that already exists and is already on screen, and
+  `Enter` there acts on nothing: the key that opens the dialog is never the key that confirms it, so no
+  held or repeated key can carry a plan through.
+  The keystroke still carries no data — `y` confirms, it passes nothing — and the bytes the writer
+  receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
   (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what
-  `build_plan` receives. `State::checked` holds indices and is the only thing the write path reads; no
-  escaped string is ever resolved back into a row, so the mirror written is the mirror the cursor was
-  on. A test builds two rows whose escaped URLs are identical and asserts that checking one prepares
+  `build_plan` receives. `State::checked` holds `MirrorId`s (`src/tui.rs:296`) and the indices those
+  resolve to are the only thing the write path reads; no escaped string is ever resolved back into a row,
+  so the mirror written is the mirror the cursor was on.
+  A test builds two rows whose escaped URLs are identical and asserts that checking one prepares
   that one.
   The dialog reuses `plan_changes`/`planned_change_lines` with `Painter::plain()` and styles in
   ratatui, so no second composer exists for root-printed, mirror-controlled bytes; the ellipsis is
   applied after escaping.
-  The write takes the run's `trusted_baseline` — the same value `Mode::Write` hands the writer — and
-  reads the backup-id clock inside `commit`, immediately before the write, so a terminal left open
-  cannot date a backup to the session's first second. The plan is prepared once and `apply` re-checks
+  The write takes the run's `trusted_baseline` — the same value `Mode::Write` hands the writer — and the
+  backup directory name `prepare` mints from the clock when it builds the plan
+  (`src/main.rs:2013-2031`, kept with the plan at `:2044`), so the dialog prints the path the write
+  creates and `commit` (`:2060`) reads no clock at all. A terminal left open dates the backup to the moment
+  its path was printed, and an existing directory at that name is the writer's refusal rather than a
+  second name minted after the print (TUI-7). The plan is prepared once and `apply` re-checks
   every target before and after the write; nothing under the dialog can change what it describes,
   because the dialog accepts no toggle. The same holds for the non-root path, which builds the same
   plan, prints the `sudo apt-scout --tui` line and writes nothing.
@@ -1374,6 +1384,35 @@ State of every delta the rulings in sections 7 and 8 require.
     the chapter that owns it and not what it says.
     No S1–S17 assertion moves: the new control is a build gate on `Cargo.lock`, and the S tests exercise a binary
     that is already built.
+
+22. **APPLIED — `SPEC.md`, the requirement index rows `TUI-6`, `TUI-7`, `TUI-9` and `TUI-10`; `docs/spec/tui.md`,
+    `TUI-6`, `TUI-7`, `TUI-8`, `TUI-9`, `TUI-10`, `TUI-14` and `TUI-15`; `GLOSSARY.md`, "Zero-effort flow".
+    D16c's delta, written before the code in PR #192 (merged as `a051efb`), and the item that PR owed and did not
+    carry.
+    `TUI-10` gains the rule the defect needed: the write is authorized by `y` on the confirmation and by nothing
+    else, `Enter` there acts on nothing, and the key that opens the dialog is never the key that confirms it, so no
+    held or repeated key can authorize a write.
+    `TUI-9` now requires a bar that names only the keys that act on its dialog and what each one does in that run:
+    the confirmation reads `y write · Esc back` as root and `y print sudo line · Esc back` as a non-root uid, which
+    names no write the run cannot make.
+    `TUI-7` puts the backup path in the plan from the moment the plan is built — the dialog prints it and the write
+    creates that directory and no other, and a directory that already exists there is a refusal, never a second
+    name chosen after the print.
+    `TUI-6` carries `y` in the key map, `TUI-8`'s failed-write sentence names the state a partial write left instead
+    of claiming nothing was written, and `TUI-14` and `TUI-15` lose their stale `(planned)` markers.
+    `GLOSSARY.md`'s zero-effort flow reads `Enter` on the table and `y` to confirm.
+    **The record's own description moved in the same change, and this item is where the ledger accounts for it, as
+    items 16 and 17 do:** B7 and A10 still described the pre-fix TUI, naming `Enter` on the dialog as the confirming
+    key and a backup-id clock read inside `commit`.
+    #192 promised that reconciliation, and it touched no line of this record; it landed in the docs PR that
+    followed, because a silent repair would leave the next reader believing the record had never been wrong.
+    Both passages now state that `y` writes and `Enter` is inert there, and that `prepare` mints the backup
+    directory name with the plan while `commit` reads no clock, so the path the dialog prints is the path the write
+    creates.
+    B7 also said `State::checked` holds indices, which TUI-15's identity-keyed selection made false: it holds
+    `MirrorId`s, and the indices those resolve to are what the write path reads.
+    No ruling in sections 7 or 8 moves and no S1–S17 assertion changes: `y` is the originating key for a
+    confirmation the record already ruled on, and the backup path describes code the SPEC already required.
 
 
 ---
