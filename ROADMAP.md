@@ -426,60 +426,62 @@ A merged slice is not a completed user inspection.
   signature line only (D98) and its residues are D97 and D99; the human's visual inspection of the TUI is D16,
   which comes after D16c and D16d, and that is why this item is DONE and the milestone is not.
   [SPEC: docs/spec/tui.md]
-- [ ] **D16c — IN PROGRESS.** The S6 review and result pass. [brief](docs/tasks/D16c.md)
-  The audit ran on `develop` at `9c45710` and found two defects and one ledger gap; settling the partial-write
-  case added a third defect, and the pass found one stale marker. The spec delta is on
-  `feat/tui-distinct-confirmation`; the code lands behind it in this PR.
-  1. **A held `Enter` authorized a write.** `src/tui.rs:2227` gates on `KeyEventKind::Press`, so autorepeat
-     passes as a press; the table's `Enter` opens the plan (`open_plan`, `src/tui.rs:2044-2070`) and the loop
-     draws a frame and reads again (`:2218-2226`) with no drain between the two — `drain_queued` runs only on
-     the re-probe arm (`:2251-2256`) — so one physical press opens the dialog and its repeats write it.
-     The bar said so: `CONFIRM_KEYS = "Enter write  ·  Esc back"` (`src/tui.rs:1189`, drawn at `:1153`), and the
-     `Confirm` arm sends `Enter` to `driver.commit()` (`src/tui.rs:1997-2019`).
+- [x] **D16c — DONE as [#192](https://github.com/tdslot/apt-scout/pull/192), merged as `a051efb`.** The S6 review
+  and result pass. The audit ran on `develop` at `9c45710` and found two defects and one ledger gap; settling the
+  partial-write case added a third defect, the pass found two stale markers, and implementing the fix found the
+  fifth item below. The spec delta landed in the same PR, before the code.
+  1. **A held `Enter` authorized a write.** The loop gates on `KeyEventKind::Press`, so autorepeat passes as a
+     press; the table's `Enter` opened the plan and the next queued event was read with no drain between the two,
+     so one physical press could open the dialog and its repeats could write it. The bar said so:
+     `CONFIRM_KEYS = "Enter write  ·  Esc back"`.
      The human ruled: `y` writes, `Enter` does nothing in that dialog.
-     What the chapters now say: `TUI-10` owns the rule — only `y` on the confirmation authorizes a write,
-     `Enter` there is inert, and the confirming key is never the key that opened the dialog, so no held or
-     repeated key can authorize one; `TUI-6` carries `y` in the key map; `TUI-9` names the bar
-     `y write · Esc back` and forbids a bar that promises a write a non-root run cannot make; `TUI-14`'s inert
-     key becomes `y`; and `GLOSSARY.md`'s zero-effort flow reads `Enter` then `y`.
-  2. **The dialog never printed the backup path `TUI-7` requires.** `prepare` composes its lines with
-     `planned_change_lines(…, None, …)` (`src/main.rs:2009-2015`), while the default run mints the id before it
-     prints (`src/main.rs:3198-3211`) and prints `backup: /var/backups/apt-scout/<id>` (`:2729`).
-     The TUI instead reads the clock inside `commit` (`src/main.rs:2052-2070`), so the id exists only after the
-     key that the dialog is there to confirm.
+     What the chapters now say: `TUI-10` owns the rule — only `y` on the confirmation authorizes a write, `Enter`
+     there is inert, and the confirming key is never the key that opened the dialog, so no held or repeated key
+     can authorize one; `TUI-6` carries `y` in the key map; `TUI-9` names the bar `y write · Esc back` and forbids
+     a bar that promises a write a non-root run cannot make; `TUI-14`'s inert key becomes `y`; and
+     `GLOSSARY.md`'s zero-effort flow reads `Enter` then `y`.
+  2. **The dialog never printed the backup path `TUI-7` requires.** `prepare` composed its lines with
+     `planned_change_lines(…, None, …)`, while the default run mints the id before it prints and prints
+     `backup: /var/backups/apt-scout/<id>`; the TUI read the clock inside `commit` instead, so the id existed only
+     after the key the dialog is there to confirm.
      `TUI-7` now requires the plan to carry the backup directory name from the moment it is built, the dialog to
      print it, the write to create that directory and no other, and a directory that already exists to be a
      refusal rather than a second name minted after the print.
-  3. **`APPLY-7` was `(planned)` with no owner.** `docs/spec/apply.md:107` requires the checked alternatives
-     written as `# alternative: <uri>`, and no roadmap item carried it. The human ruled it comes after the visual
-     inspection, so `D106` owns it and sits after `D16`.
-  4. **`TUI-8` said a failed write always refuses before its first byte.** Found while settling the partial-write
-     case below: `write_targets` (`src/apply.rs:846-868`) writes creates, then replacements, then removals, and a
-     failure carries what landed through `after_writing` (`src/apply.rs:135-182`), whose message says the earlier
-     changes stand. A run that fails on the second target has changed the first, so `TUI-8` now requires the failed
-     write to name the state it left instead of claiming nothing was written.
-  5. **Two chapter markers disagreed with their own index rows.** `TUI-14` and `TUI-15` still carried
-     `(planned)` in `docs/spec/tui.md:120`, `:134` while `SPEC.md` said `implemented` and D16b's evidence
-     named the tests that shipped them; the stale markers are removed here.
-  Remains for the coder, in this PR: the two fixes; a test that a held or repeated `Enter` cannot authorize a
-  write and that `y` is what a confirmation needs; `y` acting in every dialog path and named in the help map;
-  the backup name minted with the plan, printed by the dialog and handed to the writer; and one container case
-  the audit found missing — `W35`, the next free id: a multi-file plan whose second write fails, recording the
-  actual outcome rather than an assumed rollback. `W10`, `W11`, `W20`, `W21`, `W28`, `W32` and `W33` are all
-  pre-write refusals or prompt semantics, and `W34` is the TUI seam, so no case measures a partial write today.
-  Two audit claims are checks, not new tests: `a_non_root_confirmation_never_calls_the_writer`
-  (`src/tui.rs:2769`) asserts the `sudo` line and zero commits but ignores the exit code, so the coder checks
-  whether TUI-10's exit code is asserted anywhere else; and TUI-9's footer coverage is checked against what the
-  dialog tests already assert rather than padded with a synthetic test.
-  The `TUI-7`, `TUI-9` and `TUI-10` rows describe the merged head; the coder's commit in this branch is what
-  makes them true, and a fix that does not land leaves a row the reviewer must report.
-  What this item does not do: it changes no ruling. Three sentences in `docs/threat-model.md`'s B7 description
-  still name `Enter` on the dialog and a backup-id clock read inside `commit` (`:419`, `:437-438`, `:450-452`),
-  so they age out when the code moves; they are claims about the code, not rulings, and the architect reconciles
-  them in this PR before merge, with one `Appendix A` item for this delta because that ledger records every
-  `SPEC.md` change.
+  3. **`APPLY-7` was `(planned)` with no owner.** `docs/spec/apply.md` requires the checked alternatives written as
+     `# alternative: <uri>`, and no roadmap item carried it. The human ruled it comes after the visual inspection,
+     so `D106` owns it and sits after `D16`.
+  4. **`TUI-8` said a failed write always refuses before its first byte.** `write_targets` writes creates, then
+     replacements, then removals, and a failure carries what landed through `after_writing`, whose message says
+     the earlier changes stand; a run that fails on the second target has changed the first.
+     `TUI-8` now requires the failed write to name the state it left.
+  5. **The dialog printed every change twice.** Found by the coder: `prepare` composed `plan_changes` and then
+     `planned_change_lines`, which starts with it, so every change appeared twice and the fit gate counted the
+     duplicates.
+  What shipped, with the test that holds it: `y` is the only key that writes and `Enter` in the dialog is inert
+  (`confirm_keys`, `a_held_enter_cannot_authorize_a_write`, `y_in_the_confirmation_writes_once`);
+  `a_non_root_confirmation_never_calls_the_writer` drives `Char('y')` and asserts the `sudo` line and exit 3;
+  `prepare` mints the id with the plan and `commit` reads no clock, so the dialog prints the directory the write
+  creates; `W35` is the partial-write case — a two-write plan whose second write fails, asserting the first file
+  stays created and the second keeps the substituted bytes, because there is no rollback to assert.
+  Gates on `a051efb`: `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`,
+  `cargo test --locked` (414 + 7), the `--cfg apt_scout_write_harness` build, `check-docs` (`failures 0`),
+  `mandoc -Tlint` with no new warning, and `scripts/docker-test.sh` **62 PASS / 0 FAIL / 0 SKIP** (61 before;
+  `W35` is new). Review `OK with notes` and security `PASS WITH NOTES`, both judging the code head `a6f643c`, and
+  the gates above were run on the merged `a051efb`, whose only later change is a ledger line; the audit proved
+  exactly one non-test call to `driver.commit()`, and its three notes are `D107` plus two answers recorded in the
+  PR.
+  **The reconciliation #192 promised and did not deliver lands in this docs PR.** #192 touched no line of
+  `docs/threat-model.md`, so A10's key list and B7 went on naming `Enter` as the confirming key and a backup-id
+  clock read inside `commit`. Both are repaired as descriptions of the code — no ruling moves — A10 carrying `y`,
+  B7 carrying `y` and `commit` reading no clock, plus a fifth stale sentence the reconciliation found: B7 said
+  `State::checked` holds indices, which TUI-15's identity-keyed selection had made false.
+  The `SPEC.md` delta is ledgered as `Appendix A` item 22, which is where the missed item now sits.
+  What this item does not do: no ruling in sections 7 and 8 moves; alternatives are `D106`'s, so the
+  plan-read-equals-plan-written proof covers the plan as built (one mirror), not a wider selection; and a
+  `Char('y')` carrying a modifier other than Ctrl still confirms (`D107`), which needs a loop seam or an untested
+  guard and is not urgent.
   [SPEC: docs/spec/tui.md, SPEC.md, docs/spec/apply.md, GLOSSARY.md]
-- [ ] **D16d — BLOCKED by D16c.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
+- [ ] **D16d — READY.** [Offline visual acceptance preparation](docs/tasks/D16d.md).
 - [ ] **D96 — the last unescaped dialog lines.** The security pass on #167 (PASS WITH NOTES) found two composition
   sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
   `relative` path (the `(new file, mode 0600)` and `{relative}:{line}` lines), and the `Refused` branch forwards
@@ -511,6 +513,15 @@ A merged slice is not a completed user inspection.
   layout work moved the same arithmetic, so it was one change, not two: the mark landed with that pull request,
   and this row carried no work of its own. The security pass on #180 found it; it predates that PR.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [ ] **D107 — the confirmation also accepts a modified `y`.** The security audit of #192 found that the
+  `Screen::Confirm` arm is `KeyCode::Char('y') if !ctrl` (`src/tui.rs:2020`), so `Char('y')` carrying `ALT` confirms
+  and writes, and so would a lone `y` that arrived as a press because `EnableBracketedPaste` failed on a terminal
+  that does not honour it. `Ctrl` is the only modifier the loop extracts (`src/tui.rs:2245-2246`), and no key map
+  in `docs/spec/tui.md` names an Alt combination, so this is a keystroke the user did not mean as a confirmation
+  and not a bypass: the plan written is still the plan printed and validated. Closing it needs either a seam in
+  `Terminal::run`'s event match that a unit test can drive or a guard nothing tests, and it prefers failing the
+  session closed when `EnableBracketedPaste` errors to continuing without it. Picked up with the TUI review
+  leftovers above; it blocks nothing and no ruling moves. [SPEC: docs/spec/tui.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
