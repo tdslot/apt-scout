@@ -184,9 +184,11 @@ Draw the ranked mirror table, the refused mirrors and the detail of the
 highlighted mirror, with a footer naming the keys. \fBSpace\fR checks the mirror
 under the cursor; a refused row is dimmed, carries the reason in the panel and
 cannot be checked. \fBEnter\fR builds the plan a write would perform and shows
-it: the files, the old URI and the new one, and the backup path. As root,
-\fBEnter\fR on that dialog writes the plan it displayed; as any other uid the
-run prints the \fBsudo apt-scout \-\-tui\fR line, writes nothing and exits 3. It
+it: the files, the old URI and the new one, and the backup path the write will
+create. As root, \fBy\fR on that dialog writes the plan it displayed;
+\fBEnter\fR there acts on nothing, so the key that opened the dialog can never
+confirm it. As any other uid, \fBy\fR prints the \fBsudo apt-scout \-\-tui\fR
+line, writes nothing and exits 3. It
 needs a terminal on standard output, and a run without one fails as a usage
 error with exit 2 naming that requirement; it is also refused with
 \fB\-\-list\fR, which prints the planned change instead. Leave it with
@@ -661,17 +663,18 @@ refused mirrors, the detail panel, the selection, the confirmation that prints
 the plan, and the write behind it. What it does not have yet is the extra steps
 TUI-8 names (warnings about an http-only or far-lagging mirror, a failed custom
 mirror, a failed write explained on screen). Besides the arrows, \fBSpace\fR and
-\fBEnter\fR, it acts on \fBTab\fR and \fBShift+Tab\fR, which move the focus
-between the table, the detail panel and the buttons and leave a mark on the
-focused one; \fBr\fR, which probes the same candidates again, rebuilds the table
-from the new result and discards every plan built before it; \fB?\fR, which
-opens the key map itself; and \fBEsc\fR, which asks before it drops a selection
-that was changed and leaves at once when none was. \fBInsert\fR and \fBDelete\fR
-are the two keys of that map still unassigned; they are planned for the last
-milestone. The confirmation is the whole plan: a keystroke never carries data,
-so it can only confirm what the dialog already shows. Localized pages are
-planned for the locales that ship a message catalog; this English page is the
-source of truth until then.
+\fBEnter\fR, it acts on \fBy\fR, which writes the plan the confirmation dialog
+shows and does nothing on any other screen; on \fBTab\fR and \fBShift+Tab\fR,
+which move the focus between the table, the detail panel and the buttons and
+leave a mark on the focused one; \fBr\fR, which probes the same candidates
+again, rebuilds the table from the new result and discards every plan built
+before it; \fB?\fR, which opens the key map itself; and \fBEsc\fR, which asks
+before it drops a selection that was changed and leaves at once when none was.
+\fBInsert\fR and \fBDelete\fR are the two keys of that map still unassigned;
+they are planned for the last milestone. The confirmation is the whole plan: a
+keystroke never carries data, so it can only confirm what the dialog already
+shows. Localized pages are planned for the locales that ship a message catalog;
+this English page is the source of truth until then.
 .SH SEE ALSO
 .BR apt\-get (8),
 .BR sources.list (5),

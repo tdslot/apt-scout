@@ -1083,8 +1083,11 @@ fi
 
 # W34 The TUI's own write path, through the seam the confirmation uses (docs/spec/tui.md, TUI-10):
 #   the plan a `prepare` leaves in the driver is committed as root, and the backup the seam reports
-#   must be the writer's, with a MANIFEST in it. `prepare` itself is proven by
-#   `the_tui_seam_shows_the_lines_the_cli_would_print`, which compares its plan with the CLI's bytes.
+#   must be the writer's — the directory the plan was named with, with a MANIFEST in it. The harness
+#   itself refuses the case on a write that created a directory its plan did not name, and on a
+#   backup with no manifest, so this line asserts what only a real container can show. `prepare`
+#   itself is proven by `the_tui_seam_shows_the_lines_the_cli_would_print`, which compares its plan
+#   with the CLI's bytes and its backup line with the id the write is handed.
 rc=0; got=$(wcase ubuntu:24.04 "$FIX_LEGACY" "/apt-scout __write-harness tui-seam" 2>&1) || true
 backup=$(printf '%s\n' "$got" | grep -o 'OK backup=/var/backups/apt-scout/[^ ]* via=tui-seam' | head -1 || true)
 if [ -n "$backup" ] \
@@ -1096,6 +1099,57 @@ if [ -n "$backup" ] \
   pass "W34 tui seam -> $backup, the writer's backup with its manifest"
 else
   fail "W34 tui seam -> $(echo "$got" | tail -8)"
+fi
+
+# W35 (S11, TUI-8) Offline: a two-write plan whose *second* write fails after the first one landed.
+#   The plan is `apply-partial`'s, `apply-pop`'s two writes — the creation of
+#   sources.list.d/system-security.sources first, then the replacement of sources.list.d/ubuntu.sources.
+#   The run is held at its last checkpoint, past every validation, and that second target is then
+#   replaced behind its back, so only `replace_one`'s own re-check can refuse it and the refusal
+#   lands after the creation. The case records what is actually on disk afterwards instead of
+#   assuming a rollback: the created file and its 0600 mode stay, the substituted bytes stay, the
+#   backup holds the pre-run copy of the second target and none of the created file, no temp file is
+#   left, and the writer's own sentence names the file it had already changed and says that change
+#   stands. A rollback assertion would be the wrong test: the writer has no rollback to assert.
+rc=0; got=$(wrun ubuntu:24.04 sh -c "WCASE_DIGESTS=
+$WCASE_PRE
+$FIX_DEB822
+cp /etc/apt/sources.list.d/ubuntu.sources /tmp/pre
+printf 'substituted-v2\n' > /tmp/sub
+snapshot /tmp/before
+( /apt-scout __write-harness apply-partial > /tmp/out 2>&1; echo \$? > /tmp/hrc ) &
+i=0
+while [ ! -e /tmp/apt-scout-harness/paused ] && [ \$i -lt 150 ]; do sleep 0.1; i=\$((i + 1)); done
+if [ -e /tmp/apt-scout-harness/paused ]; then echo paused=yes; else echo PAUSE_MARKER_MISSING; fi
+cp /tmp/sub /etc/apt/sources.list.d/.sub
+chmod 0644 /etc/apt/sources.list.d/.sub
+mv /etc/apt/sources.list.d/.sub /etc/apt/sources.list.d/ubuntu.sources
+printf 'go\n' > /tmp/apt-scout-harness/go
+wait
+echo rc=\$(cat /tmp/hrc)
+snapshot /tmp/after
+if cmp -s /tmp/before /tmp/after; then echo same=yes; else echo same=no; fi
+if [ -f /etc/apt/sources.list.d/system-security.sources ]; then
+  echo created=yes mode=\$(stat -c %a /etc/apt/sources.list.d/system-security.sources) suites=\$(grep -c noble-security /etc/apt/sources.list.d/system-security.sources)
+else
+  echo created=no
+fi
+if cmp -s /tmp/sub /etc/apt/sources.list.d/ubuntu.sources; then echo second=substituted; else echo second=other; fi
+if cmp -s /tmp/pre /var/backups/apt-scout/20261112T000000Z/sources.list.d/ubuntu.sources; then echo backup-second=pre-run; else echo backup-second=other; fi
+if [ -e /var/backups/apt-scout/20261112T000000Z/sources.list.d/system-security.sources ]; then echo backup-created=yes; else echo backup-created=no; fi
+echo tmp=\$(ls -a /etc/apt/sources.list.d | grep -c '\\.apt-scout-tmp-')
+cat /tmp/out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [[ "$got" == *"paused=yes"* ]] && [[ "$got" != *"PAUSE_MARKER_MISSING"* ]] \
+  && [[ "$got" == *"rc=1"* ]] \
+  && [[ "$got" == *"ERR Write: cannot write /etc/apt/sources.list.d/ubuntu.sources: it changed while this run was writing"* ]] \
+  && [[ "$got" == *"This run had already changed sources.list.d/system-security.sources before this failure, and those changes stand"* ]] \
+  && [[ "$got" == *"created=yes mode=600 suites=1"* ]] \
+  && [[ "$got" == *"same=no"* ]] && [[ "$got" == *"second=substituted"* ]] \
+  && [[ "$got" == *"backup-second=pre-run"* ]] && [[ "$got" == *"backup-created=no"* ]] \
+  && printf '%s\n' "$got" | grep -qx 'tmp=0'; then
+  pass "W35 second write fails -> the first stays created, the second keeps the substituted bytes, the backup holds the pre-run file, exit 1"
+else
+  fail "W35 second write fails -> exit $rc: $(echo "$got" | head -16)"
 fi
 
 exit $status

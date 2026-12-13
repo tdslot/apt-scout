@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use crate::apply::{self, APT_DIR, ApplyError, Touched};
 use crate::digest::sha256;
 use crate::fresh::{self, Probed};
+use crate::manifest;
 use crate::plan::{Effect, FileState, Plan, PlanError, PlannedWrite, Platform, SourceName, Target};
 use crate::sources::{self, MirrorRoot};
 use crate::tui::{Committed, Driver};
@@ -59,10 +60,11 @@ const SECURITY_SOURCES: &[u8] =
     b"Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: noble-security\nComponents: main universe\n";
 
 /// Every case this build implements; the dispatch in `main` has one arm per entry.
-const CASES: [&str; 11] = [
+const CASES: [&str; 12] = [
     "selftest",
     "apply",
     "apply-pop",
+    "apply-partial",
     "apply-pause",
     "hostile-names",
     "no-baseline",
@@ -173,6 +175,7 @@ pub fn main(args: Vec<String>) -> Option<ExitCode> {
         "selftest" => selftest(),
         "apply" => write_case(Case::Apply),
         "apply-pop" => write_case(Case::ApplyPop),
+        "apply-partial" => write_case(Case::ApplyPartial),
         "apply-pause" => write_case(Case::ApplyPause),
         "hostile-names" => hostile_names(),
         "no-baseline" => write_case(Case::NoBaseline),
@@ -203,6 +206,11 @@ enum Case {
     ApplyPause,
     /// The replace write plus the one creation a stock Pop!_OS install needs.
     ApplyPop,
+    /// The same two-write plan with the pause armed, so the shell can break the *second* write while
+    /// the first one is still unwritten and the whole run is past its last validation: the run then
+    /// reports what it had already changed instead of claiming a clean system
+    /// (docs/spec/tui.md, TUI-8; docs/spec/apply.md).
+    ApplyPartial,
     /// `apply` with no baseline at all.
     NoBaseline,
     /// `apply` with a baseline `fresh::MAX_LAG_SECS + 1` ahead of the mirror's proof.
@@ -218,9 +226,9 @@ impl Case {
     /// distribution, so a Pop case needs a platform value and nothing else.
     fn platform(self) -> Platform {
         match self {
-            // The only case whose plan creates a file: `plan::validate` refuses a creation on any
+            // The only cases whose plan creates a file: `plan::validate` refuses a creation on any
             // other platform, so this value is what makes the two-write plan representable.
-            Case::ApplyPop => Platform::PopOs,
+            Case::ApplyPop | Case::ApplyPartial => Platform::PopOs,
             _ => Platform::Ubuntu,
         }
     }
@@ -292,8 +300,10 @@ fn token(err: &ApplyError) -> &'static str {
 /// One case that writes: guard, plan, baseline, apply.
 fn write_case(case: Case) -> Result<String, Fault> {
     require_container()?;
-    // Armed before the plan is built, so the hook inside `apply` sees it.
-    if matches!(case, Case::ApplyPause) {
+    // Armed before the plan is built, so the hook inside `apply` sees it. `apply-partial` arms it for
+    // the same reason `apply-pause` does: its second write is broken by the shell while the run is
+    // held at the checkpoint, which is the only way a two-write plan can fail after its first write.
+    if matches!(case, Case::ApplyPause | Case::ApplyPartial) {
         PAUSE_ENABLED.store(true, Ordering::SeqCst);
     }
     let plan = plan_for(case)?;
@@ -333,7 +343,7 @@ fn tui_seam() -> Result<String, Fault> {
         rejected: Vec::new(),
         run_country: None,
         baseline,
-        pending: Some(plan),
+        pending: Some((plan, NOW_SECS)),
         // `r` is a re-probe, and this process makes no network request: with no candidate set
         // `TuiDriver::reprobe` answers `None` before it builds a `Progress` or a probe, so no key
         // this case could press reaches the network. The suite, the arch and the limit below are
@@ -364,10 +374,25 @@ fn tui_seam() -> Result<String, Fault> {
             )));
         }
     };
+    // The directory the plan was named with, from the instant the seam holds the way `prepare` holds
+    // it: a write that minted its own name instead would create a directory the dialog never printed
+    // (docs/spec/tui.md, TUI-7).
+    let (_, now) = driver
+        .pending
+        .as_ref()
+        .ok_or_else(|| Fault::Harness(String::from("the seam wrote a plan it no longer holds")))?;
+    let named = manifest::BackupId::from_secs(*now)
+        .map_err(|e| Fault::Harness(format!("the seam's plan names no backup: {e}")))?;
     let backup = lines
         .first()
         .and_then(|line| line.strip_prefix("backup: "))
         .ok_or_else(|| Fault::Harness(String::from("the seam printed no backup line")))?;
+    let expected = format!("{}/{}", apply::BACKUP_ROOT, named.as_str());
+    if backup != expected {
+        return Err(Fault::Harness(format!(
+            "the plan named the backup {expected} and the write created {backup}"
+        )));
+    }
     let manifest = Path::new(backup).join("MANIFEST");
     if !manifest.is_file() {
         return Err(Fault::Harness(format!(
@@ -482,8 +507,9 @@ fn writes_for(case: Case) -> Result<Vec<PlannedWrite>, Fault> {
         effect: Effect::Replace,
     };
     match case {
-        // Creations run first, so the security source is the plan's first write.
-        Case::ApplyPop => Ok(vec![security_sources()?, replace]),
+        // Creations run first, so the security source is the plan's first write. `apply-partial` is
+        // the same plan: its second write is the one the shell breaks.
+        Case::ApplyPop | Case::ApplyPartial => Ok(vec![security_sources()?, replace]),
         _ => Ok(vec![replace]),
     }
 }

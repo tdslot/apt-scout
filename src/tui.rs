@@ -107,7 +107,8 @@ pub struct Model<'a> {
     pub facts: &'a [DetailFacts],
     pub rejected: &'a [RejectedRow],
     /// Whether this run may write. The frame says so on every screen, because the answer decides
-    /// what `Enter` can do and the user must not have to remember it (docs/spec/tui.md, TUI-10).
+    /// what the confirmation's `y` can do and the user must not have to remember it
+    /// (docs/spec/tui.md, TUI-9 and TUI-10).
     pub root: bool,
 }
 
@@ -1142,7 +1143,7 @@ pub fn draw(
         }
         Screen::Confirm { lines } => {
             // A confirmation is a decision screen, so it opens only where it can be read whole; the
-            // key footer says the two numbers instead of offering `Enter` (docs/spec/tui.md,
+            // key footer says the two numbers instead of offering `y` (docs/spec/tui.md,
             // TUI-14; ADR-0016).
             let area = frame.area();
             if plan_fits(lines, area) {
@@ -1150,7 +1151,7 @@ pub fn draw(
                     frame,
                     " Apply changes? ",
                     lines,
-                    CONFIRM_KEYS,
+                    confirm_keys(model.root),
                     Tone::Plan,
                     palette,
                 );
@@ -1185,8 +1186,19 @@ enum Tone {
     Plain,
 }
 
-/// The dialog footer: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
-const CONFIRM_KEYS: &str = "Enter write  ·  Esc back";
+/// The confirmation's footer: the one key that writes, or — in a run that may not write — the one
+/// key that prints the `sudo` line, and `Esc`. It names no write in a non-root run and no `Enter` in
+/// either, because `Enter` is the key that opened the dialog and acts on nothing here
+/// (docs/spec/tui.md, TUI-6, TUI-9 and TUI-10).
+fn confirm_keys(root: bool) -> &'static str {
+    if root {
+        "y write  ·  Esc back"
+    } else {
+        "y print sudo line  ·  Esc back"
+    }
+}
+
+/// The dialog footers: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
 const RESULT_KEYS: &str = "Enter quit";
 const WARNINGS_KEYS: &str = "Enter continue  ·  Esc back";
 const QUIT_KEYS: &str = "Enter quit  ·  Esc back";
@@ -1201,7 +1213,8 @@ fn help_lines() -> Vec<String> {
         "Left / Right     switch the -updates / -security pocket",
         "Tab / Shift+Tab  focus: mirror table, detail panel, buttons",
         "Space            check the mirror under the cursor",
-        "Enter            confirm the current step or dialog",
+        "Enter            confirm the current step; not the plan dialog",
+        "y                write the plan, in the confirmation dialog only",
         "Esc              close a dialog, or quit (asks after a change)",
         "r                re-probe the same candidates",
         "?                this help",
@@ -1408,9 +1421,10 @@ fn draw_frame(
         Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
         areas[4],
     );
-    // A plan that was too tall to open says so on the summary line, and the key bar stops naming
-    // `Enter` while it does: the two numbers are read from the frame, so a resize updates them
-    // without a second keystroke (docs/spec/tui.md, TUI-14).
+    // A plan that was too tall to open says so on the summary line, and the key bar stops naming the
+    // key that would open it while it does — a bar names only the keys that act (docs/spec/tui.md,
+    // TUI-9 and TUI-14). The two numbers are read from the frame, so a resize updates them without a
+    // second keystroke.
     let too_small = state.too_small.filter(|plan| plan.needs > area.height);
     let summary = match too_small {
         Some(too_small) => too_small_line(too_small, area.height, palette),
@@ -1550,9 +1564,10 @@ fn key_bar(focus: Focus, allow_enter: bool, palette: Palette) -> Line<'static> {
 }
 
 /// The keys one footer names: the focused section's own, then the ones every section has. `allow_enter`
-/// is false while the plan the terminal cannot draw is still waiting, because no key bar may name
-/// `Enter` then (docs/spec/tui.md, TUI-14). Every item is short enough that the longest footer fits an
-/// eighty-column bar whole, so no key ever falls off the end of the line that lists it.
+/// is false while the plan the terminal cannot draw is still waiting, because a bar names only the keys
+/// that act there and `Enter` would not open anything (docs/spec/tui.md, TUI-9 and TUI-14). Every item
+/// is short enough that the longest footer fits an eighty-column bar whole, so no key ever falls off
+/// the end of the line that lists it.
 fn key_bar_text(focus: Focus, allow_enter: bool) -> String {
     let mut keys: Vec<&str> = Vec::new();
     match focus {
@@ -1982,8 +1997,8 @@ fn route(
         },
         // The dialog accepts no toggle: nothing the plan describes can change under it, so the plan
         // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7). It is not a
-        // second way round the fit rule either: `Enter` passes the same gate the table's does, so a
-        // view that cannot draw the plan whole cannot walk into the confirmation through it
+        // second way round the fit rule either: its `Enter` passes the same gate the table's does, so
+        // a view that cannot draw the plan whole cannot walk into the confirmation through it
         // (docs/spec/tui.md, TUI-14).
         Screen::Warnings { lines, .. } => match key {
             KeyCode::Enter if !plan_opens(lines, area, state) => Route::Stay(screen.clone()),
@@ -1994,12 +2009,15 @@ fn route(
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
+        // `y` is the one key that authorizes a write, and `Enter` is not it: the key that opened this
+        // dialog acts on nothing here, so no held or repeated key can carry a plan through
+        // (docs/spec/tui.md, TUI-10). Any other key, `Enter` included, leaves the screen as it is.
         Screen::Confirm { lines } => match key {
-            // A view too small to show the whole plan cannot confirm it: the footer says why and the
-            // key does nothing. Growing the terminal back restores this same plan with no second
-            // build (docs/spec/tui.md, TUI-14; ADR-0016).
-            KeyCode::Enter if !plan_fits(lines, area) => Route::Stay(screen.clone()),
-            KeyCode::Enter => {
+            // A view too small to show the whole plan cannot confirm it: the footer says why and `y`
+            // does nothing. Growing the terminal back restores this same plan with no second build
+            // (docs/spec/tui.md, TUI-14; ADR-0016).
+            KeyCode::Char('y') if !ctrl && !plan_fits(lines, area) => Route::Stay(screen.clone()),
+            KeyCode::Char('y') if !ctrl => {
                 let committed = if driver.root() {
                     driver.commit()
                 } else {
@@ -2039,8 +2057,8 @@ fn route(
 }
 
 /// `Enter` on the table: build the plan, and open the confirmation only where the terminal can draw
-/// every line of it. Below that the run stays on the table and says the two numbers, and no key bar
-/// names `Enter` until one of them changes (docs/spec/tui.md, TUI-14; ADR-0016).
+/// every line of it. Below that the run stays on the table and says the two numbers, and the bar stops
+/// naming the key that would open it until one of them changes (docs/spec/tui.md, TUI-14; ADR-0016).
 fn open_plan(model: &Model<'_>, state: &mut State, driver: &mut dyn Driver, area: Rect) -> Route {
     let (primary, alternatives) = primary_and_alternatives(model, state);
     let mut chosen: Vec<usize> = Vec::new();
@@ -2292,12 +2310,12 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_KEYS, Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView,
-        Model, NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route,
-        Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, clip, counted_cut,
-        drain_queued, draw, draw_dialog, install_reprobe, key_bar_text, lag_cell, letter,
-        live_frame, plan_fits, plan_rows, primary_and_alternatives, progress_bar, route, scheme_of,
-        speed_bar, spin_of, split_stage, wordmark_lines, wrapped,
+        Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView, Model,
+        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, Screen,
+        State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, clip, confirm_keys,
+        counted_cut, drain_queued, draw, draw_dialog, install_reprobe, key_bar_text, lag_cell,
+        letter, live_frame, plan_fits, plan_rows, primary_and_alternatives, progress_bar, route,
+        scheme_of, speed_bar, spin_of, split_stage, wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
     use ratatui::Terminal;
@@ -2673,6 +2691,8 @@ mod tests {
         commits: usize,
         plan: Vec<String>,
         warnings: Vec<String>,
+        /// What a `commit` refuses with, when the test is about a failed write.
+        refusal: Option<Vec<String>>,
         /// What `r` answers, and how many times the run asked for one.
         reprobed: Option<Reprobed>,
         reprobes: usize,
@@ -2690,8 +2710,14 @@ mod tests {
 
         fn commit(&mut self) -> Committed {
             self.commits += 1;
-            Committed::Written {
-                lines: vec![String::from("wrote nothing in this test")],
+            match &self.refusal {
+                Some(lines) => Committed::Refused {
+                    lines: lines.clone(),
+                    exit: 1,
+                },
+                None => Committed::Written {
+                    lines: vec![String::from("wrote nothing in this test")],
+                },
             }
         }
 
@@ -2723,6 +2749,7 @@ mod tests {
                 "  sources.list  http://a.example  ->  http://b.example",
             )],
             warnings: Vec::new(),
+            refusal: None,
             reprobed: None,
             reprobes: 0,
         }
@@ -2763,8 +2790,9 @@ mod tests {
         }
     }
 
-    /// A non-root uid confirms the same plan and writes nothing: the writer is never called, and the
-    /// screen prints the line that runs the same mode under `sudo` (docs/spec/tui.md, TUI-10).
+    /// A non-root uid confirms the same plan with `y` and writes nothing: the writer is never called,
+    /// the screen prints the line that runs the same mode under `sudo`, and the run leaves with the
+    /// plain run's exit code for it (docs/spec/tui.md, TUI-7 step 2 and TUI-10).
     #[test]
     fn a_non_root_confirmation_never_calls_the_writer() {
         let (entries, facts, rejected) = fixture();
@@ -2781,15 +2809,19 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Enter,
+            KeyCode::Char('y'),
             false,
             &model,
             &mut state,
             &mut driver,
             SCREEN,
         ) {
-            Route::Stay(Screen::Result { lines, .. }) => {
+            Route::Stay(Screen::Result { lines, exit, .. }) => {
                 assert_eq!(lines, vec![String::from("sudo apt-scout --tui")]);
+                assert_eq!(
+                    exit, 3,
+                    "a non-root confirmation exits as the plain run does"
+                );
             }
             _ => panic!("a confirmation must land on the result screen"),
         }
@@ -2797,6 +2829,177 @@ mod tests {
             driver.commits, 0,
             "a non-root run must never reach the writer"
         );
+    }
+
+    /// A physically held `Enter` cannot authorize a write: the key that opened the dialog acts on
+    /// nothing there, so the opening press and every autorepeat after it leave the run on the
+    /// confirmation with nothing committed (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn a_held_enter_cannot_authorize_a_write() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        // The press that opens the dialog...
+        let opened = match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(screen @ Screen::Confirm { .. }) => screen,
+            _ => panic!("Enter on the table must open the confirmation"),
+        };
+        // ...and two more from the same held key, which is what autorepeat queues.
+        let mut screen = opened;
+        for _ in 0..2 {
+            screen = match route(
+                &screen,
+                KeyCode::Enter,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(next) => next,
+                Route::Quit => panic!("Enter on the confirmation left the run"),
+                Route::Reprobe => panic!("Enter on the confirmation asked for a re-probe"),
+            };
+            assert_eq!(
+                screen_name(&screen),
+                "the confirmation",
+                "a held Enter moved off the confirmation"
+            );
+        }
+        assert_eq!(
+            driver.commits, 0,
+            "a held key authorized a write it never confirmed"
+        );
+        assert_eq!(screen_name(&screen), "the confirmation");
+        // And the same for the key a terminal reports as `Ctrl-y`: it is not `y`.
+        match route(
+            &screen,
+            KeyCode::Char('y'),
+            true,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(next) => assert_eq!(screen_name(&next), "the confirmation"),
+            _ => panic!("Ctrl-y left the confirmation"),
+        }
+        assert_eq!(driver.commits, 0, "Ctrl-y authorized a write");
+    }
+
+    /// `y` is the one key that writes, and it writes once: a second `y` on the result screen, and
+    /// `y` on the table and on the warnings screen, reach nothing (docs/spec/tui.md, TUI-6, TUI-9 and
+    /// TUI-10).
+    #[test]
+    fn y_in_the_confirmation_writes_once() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let confirm = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        let result = match route(
+            &confirm,
+            KeyCode::Char('y'),
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(screen @ Screen::Result { .. }) => screen,
+            _ => panic!("y on the confirmation must land on the result screen"),
+        };
+        assert_eq!(driver.commits, 1, "y must reach the writer exactly once");
+        // `y` anywhere else is not a second confirmation: the table, the warnings and the result
+        // screen each ignore it, and the screen they end on is the screen they were on.
+        let elsewhere = [
+            Screen::Table,
+            Screen::Warnings {
+                lines: driver.plan.clone(),
+                warnings: vec![String::from("mirror.example is served over http")],
+            },
+            result,
+        ];
+        for screen in &elsewhere {
+            match route(
+                screen,
+                KeyCode::Char('y'),
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(next) => assert_eq!(screen_name(&next), screen_name(screen)),
+                _ => panic!("y left {}", screen_name(screen)),
+            }
+        }
+        assert_eq!(driver.commits, 1, "y outside the confirmation wrote again");
+    }
+
+    /// A failed write's screen carries the writer's own sentence, and the run does not claim a write
+    /// landed (docs/spec/tui.md, TUI-8).
+    #[test]
+    fn a_refused_write_shows_the_writer_sentence_and_claims_no_write() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let sentence = String::from(
+            "cannot write /etc/apt/sources.list.d/ubuntu.sources: it changed while this run was \
+             writing: the device or inode changed. This run had already changed \
+             sources.list.d/system-security.sources before this failure, and those changes stand",
+        );
+        driver.refusal = Some(vec![sentence.clone()]);
+        let confirm = Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        };
+        match route(
+            &confirm,
+            KeyCode::Char('y'),
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Result {
+                lines,
+                exit,
+                landed,
+            }) => {
+                assert_eq!(lines, vec![sentence.clone()]);
+                assert_eq!(exit, 1);
+                assert!(!landed, "a refused write must not report a landed write");
+            }
+            _ => panic!("a refused write must land on the result screen"),
+        }
     }
 
     /// The dialog takes no toggle: the plan on screen cannot go stale while it is open.
@@ -2907,7 +3110,7 @@ mod tests {
                     frame,
                     " Apply changes? ",
                     &[String::from("a plan")],
-                    CONFIRM_KEYS,
+                    confirm_keys(true),
                     Tone::Plan,
                     Palette::off(),
                 )
@@ -2921,8 +3124,38 @@ mod tests {
             }
         }
         assert!(text.contains("Apply changes?"), "{text}");
-        assert!(text.contains("Enter write"), "{text}");
+        assert!(text.contains("y write"), "{text}");
         assert!(text.contains("Esc back"), "{text}");
+        assert!(
+            !text.contains("Enter"),
+            "the footer offered the key that opened the dialog: {text}"
+        );
+    }
+
+    /// The confirmation's bar names the key that writes and the key that goes back, and no `Enter`: a
+    /// bar names only the keys that act, and `Enter` there acts on nothing (docs/spec/tui.md, TUI-9
+    /// and TUI-10).
+    #[test]
+    fn the_confirmation_bar_names_y_and_no_enter() {
+        let bar = confirm_keys(true);
+        assert!(bar.contains("y write"), "{bar}");
+        assert!(bar.contains("Esc back"), "{bar}");
+        assert!(!bar.contains("Enter"), "{bar}");
+    }
+
+    /// A non-root run's confirmation promises no write, because `y` there prints the `sudo` line and
+    /// writes nothing (docs/spec/tui.md, TUI-9 and TUI-10).
+    #[test]
+    fn the_non_root_confirmation_bar_promises_no_write() {
+        let bar = confirm_keys(false);
+        assert!(bar.contains('y'), "{bar}");
+        assert!(bar.contains("sudo"), "{bar}");
+        assert!(bar.contains("Esc back"), "{bar}");
+        assert!(
+            !bar.contains("write"),
+            "a non-root bar promised a write: {bar}"
+        );
+        assert!(!bar.contains("Enter"), "{bar}");
     }
 
     /// Two mirrors whose escaped display URLs collide must stay two rows: checking one prepares its
@@ -3015,7 +3248,7 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Enter,
+            KeyCode::Char('y'),
             false,
             &model,
             &mut state,
@@ -3964,6 +4197,7 @@ mod tests {
             "Tab / Shift+Tab",
             "Space            check the mirror",
             "Enter            confirm the current step",
+            "y                write the plan",
             "Esc              close a dialog",
             "re-probe the same candidates",
             "this help",
@@ -4432,10 +4666,10 @@ mod tests {
 
     /// A terminal that reports a size it then refuses to take keeps drawing at the size it had, so
     /// the gate has to measure that size rather than the one it was told about: a grow the terminal
-    /// refused leaves `Enter` disarmed on a plan the smaller frame cannot draw, which is the
-    /// fail-closed direction TUI-14 names (docs/spec/tui.md, TUI-14; ADR-0016).
+    /// refused leaves `y` disarmed on a plan the smaller frame cannot draw, which is the fail-closed
+    /// direction TUI-14 names (docs/spec/tui.md, TUI-14; ADR-0016).
     #[test]
-    fn a_refused_resize_keeps_enter_off_a_plan_the_screen_cannot_draw() {
+    fn a_refused_resize_keeps_y_off_a_plan_the_screen_cannot_draw() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -4472,7 +4706,7 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Enter,
+            KeyCode::Char('y'),
             false,
             &model,
             &mut state,
@@ -4480,7 +4714,7 @@ mod tests {
             area,
         ) {
             Route::Stay(Screen::Confirm { .. }) => {}
-            _ => panic!("a refused resize let `Enter` through on a view too small for the plan"),
+            _ => panic!("a refused resize let `y` through on a view too small for the plan"),
         }
         assert_eq!(
             driver.commits, 0,
@@ -4649,10 +4883,10 @@ mod tests {
     }
 
     /// A resize that takes the view below the rule keeps the open dialog, says the two numbers in its
-    /// footer and makes `Enter` inert; growing back restores the same plan, with no second build and
-    /// no second confirmation (docs/spec/tui.md, TUI-14; ADR-0016).
+    /// footer and makes `y` inert; growing back restores the same plan, with no second build and no
+    /// second confirmation (docs/spec/tui.md, TUI-14; ADR-0016).
     #[test]
-    fn an_undersized_confirmation_keeps_its_plan_and_refuses_enter() {
+    fn an_undersized_confirmation_keeps_its_plan_and_refuses_y() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -4682,7 +4916,7 @@ mod tests {
         let pocket_before = state.pocket;
         match route(
             &screen,
-            KeyCode::Enter,
+            KeyCode::Char('y'),
             false,
             &model,
             &mut state,
@@ -4709,10 +4943,10 @@ mod tests {
             "an undersized view switched the pocket"
         );
 
-        // Growing back restores `Enter` on the same plan: nothing is rebuilt and nothing is asked twice.
+        // Growing back restores `y` on the same plan: nothing is rebuilt and nothing is asked twice.
         match route(
             &screen,
-            KeyCode::Enter,
+            KeyCode::Char('y'),
             false,
             &model,
             &mut state,
@@ -4720,7 +4954,7 @@ mod tests {
             SCREEN,
         ) {
             Route::Stay(Screen::Result { exit, .. }) => assert_eq!(exit, 0),
-            _ => panic!("Enter must work again once the plan fits"),
+            _ => panic!("y must work again once the plan fits"),
         }
         assert_eq!(driver.commits, 1);
         assert_eq!(driver.prepares, 0, "growing back rebuilt the plan");

@@ -1926,9 +1926,11 @@ struct TuiDriver<'a> {
     run_country: Option<&'a str>,
     /// The write baseline, rebuilt by a re-probe so no write uses a proof measured before it.
     baseline: Option<verify::VerifiedDate>,
-    /// The plan `prepare` built. `commit` writes this and takes no arguments, so a key cannot
-    /// supply bytes.
-    pending: Option<plan::Plan>,
+    /// The plan `prepare` built and the clock instant it was built with. `commit` writes this and
+    /// takes no arguments, so a key cannot supply bytes. The instant is the backup directory's name:
+    /// it is fixed with the plan, so the path the dialog printed is the directory the write creates
+    /// (docs/spec/tui.md, TUI-7).
+    pending: Option<(plan::Plan, u64)>,
     /// What `r` probes again, and the reference it ranks against: the run's own candidate set, the
     /// same probe and the same canonical archive (docs/spec/tui.md, TUI-15).
     reference: Option<&'a probe::Reference>,
@@ -2005,14 +2007,33 @@ impl tui::Driver for TuiDriver<'_> {
         let apt = self.apt_dir;
         match build_plan(apt, self.inventory, self.roots, probed, self.platform) {
             Ok(Some(plan)) => {
-                let mut lines = plan_changes(apt, self.inventory, &plan, Painter::plain());
-                lines.extend(planned_change_lines(
-                    apt,
-                    self.inventory,
-                    &plan,
-                    None,
-                    Painter::plain(),
-                ));
+                // The backup directory is named here, with the plan, and not when the key is pressed:
+                // the dialog prints this path and the write creates this directory and no other, so a
+                // name minted at the write could name a directory nobody ever read (TUI-7).
+                let now = match now_secs() {
+                    Ok(now) => now,
+                    Err((code, message)) => {
+                        return tui::Prepared::Refused {
+                            lines: vec![message],
+                            exit: code,
+                        };
+                    }
+                };
+                let id = match manifest::BackupId::from_secs(now) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        return tui::Prepared::Refused {
+                            lines: vec![format!(
+                                "cannot name the backup directory for {now}: {e}. Nothing was written."
+                            )],
+                            exit: 1,
+                        };
+                    }
+                };
+                // The dialog shows the plan the CLI prints, and nothing twice: `planned_change_lines`
+                // is the whole block, changes first and the backup path last (docs/spec/tui.md, TUI-7).
+                let lines =
+                    planned_change_lines(apt, self.inventory, &plan, Some(&id), Painter::plain());
                 // Keyed exactly as the detail map is: a candidate URL carries its trailing slash, and a
                 // trimmed needle misses every key, which is how this warning was once unreachable.
                 let mirror_country = self
@@ -2020,7 +2041,7 @@ impl tui::Driver for TuiDriver<'_> {
                     .get(probed.url.as_str())
                     .map(|detail| detail.country.as_str());
                 let warnings = tui_warnings(probed, mirror_country, self.run_country);
-                self.pending = Some(plan);
+                self.pending = Some((plan, now));
                 tui::Prepared::Plan { lines, warnings }
             }
             Ok(None) => tui::Prepared::Refused {
@@ -2042,25 +2063,16 @@ impl tui::Driver for TuiDriver<'_> {
                 line: self.sudo.clone(),
             };
         }
-        let Some(plan) = self.pending.as_ref() else {
+        let Some((plan, now)) = self.pending.as_ref() else {
             return tui::Committed::Refused {
                 lines: vec![String::from("there is no plan to write")],
                 exit: 1,
             };
         };
-        // The clock is read at the write, not when the driver was built: a terminal left open for an
-        // hour must not create a backup whose id is the session's first second (Mode::Write does the
-        // same, and `now_secs` is only the backup-id clock).
-        let now = match now_secs() {
-            Ok(now) => now,
-            Err((code, message)) => {
-                return tui::Committed::Refused {
-                    lines: vec![message],
-                    exit: code,
-                };
-            }
-        };
-        match apply::apply(plan, self.baseline.as_ref(), now) {
+        // The instant the plan was built with, not a fresh read of the clock: the directory this write
+        // creates is the one the dialog printed, and an existing directory at that name is the writer's
+        // own refusal, never a second name chosen after the fact (docs/spec/tui.md, TUI-7).
+        match apply::apply(plan, self.baseline.as_ref(), *now) {
             Ok(outcome) => {
                 let mut lines = vec![format!(
                     "backup: {}/{}",
@@ -7963,14 +7975,6 @@ mod tests {
         )
         .expect("the fixture is writable")
         .expect("a plan for the selected mirror");
-        let mut expected = plan_changes(&apt.0, &inventory, &plan, Painter::plain());
-        expected.extend(planned_change_lines(
-            &apt.0,
-            &inventory,
-            &plan,
-            None,
-            Painter::plain(),
-        ));
         let ranked = vec![selected];
         let mut driver = TuiDriver {
             root: false,
@@ -7996,16 +8000,32 @@ mod tests {
             top: 30,
             verbose: false,
         };
-        match driver.prepare(&[0]) {
-            tui::Prepared::Plan { lines, .. } => assert_eq!(lines, expected),
+        let planned = match driver.prepare(&[0]) {
+            tui::Prepared::Plan { lines, .. } => lines,
             tui::Prepared::Refused { lines, .. } => {
                 panic!("a verified mirror must plan: {lines:?}")
             }
-        }
+        };
+        // The plan the dialog shows names the backup directory the write will create, and it names it
+        // from the instant the plan was built with — the same instant `commit` hands the writer, which
+        // mints the directory's name from it and no other (docs/spec/tui.md, TUI-7).
+        let (_, now) = driver.pending.as_ref().expect("prepare kept the plan");
+        let id = manifest::BackupId::from_secs(*now).expect("a valid backup id");
+        assert_eq!(
+            planned,
+            planned_change_lines(&apt.0, &inventory, &plan, Some(&id), Painter::plain()),
+            "the dialog does not show the plan the write performs"
+        );
+        assert!(
+            planned
+                .iter()
+                .any(|line| line.starts_with("  backup: /var/backups/apt-scout/")),
+            "the plan carries no backup path: {planned:?}"
+        );
         // The bytes the seam would write are the bytes the CLI would write for the same probe: the
         // plan travels inside the driver, so `commit` needs no argument from a key, and a key cannot
         // change what is written (security audit of PR #162).
-        let pending = driver.pending.as_ref().expect("prepare kept the plan");
+        let (pending, _) = driver.pending.as_ref().expect("prepare kept the plan");
         assert_eq!(pending.writes().len(), plan.writes().len());
         for (from_seam, from_cli) in pending.writes().iter().zip(plan.writes()) {
             assert_eq!(from_seam.target, from_cli.target);
