@@ -49,9 +49,10 @@ negotiates. The measurements above are `openssl`'s. `D102` is that gap as a ledg
   carries `cmake`, so `musl-build` and the release workflow did not have to change: a green `musl-build` job on a
   head that already carried `aws-lc-sys` is the evidence, not a reading of the image.
   What that sentence leaves unsaid is what the container is now: its `cmake` and C toolchain compile a component of
-  the release artefact, so the image is part of what produces the shipped binary, and `.github/workflows/` names it
-  by tag and not by digest. Read it that way: a container change is now a build-input change, in the same class as
-  a `Cargo.lock` edit, and it appears in no diff of this repository.
+  the release artefact, so the image is part of what produces the shipped binary. Neither workflow names that
+  image at all: `taiki-e/install-action@v2` installs `cross` from a floating major tag and `cross` selects its own
+  container, so neither the image nor a digest of it is pinned in this repository. Read it that way: a container
+  change is now a build-input change, in the same class as a `Cargo.lock` edit, and it appears in no diff here.
 - Eight package entries enter `Cargo.lock`, 122 to 130: `aws-lc-rs`, `aws-lc-sys`, `cmake`, `dunce`,
   `jobserver`, `pkg-config`, `r-efi`, and a second `getrandom` (`0.4.4` beside `0.2.17`). `rustls` itself moves
   0.23.46 to 0.23.49 in the same `cargo update`, a patch bump inside the minor `ureq 3.6` requires.

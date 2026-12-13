@@ -499,9 +499,10 @@ Existing:
 Missing, and not closed by the ruling below:
 - That `build.rs`/`bindgen` residue has no automated check, so a compromised patch release carrying one passes
   every gate (security review P2-1 on PR #185).
-- The container that compiles the C is `cross`'s musl image, named by tag and not by digest in
-  `.github/workflows/ci.yml` and `.github/workflows/release.yml`, so a re-push under the same tag changes the
-  shipped artifact without a diff (review P2-2; ADR-0015 states the cost).
+- The container that compiles the C is chosen by `cross` itself: neither `.github/workflows/ci.yml` nor
+  `.github/workflows/release.yml` names an image or a digest, and `taiki-e/install-action@v2` floats on a major
+  tag, so a new image reaches the shipped artifact with no diff in this repository (review P2-2; ADR-0015 states
+  the cost).
 - A memory-safety or TLS-verification CVE in AWS-LC may not appear in RustSec as a crate advisory at all, so
   `cargo deny check advisories` cannot be the whole response (review P2-3; the obligation is `D103`, Appendix B).
 
