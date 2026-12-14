@@ -141,6 +141,21 @@ Network answers in automated tests are otherwise injected from fixtures.
   split between two cursor moves and a reader looking for a contiguous string in the raw bytes misses text that is
   on the screen. Beside each capture the run MUST write its last screen as text, reconstructed by position, so a
   reader without a terminal can see the same picture the check asserted on.
+  The reconstruction MUST honour the alternate-screen switch: the grid is cleared on `?1049h`, because an
+  alternate screen starts blank, and the cells left on `?1049l` are the ones the capture's keys acted on rather
+  than the earlier screen resurrected. Without that rule the working screen the run drew before the table is merged
+  into the table's rows and the text beside a capture shows cells the person never saw together.
+  The reconstructed glyphs of the whole capture, working screen included, MUST NOT spell the app's own SGR as text:
+  a literal `\x1b[` followed by digits and semicolons and `m` anywhere among them MUST fail the check, so a phase
+  line that reached the screen already escaped is caught. The fixture's own `\x1b[2J` country name, which the TUI
+  correctly draws as text, does not match that form and MUST NOT fail.
+  On the table's reconstructed screen the check MUST also read the rows above the first section line, the banner
+  the frame opens with, and fail on text left there that the frame did not write: only the wordmark mask and the
+  border glyphs, the words the frame draws on those rows (`APT SCOUT`, the identity badge, the host count) and a
+  short run of digits and marks are allowed, so a fragment of an escape sequence - a `;`, a `[`, a `\` or a
+  run of colour numbers - fails the check. A capture that draws no section line, the CLI report and the dialog
+  cases, has no banner rows to judge and is judged by the escape-spelling rule alone.
+  The check MUST NOT add a container image or a release-gate step.
   The directory MUST hold a manifest naming the revision the binary was built from (`git rev-parse HEAD`), the branch,
   whether the tree was dirty, the binary's `--version` line, the commands, and each capture's size, uid, keys, exit
   code and restoration result; the captures MUST live under `/tmp` and MUST NOT enter the repository.

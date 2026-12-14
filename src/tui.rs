@@ -26,6 +26,8 @@ use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
 
 use crate::DetailFacts;
+use crate::PhaseLine;
+use crate::Role;
 use crate::escape;
 use crate::fresh;
 
@@ -181,11 +183,11 @@ pub trait Driver {
 /// (docs/spec/tui.md, TUI-13 and TUI-15).
 pub trait Reporter {
     /// Rewrite the live line in place.
-    fn rewrite(&mut self, line: &str);
+    fn rewrite(&mut self, line: &PhaseLine);
     /// Erase the live line before a line that needs one of its own.
     fn clear(&mut self);
     /// Write the line that ends the progress and stays.
-    fn settle(&mut self, line: &str);
+    fn settle(&mut self, line: &PhaseLine);
 }
 
 /// The plan a confirmation would write, as the lines that describe it, or why there is none.
@@ -552,7 +554,9 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) ->
 pub struct Live {
     terminal: Terminal<CrosstermBackend<Stdout>>,
     palette: Palette,
-    line: String,
+    /// The phase line the run handed over last: its role and frame as handed, the text escaped
+    /// where this screen took it (`docs/spec/tui.md`, TUI-13).
+    line: PhaseLine,
     notes: Vec<String>,
     started: std::time::Instant,
 }
@@ -575,16 +579,20 @@ impl Live {
         Ok(Self {
             terminal,
             palette,
-            line: String::from("starting…"),
+            line: PhaseLine::named("starting…"),
             notes: Vec::new(),
             started: std::time::Instant::now(),
         })
     }
 
     fn draw(&mut self) -> io::Result<()> {
-        let (stage, done, total) = split_stage(&self.line);
+        let (stage, done, total) = split_stage(&self.line.text);
         let elapsed = self.started.elapsed().as_secs();
         let palette = self.palette;
+        // The frame is the run's own cell, painted from this screen's palette: no glyph and no
+        // escape of the run's is read back out of the text (docs/spec/tui.md, TUI-13).
+        let spin = self.line.frame;
+        let role = self.line.role;
         // The frame borrows the notes: a clone per frame would copy the whole list the user is
         // whole list the user is already looking at.
         let notes = &self.notes;
@@ -593,7 +601,8 @@ impl Live {
                 f,
                 &LiveView {
                     palette,
-                    spin: spin_of(&self.line),
+                    spin,
+                    role,
                     stage: &stage,
                     done,
                     total,
@@ -624,7 +633,8 @@ impl Drop for Live {
 pub struct Working<'a> {
     terminal: &'a mut Terminal<CrosstermBackend<Stdout>>,
     palette: Palette,
-    line: String,
+    /// The phase line the run handed over last, in the same shape the first probe's screen holds.
+    line: PhaseLine,
     notes: Vec<String>,
     started: std::time::Instant,
 }
@@ -636,7 +646,7 @@ impl<'a> Working<'a> {
         let mut work = Self {
             terminal,
             palette,
-            line: String::from("re-probing\u{2026}"),
+            line: PhaseLine::named("re-probing\u{2026}"),
             notes: Vec::new(),
             started: std::time::Instant::now(),
         };
@@ -645,16 +655,19 @@ impl<'a> Working<'a> {
     }
 
     fn draw(&mut self) -> io::Result<()> {
-        let (stage, done, total) = split_stage(&self.line);
+        let (stage, done, total) = split_stage(&self.line.text);
         let elapsed = self.started.elapsed().as_secs();
         let palette = self.palette;
+        let spin = self.line.frame;
+        let role = self.line.role;
         let notes = &self.notes;
         self.terminal.draw(|f| {
             live_frame(
                 f,
                 &LiveView {
                     palette,
-                    spin: spin_of(&self.line),
+                    spin,
+                    role,
                     stage: &stage,
                     done,
                     total,
@@ -671,8 +684,8 @@ impl<'a> Working<'a> {
 impl Reporter for Working<'_> {
     /// The same escaping boundary the live screen holds: every line was composed from a mirror's own
     /// answer, and this screen only draws it (decision 0008).
-    fn rewrite(&mut self, line: &str) {
-        self.line = escape::control_free(line);
+    fn rewrite(&mut self, line: &PhaseLine) {
+        self.line = escaped(line);
         let _ = self.draw();
     }
 
@@ -680,8 +693,8 @@ impl Reporter for Working<'_> {
         let _ = self.draw();
     }
 
-    fn settle(&mut self, line: &str) {
-        self.notes.push(escape::control_free(line));
+    fn settle(&mut self, line: &PhaseLine) {
+        self.notes.push(escape::control_free(&line.text));
         if self.notes.len() > 8 {
             self.notes.remove(0);
         }
@@ -693,8 +706,8 @@ impl super::Sink for Live {
     /// The escaping boundary for this screen: every line it holds was composed somewhere else
     /// (a mirror host, a refusal reason), and the screen only draws it, so it is escaped here
     /// rather than trusting the caller (decision 0008; security pass on #170).
-    fn rewrite(&mut self, line: &str) {
-        self.line = escape::control_free(line);
+    fn rewrite(&mut self, line: &PhaseLine) {
+        self.line = escaped(line);
         let _ = self.draw();
     }
 
@@ -702,8 +715,8 @@ impl super::Sink for Live {
         let _ = self.draw();
     }
 
-    fn settle(&mut self, line: &str) {
-        self.notes.push(escape::control_free(line));
+    fn settle(&mut self, line: &PhaseLine) {
+        self.notes.push(escape::control_free(&line.text));
         if self.notes.len() > 8 {
             self.notes.remove(0);
         }
@@ -711,31 +724,25 @@ impl super::Sink for Live {
     }
 }
 
-/// Whether a character is one frame of the run spinner: the Braille block, which is the only
-/// spinner the run writes. A phase text that begins with a letter is left alone.
-fn is_spinner(c: char) -> bool {
-    let code = c as u32;
-    (0x2800..=0x28ff).contains(&code)
-}
-/// A phase line as its parts: the text with the spinner and the trailing count removed, and the
-/// count when the line carries one. `probing 40 mirrors… 12/40` becomes (`probing 40 mirrors…`, 12,
-/// 40). A line with no count is a phase with no end in sight, and the bar is an empty track:
-/// nothing on this screen moves on its own (docs/spec/tui.md, TUI-13).
-/// The spinner frame at the front of the run's line, when it wrote one: the ticker
-/// hands the screen a fresh frame about ten times a second while the run works, and keeps quiet
-/// once it stops, so the screen animates exactly as long as the run does (TUI-13).
-fn spin_of(line: &str) -> Option<char> {
-    line.trim().chars().next().filter(|c| is_spinner(*c))
+/// The escaping boundary for the two drawn screens, as one function so both hold it: only the phase
+/// text was composed from a mirror's own answer, so only the text is escaped. The role and the frame
+/// are the run's own and are kept exactly as handed, and neither is ever spelled into the text
+/// (decision 0008; docs/spec/tui.md, TUI-13).
+fn escaped(line: &PhaseLine) -> PhaseLine {
+    PhaseLine {
+        role: line.role,
+        frame: line.frame,
+        text: escape::control_free(&line.text),
+    }
 }
 
+/// A phase line as its parts: the text with the trailing count removed, and the count when the text
+/// carries one. `probing 40 mirrors… 12/40` becomes (`probing 40 mirrors…`, 12, 40). A line with no
+/// count is a phase with no end in sight, and the bar is an empty track: nothing on this screen moves
+/// on its own (docs/spec/tui.md, TUI-13). The frame is not read here: the run hands it over in its
+/// own field, so no glyph at the front of a line has to be recognised as one.
 fn split_stage(line: &str) -> (String, usize, usize) {
     let mut text = line.trim();
-    // A spinner glyph, when the run still writes one, is one character from the Braille block
-    // followed by a space. It is recognised by its code point, not by "the first word": a phase
-    // whose first word is `probing` must keep it (review of #172).
-    if let Some(rest) = text.strip_prefix(is_spinner) {
-        text = rest.trim();
-    }
     let mut done = 0;
     let mut total = 0;
     if let Some((head, tail)) = text.rsplit_once(' ')
@@ -759,9 +766,12 @@ pub struct LiveView<'a> {
     total: usize,
     notes: &'a [String],
     elapsed: u64,
-    /// The spinner frame the run wrote into its own line, when it wrote one: the screen turns it,
-    /// so the animation is the run's and stops when the run stops (TUI-13).
+    /// The spinner frame the run handed over, when the line carried one: the screen turns it, so
+    /// the animation is the run's and stops when the run stops (TUI-13).
     spin: Option<char>,
+    /// Which of this screen's palette roles the frame cell is painted from: the run hands over a
+    /// role, never bytes it painted, so the accent is this screen's own (TUI-13).
+    role: Role,
 }
 
 /// One frame of the live screen: a title, the phase, a bar, the lines that have already settled,
@@ -775,6 +785,7 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
         notes,
         elapsed,
         spin,
+        role,
     } = *view;
     let area = f.area();
     let bar = progress_bar(area.width.saturating_sub(4) as usize, done, total);
@@ -794,12 +805,20 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
         ratatui::widgets::Paragraph::new(title).block(ratatui::widgets::Block::bordered()),
         areas[0],
     );
+    // The frame cell is painted from this screen's own palette for the role the run handed over,
+    // and the phase text beside it is plain: no byte of the run's own colour reaches the cells
+    // (docs/spec/tui.md, TUI-13; DESIGN.md, colour roles).
+    let cell = match role {
+        Role::Accent => palette.accent(),
+        Role::Plain => Style::new(),
+    };
     let phase = Line::from(vec![
-        // A static mark, not a turning spinner: the screen moves when a line arrives, never on a
-        // timer (DESIGN.md, motion rule; docs/spec/tui.md, TUI-13).
+        // The run's own frame while a phase is in motion, and a static mark when the line carries
+        // none: the screen turns it only as long as the run hands new frames over, so nothing here
+        // moves on a timer (DESIGN.md, motion rule; docs/spec/tui.md, TUI-13).
         Span::styled(
             spin.map_or(String::from("▸"), |frame| frame.to_string()),
-            palette.accent(),
+            cell,
         ),
         Span::raw(" "),
         Span::styled(stage.to_string(), Style::new().add_modifier(Modifier::BOLD)),
@@ -2313,11 +2332,13 @@ mod tests {
         Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView, Model,
         NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, Screen,
         State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, clip, confirm_keys,
-        counted_cut, drain_queued, draw, draw_dialog, install_reprobe, key_bar_text, lag_cell,
-        letter, live_frame, plan_fits, plan_rows, primary_and_alternatives, progress_bar, route,
-        scheme_of, speed_bar, spin_of, split_stage, wordmark_lines, wrapped,
+        counted_cut, drain_queued, draw, draw_dialog, escaped, install_reprobe, key_bar_text,
+        lag_cell, letter, live_frame, plan_fits, plan_rows, primary_and_alternatives, progress_bar,
+        route, scheme_of, speed_bar, split_stage, wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
+    use crate::PhaseLine;
+    use crate::Role;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -2733,8 +2754,16 @@ mod tests {
             self.reprobes += 1;
             // The screen a re-probe draws its work on is the one thing this fake can exercise: the
             // phases it is handed are the first probe's, and a settled line stays (TUI-13).
-            work.rewrite("probing 2 mirrors\u{2026} 1/2");
-            work.settle("done \u{2014} 1 usable, 1 rejected in 0.2 s");
+            work.rewrite(&PhaseLine {
+                role: Role::Accent,
+                frame: None,
+                text: String::from("probing 2 mirrors\u{2026} 1/2"),
+            });
+            work.settle(&PhaseLine {
+                role: Role::Plain,
+                frame: None,
+                text: String::from("done \u{2014} 1 usable, 1 rejected in 0.2 s"),
+            });
             self.reprobed.take()
         }
     }
@@ -3559,34 +3588,41 @@ mod tests {
     }
 
     /// A line the live screen is handed is escaped where the screen takes it, so a hostile host
-    /// cannot reach the terminal even if a caller forgot (security pass on #170).
+    /// cannot reach the terminal even if a caller forgot (security pass on #170). Only the text is
+    /// escaped: the role and the frame are the run's own, and escaping them is what once turned the
+    /// app's own colour into visible text (docs/spec/tui.md, TUI-13).
     #[test]
     fn the_live_screen_escapes_the_lines_it_is_handed() {
-        // The transformation the sink applies, without the terminal: `Live::rewrite` and
-        // `Live::settle` both pass through the same function.
+        // The transformation both drawn screens apply, without the terminal: `Live::rewrite`,
+        // `Live::settle`, `Working::rewrite` and `Working::settle` all pass through it.
         let hostile = "evil\u{7}.example is served over http";
-        let clean = crate::escape::control_free(hostile);
+        let handed = PhaseLine {
+            role: Role::Accent,
+            frame: Some('⠋'),
+            text: hostile.to_string(),
+        };
+        let clean = escaped(&handed);
         assert!(
-            !clean.contains('\u{7}'),
-            "a control character survived: {clean:?}"
+            !clean.text.contains('\u{7}'),
+            "a control character survived: {:?}",
+            clean.text
         );
         assert!(
-            clean.contains("evil"),
-            "the host must still be read: {clean:?}"
+            clean.text.contains("evil"),
+            "the host must still be read: {:?}",
+            clean.text
         );
-    }
-    /// The screen turns the run's own spinner: a frame the ticker wrote is drawn, and a line with no
-    /// frame keeps the static mark, so a finished run does not spin (docs/spec/tui.md, TUI-13).
-    #[test]
-    fn the_screen_turns_the_run_spinner_and_stops_with_it() {
-        let braille = '⠋';
-        assert_eq!(
-            spin_of(&format!("{braille} probing 40 mirrors… 12/40")),
-            Some(braille)
-        );
-        assert_eq!(spin_of("probing 40 mirrors… 12/40"), None);
-        // A phase whose first character is a letter is never mistaken for a frame.
-        assert_eq!(spin_of("verifying the reference"), None);
+        // The role and the frame cross the boundary exactly as the run handed them over.
+        assert_eq!(clean.role, Role::Accent, "the role was rewritten");
+        assert_eq!(clean.frame, Some('⠋'), "the frame was rewritten");
+        // A settled line is text only, and the notes it lands in are escaped the same way.
+        let settled = escaped(&PhaseLine {
+            role: Role::Plain,
+            frame: None,
+            text: hostile.to_string(),
+        });
+        assert!(!settled.text.contains('\u{7}'), "{:?}", settled.text);
+        assert_eq!(settled.frame, None);
     }
     /// A phase line with no spinner glyph keeps its first word: `probing 40 mirrors… 12/40` is a
     /// phase whose text starts with `probing`, and stripping the first word would lose it
@@ -3600,16 +3636,17 @@ mod tests {
         assert_eq!(stage, "verifying the reference");
     }
     /// The live screen reads a phase line apart: the count is what the bar fills to, and the rest
-    /// is the phase's own text (docs/spec/tui.md, TUI-13).
+    /// is the phase's own text (docs/spec/tui.md, TUI-13). The line it reads is plain text: the frame
+    /// is a field of its own and no Braille cell at the front of a line is read back out of it.
     #[test]
     fn a_phase_line_is_read_apart_from_its_count() {
-        let (stage, done, total) = split_stage("⠋ probing 40 mirrors… 12/40");
+        let (stage, done, total) = split_stage("probing 40 mirrors… 12/40");
         assert_eq!(stage, "probing 40 mirrors…");
         assert_eq!((done, total), (12, 40));
-        let (stage, done, total) = split_stage("⠙ verifying the reference");
+        let (stage, done, total) = split_stage("verifying the reference");
         assert_eq!(stage, "verifying the reference");
         assert_eq!((done, total), (0, 0));
-        let (stage, done, total) = split_stage("⠹ reading 3 sources");
+        let (stage, done, total) = split_stage("reading 3 sources");
         assert_eq!(stage, "reading 3 sources");
         assert_eq!((done, total), (0, 0));
     }
@@ -3663,6 +3700,7 @@ mod tests {
                     &LiveView {
                         palette: Palette::off(),
                         spin: None,
+                        role: Role::Accent,
                         stage: "probing mirrors",
                         done: 3,
                         total: 9,
@@ -3691,6 +3729,71 @@ mod tests {
         );
         assert!(text.contains('█'), "the bar is filled: {text}");
     }
+
+    /// The spinner turns while the run's animation advances, and it turns in the accent the screen
+    /// paints that one cell from its own palette: the glyph the run handed over, not a string it
+    /// painted, and the phase text beside it is plain (docs/spec/tui.md, TUI-13).
+    #[test]
+    fn the_live_screen_turns_the_run_frame_in_the_accent() {
+        let notes: Vec<String> = Vec::new();
+        let palette = Palette::new(Depth::True);
+        let cell_of = |spin: Option<char>, palette: Palette| {
+            let backend = TestBackend::new(80, 20);
+            let mut terminal = Terminal::new(backend).expect("test terminal");
+            terminal
+                .draw(|f| {
+                    live_frame(
+                        f,
+                        &LiveView {
+                            palette,
+                            spin,
+                            role: Role::Accent,
+                            stage: "probing 40 mirrors… 12/40",
+                            done: 12,
+                            total: 40,
+                            notes: &notes,
+                            elapsed: 4,
+                        },
+                    )
+                })
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            // The phase row is the one below the bordered title: its first column is the frame cell
+            // and its second is the space that keeps the phase text off that cell.
+            let mark = buffer[(0, 3)].clone();
+            let text = buffer[(2, 3)].clone();
+            (mark.symbol().to_string(), mark.fg, text.fg)
+        };
+        let accent = palette.accent().fg.expect("the accent has a colour");
+        let first = cell_of(Some('⠋'), palette);
+        let second = cell_of(Some('⠙'), palette);
+        assert_eq!(first.0, "⠋", "the frame the run handed over is drawn");
+        assert_eq!(second.0, "⠙", "the next frame replaces it");
+        assert_ne!(first.0, second.0, "the glyph changes while the run works");
+        assert_eq!(first.1, accent, "the frame cell is the accent");
+        assert_eq!(
+            second.1, accent,
+            "the accent does not change with the glyph"
+        );
+        assert!(
+            first.2 != accent,
+            "the phase text beside the frame is not the accent: {:?}",
+            first.2
+        );
+        // A line with no frame keeps the static mark, so a finished run does not spin.
+        let idle = cell_of(None, palette);
+        assert_eq!(idle.0, "▸", "no frame means the static mark");
+        assert_eq!(idle.1, accent, "the static mark is the accent too");
+        // A role the screen does not paint draws the cell in the terminal's own colour.
+        let plain = cell_of(Some('⠋'), Palette::off());
+        assert_eq!(plain.0, "⠋");
+        assert_eq!(
+            plain.1,
+            ratatui::style::Color::Reset,
+            "no colour means no paint on the frame cell"
+        );
+    }
+
     /// The palette has all four paths for every token, and a run with no colour paints nothing:
     /// the Afterglow table is the contract, and a token that lost one path would render differently
     /// on a terminal nobody tested (DESIGN.md, colour; docs/spec/tui.md, TUI-12).
@@ -4095,16 +4198,16 @@ mod tests {
     }
 
     impl Reporter for Recorder {
-        fn rewrite(&mut self, line: &str) {
-            self.lines.push(line.to_string());
+        fn rewrite(&mut self, line: &PhaseLine) {
+            self.lines.push(line.text.clone());
         }
 
         fn clear(&mut self) {
             self.clears += 1;
         }
 
-        fn settle(&mut self, line: &str) {
-            self.settled.push(line.to_string());
+        fn settle(&mut self, line: &PhaseLine) {
+            self.settled.push(line.text.clone());
         }
     }
 

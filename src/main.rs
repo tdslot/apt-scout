@@ -1003,25 +1003,85 @@ impl Painter {
     }
 }
 
+/// Which colour vocabulary a phase line's frame cell is painted from.
+///
+/// The run hands a face a role and plain text, never bytes it painted itself: the terminal face
+/// paints the accent from the run's painter, a drawn screen paints it from its own palette, and
+/// neither can turn the other's colour into visible text (docs/spec/tui.md, TUI-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Accent,
+    Plain,
+}
+
+/// One phase line as it crosses the seam between the run and the face that draws it: the role its
+/// frame cell is painted from, the frame when the line is a phase in motion, and plain phase text.
+///
+/// Nothing here is painted and nothing is escaped: the face that draws the line decides both, so a
+/// surface that draws cells never receives a sequence the run already spelled (TUI-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhaseLine {
+    pub role: Role,
+    pub frame: Option<char>,
+    pub text: String,
+}
+
+impl PhaseLine {
+    /// A settled line: no frame and no paint of its own, so it reads as the report's plain text.
+    fn settled(text: String) -> Self {
+        PhaseLine {
+            role: Role::Plain,
+            frame: None,
+            text,
+        }
+    }
+
+    /// A phase named in words only, for a face that draws no animation of its own: the line an
+    /// inline progress puts up before any frame exists (docs/spec/tui.md, TUI-13).
+    fn named(text: &str) -> Self {
+        PhaseLine {
+            role: Role::Accent,
+            frame: None,
+            text: text.to_string(),
+        }
+    }
+
+    /// The bytes the plain face writes for this line: the frame cell painted from the run's own
+    /// vocabulary for the line's role, and the phase text beside it exactly as it was handed
+    /// (docs/spec/output.md). Pure, so the terminal's bytes are asserted without a terminal.
+    fn painted(&self, ink: Painter) -> String {
+        match self.frame {
+            Some(frame) => {
+                let cell = match self.role {
+                    Role::Accent => ink.accent(&frame.to_string()),
+                    Role::Plain => frame.to_string(),
+                };
+                format!("{cell} {}", self.text)
+            }
+            None => self.text.clone(),
+        }
+    }
+}
+
 /// Where a transient progress line goes. The shipped sink writes to standard error; a test records,
 /// so the phase sequence is asserted without a terminal anywhere and the no-terminal case is proven to
 /// be silent rather than merely unobserved.
 trait Sink {
     /// Rewrite the one live line in place.
-    fn rewrite(&mut self, line: &str);
+    fn rewrite(&mut self, line: &PhaseLine);
 
     /// Erase the live line, leaving the cursor where it was: a warning that follows keeps its own line
     /// (docs/spec/output.md).
     fn clear(&mut self);
 
     /// Write the line that ends the progress and stays: it stops being transient.
-    fn settle(&mut self, line: &str);
+    fn settle(&mut self, line: &PhaseLine);
 }
 
 /// A boxed sink is a sink: the run holds one box whichever face the progress has, so the pipeline
 /// is the same code for a terminal line and for a drawn screen (docs/spec/tui.md, TUI-13).
 impl Sink for Box<dyn Sink + Send> {
-    fn rewrite(&mut self, line: &str) {
+    fn rewrite(&mut self, line: &PhaseLine) {
         (**self).rewrite(line);
     }
 
@@ -1029,7 +1089,7 @@ impl Sink for Box<dyn Sink + Send> {
         (**self).clear();
     }
 
-    fn settle(&mut self, line: &str) {
+    fn settle(&mut self, line: &PhaseLine) {
         (**self).settle(line);
     }
 }
@@ -1039,27 +1099,33 @@ impl Sink for Box<dyn Sink + Send> {
 /// turned into an error: progress is a convenience, never a result.
 struct StderrSink<W: Write> {
     err: W,
+    /// The run's one painter, so the frame is coloured by the same decision as the report and the
+    /// sink carries no colour gate of its own.
+    ink: Painter,
 }
 
 impl StderrSink<io::Stderr> {
     /// The only constructor a run has, so the progress line cannot be pointed at standard output,
     /// where it would land in the report a pipe or a log captures (docs/spec/output.md).
-    fn new() -> Self {
-        StderrSink { err: io::stderr() }
+    fn new(ink: Painter) -> Self {
+        StderrSink {
+            err: io::stderr(),
+            ink,
+        }
     }
 }
 
 #[cfg(test)]
 impl<W: Write> StderrSink<W> {
     /// A test's own buffer, so the sink's exact bytes are asserted without a terminal anywhere.
-    fn with_writer(err: W) -> Self {
-        StderrSink { err }
+    fn with_writer(ink: Painter, err: W) -> Self {
+        StderrSink { err, ink }
     }
 }
 
 impl<W: Write> Sink for StderrSink<W> {
-    fn rewrite(&mut self, line: &str) {
-        let _ = write!(self.err, "\r{line}\x1b[K");
+    fn rewrite(&mut self, line: &PhaseLine) {
+        let _ = write!(self.err, "\r{}\x1b[K", line.painted(self.ink));
         let _ = self.err.flush();
     }
 
@@ -1068,8 +1134,8 @@ impl<W: Write> Sink for StderrSink<W> {
         let _ = self.err.flush();
     }
 
-    fn settle(&mut self, line: &str) {
-        let _ = write!(self.err, "\r{line}\x1b[K\n");
+    fn settle(&mut self, line: &PhaseLine) {
+        let _ = write!(self.err, "\r{}\x1b[K\n", line.painted(self.ink));
         let _ = self.err.flush();
     }
 }
@@ -1098,12 +1164,18 @@ fn spinner_frame(elapsed: Duration) -> char {
     SPIN[frame % SPIN.len()]
 }
 
-/// The one line the animation draws: the frame and the phase's own text, so the probing count rides
-/// inside the same frame instead of becoming a second line (docs/spec/output.md). The frame is the accent
-/// and the text beside it is not: the Braille cell is the one thing on the line that is the tool's
-/// own mark, and a coloured phase would be a second vocabulary for the words. Pure.
-fn spinner_line(elapsed: Duration, text: &str, ink: Painter) -> String {
-    format!("{} {text}", ink.accent(&spinner_frame(elapsed).to_string()))
+/// The one line the animation draws, as a value: the frame for the time this phase has been active,
+/// the role that frame is painted from, and the phase's own text, so the probing count rides inside
+/// the same line instead of becoming a second line (docs/spec/output.md). The frame is the accent and
+/// the text beside it is not: the Braille cell is the one thing on the line that is the tool's own
+/// mark, and a coloured phase would be a second vocabulary for the words. No escape byte is built
+/// here — each face paints the role from its own vocabulary (docs/spec/tui.md, TUI-13). Pure.
+fn phase_line(elapsed: Duration, text: &str) -> PhaseLine {
+    PhaseLine {
+        role: Role::Accent,
+        frame: Some(spinner_frame(elapsed)),
+        text: text.to_string(),
+    }
 }
 
 /// What the run tells the animation. Both drawing messages carry an acknowledgement, so the caller
@@ -1135,14 +1207,14 @@ enum Wake {
 /// of count — the whole point of the ticker: a phase that runs for five seconds visibly moves — and a
 /// long run still opens every phase on the first cell (docs/spec/output.md). A frame does nothing but
 /// draw, so no probe's timeout, measurement, rejection or join order changes because one was drawn.
-fn run_ticker<S: Sink>(sink: &mut S, ink: Painter, mut wait: impl FnMut(Duration) -> Wake) {
+fn run_ticker<S: Sink>(sink: &mut S, mut wait: impl FnMut(Duration) -> Wake) {
     let mut text: Option<String> = None;
     // The draw a message asked for, whose sender is released once the line is on the screen.
     let mut ack: Option<mpsc::SyncSender<()>> = None;
     let mut elapsed = Duration::ZERO;
     loop {
         if let Some(text) = text.as_deref() {
-            sink.rewrite(&spinner_line(elapsed, text, ink));
+            sink.rewrite(&phase_line(elapsed, text));
         }
         if let Some(ack) = ack.take() {
             let _ = ack.send(());
@@ -1175,7 +1247,7 @@ struct Locked<S> {
 }
 
 impl<S: Sink> Sink for Locked<S> {
-    fn rewrite(&mut self, line: &str) {
+    fn rewrite(&mut self, line: &PhaseLine) {
         lock(&self.sink).rewrite(line);
     }
 
@@ -1183,7 +1255,7 @@ impl<S: Sink> Sink for Locked<S> {
         lock(&self.sink).clear();
     }
 
-    fn settle(&mut self, line: &str) {
+    fn settle(&mut self, line: &PhaseLine) {
         lock(&self.sink).settle(line);
     }
 }
@@ -1209,16 +1281,14 @@ struct Ticker {
 impl Ticker {
     /// Start the animation over the run's sink. Standard library only: a thread, a channel, the
     /// mutex and the clock, so no terminal or progress crate is added for one cell of Braille.
-    fn start<S: Sink + Send + 'static>(sink: Arc<Mutex<S>>, ink: Painter) -> Self {
+    fn start<S: Sink + Send + 'static>(sink: Arc<Mutex<S>>) -> Self {
         let (tx, rx) = mpsc::channel();
         let handle = thread::spawn(move || {
             let mut locked = Locked { sink };
-            run_ticker(&mut locked, ink, |interval| {
-                match rx.recv_timeout(interval) {
-                    Ok(message) => Wake::Message(message),
-                    Err(mpsc::RecvTimeoutError::Timeout) => Wake::Timeout,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => Wake::Closed,
-                }
+            run_ticker(&mut locked, |interval| match rx.recv_timeout(interval) {
+                Ok(message) => Wake::Message(message),
+                Err(mpsc::RecvTimeoutError::Timeout) => Wake::Timeout,
+                Err(mpsc::RecvTimeoutError::Disconnected) => Wake::Closed,
             });
         });
         Ticker {
@@ -1312,12 +1382,11 @@ struct Progress<S: Sink> {
 
 impl<S: Sink + Send + 'static> Progress<S> {
     /// The clock starts here, so the summary spans the run's work and not only its last phase.
-    /// `enabled` is whether standard error is a terminal: false starts no thread at all, and `ink` is
-    /// the run's one painter, so the frame is coloured by the same decision as the report and carries
-    /// no gate of its own.
-    fn new(sink: S, enabled: bool, ink: Painter) -> Self {
+    /// `enabled` is whether standard error is a terminal: false starts no thread at all. The sink
+    /// itself carries whatever decides how its bytes are painted.
+    fn new(sink: S, enabled: bool) -> Self {
         let sink = Arc::new(Mutex::new(sink));
-        let ticker = enabled.then(|| Ticker::start(Arc::clone(&sink), ink));
+        let ticker = enabled.then(|| Ticker::start(Arc::clone(&sink)));
         Progress {
             sink,
             ticker,
@@ -1362,8 +1431,9 @@ impl<S: Sink> Progress<S> {
             }
             None if self.inline => {
                 // A screen that draws its own frame has no clock to reset: a phase, a count and a
-                // settled line are all the one line it puts up (`docs/spec/tui.md`, TUI-13).
-                lock(&self.sink).rewrite(line);
+                // settled line are all the one line it puts up (`docs/spec/tui.md`, TUI-13). No
+                // frame is carried, because no animation thread is turning one.
+                lock(&self.sink).rewrite(&PhaseLine::named(line));
             }
             None => {}
         }
@@ -1438,7 +1508,7 @@ impl<S: Sink> Progress<S> {
             return;
         }
         self.halt();
-        let line = done_line(usable, rejected, self.started.elapsed());
+        let line = PhaseLine::settled(done_line(usable, rejected, self.started.elapsed()));
         lock(&self.sink).settle(&line);
     }
 }
@@ -2184,7 +2254,7 @@ struct TuiWork<'a> {
 }
 
 impl Sink for TuiWork<'_> {
-    fn rewrite(&mut self, line: &str) {
+    fn rewrite(&mut self, line: &PhaseLine) {
         self.work.rewrite(line);
     }
 
@@ -2192,7 +2262,7 @@ impl Sink for TuiWork<'_> {
         self.work.clear();
     }
 
-    fn settle(&mut self, line: &str) {
+    fn settle(&mut self, line: &PhaseLine) {
         self.work.settle(line);
     }
 }
@@ -2909,13 +2979,13 @@ fn run() -> Result<u8, (u8, String)> {
             Err(error) => return Err((1, format!("cannot draw the run: {error}"))),
         }
     } else {
-        Box::new(StderrSink::new())
+        Box::new(StderrSink::new(ink))
     };
     // A drawn screen gets its changes as they happen: no timer, so nothing moves while nothing
     // changes (DESIGN.md, motion rule; docs/spec/tui.md, TUI-13).
     // The animation thread runs for a drawn screen too: it is what turns the spinner while the run
     // works, and `finish` joins it so the frame stops the moment the ranking exists (TUI-13).
-    let mut progress = Progress::new(sink, args.tui || io::stderr().is_terminal(), ink);
+    let mut progress = Progress::new(sink, args.tui || io::stderr().is_terminal());
     let LoadedCandidates {
         found,
         source: list_source,
@@ -4939,7 +5009,7 @@ mod tests {
     #[test]
     fn a_progress_without_a_terminal_writes_nothing() {
         let trace = Trace::default();
-        let mut progress = Progress::new(TracingSink(trace.clone()), false, Painter::plain());
+        let mut progress = Progress::new(TracingSink(trace.clone()), false);
         progress.phase(String::from("reading the mirror list"));
         progress.probe(1, 2);
         progress.finish(1, 1);
@@ -4955,7 +5025,7 @@ mod tests {
     /// when the caller drops the progress (review of #171).
     #[test]
     fn finishing_the_progress_leaves_the_sink_with_one_owner() {
-        let mut progress = Progress::new(TracingSink(Trace::default()), true, Painter::plain());
+        let mut progress = Progress::new(TracingSink(Trace::default()), true);
         progress.phase(String::from("probing 2 mirrors… 0/2"));
         progress.probe(1, 2);
         progress.finish(1, 1);
@@ -5010,16 +5080,16 @@ mod tests {
     struct TracingSink(Trace);
 
     impl Sink for TracingSink {
-        fn rewrite(&mut self, line: &str) {
-            self.0.note(format!("show: {line}"));
+        fn rewrite(&mut self, line: &PhaseLine) {
+            self.0.note(format!("show: {}", line.text));
         }
 
         fn clear(&mut self) {
             self.0.note("clear");
         }
 
-        fn settle(&mut self, line: &str) {
-            self.0.note(format!("settle: {line}"));
+        fn settle(&mut self, line: &PhaseLine) {
+            self.0.note(format!("settle: {}", line.text));
         }
     }
 
@@ -5055,7 +5125,7 @@ mod tests {
             ]),
             trace: trace.clone(),
         };
-        let mut progress = Progress::new(TracingSink(trace.clone()), true, Painter::plain());
+        let mut progress = Progress::new(TracingSink(trace.clone()), true);
         let LoadedCandidates {
             found: cands,
             source: src,
@@ -9195,9 +9265,10 @@ mod tests {
     }
 
     impl Sink for RecordingSink {
-        fn rewrite(&mut self, line: &str) {
-            self.lines.push(line.to_string());
-            self.events.push(format!("rewrite:{line}"));
+        fn rewrite(&mut self, line: &PhaseLine) {
+            let shown = shown(line);
+            self.events.push(format!("rewrite:{shown}"));
+            self.lines.push(shown);
         }
 
         fn clear(&mut self) {
@@ -9205,9 +9276,20 @@ mod tests {
             self.events.push("clear".to_string());
         }
 
-        fn settle(&mut self, line: &str) {
-            self.settled.push(line.to_string());
-            self.events.push(format!("settle:{line}"));
+        fn settle(&mut self, line: &PhaseLine) {
+            let shown = shown(line);
+            self.events.push(format!("settle:{shown}"));
+            self.settled.push(shown);
+        }
+    }
+
+    /// One phase line as a test reads it: the frame cell when the line carries one, then the text.
+    /// No paint is in the record, because the sink that paints is the only owner of its bytes
+    /// (docs/spec/tui.md, TUI-13).
+    fn shown(line: &PhaseLine) -> String {
+        match line.frame {
+            Some(frame) => format!("{frame} {}", line.text),
+            None => line.text.clone(),
         }
     }
 
@@ -9233,21 +9315,31 @@ mod tests {
     /// leaves the tail of a longer one behind and the summary stops being transient.
     #[test]
     fn the_stderr_sink_rewrites_in_place_and_erases_what_it_leaves() {
-        let mut sink = StderrSink::with_writer(Vec::new());
-        sink.rewrite("ranking");
+        let mut sink = StderrSink::with_writer(Painter::plain(), Vec::new());
+        sink.rewrite(&PhaseLine::named("ranking"));
         sink.clear();
-        sink.settle("done — 1 usable, 0 rejected in 0.2 s");
+        sink.settle(&PhaseLine::settled(
+            "done — 1 usable, 0 rejected in 0.2 s".to_string(),
+        ));
         assert_eq!(
-            String::from_utf8(sink.err).expect("ASCII"),
+            String::from_utf8(sink.err).expect("UTF-8"),
             "\rranking\u{1b}[K\r\u{1b}[K\rdone — 1 usable, 0 rejected in 0.2 s\u{1b}[K\n"
         );
+    }
+
+    /// One phase line exactly as the real sink writes it, so the bytes a terminal would receive for
+    /// that line are asserted without a terminal anywhere (docs/spec/tui.md, TUI-13).
+    fn written(line: &PhaseLine, ink: Painter) -> String {
+        let mut sink = StderrSink::with_writer(ink, Vec::new());
+        sink.rewrite(line);
+        String::from_utf8(sink.err).expect("UTF-8")
     }
 
     /// A piped or logged stderr is silent: no line, no frame, no thread — nothing is started to draw
     /// one, so the silence is structural rather than a branch inside the loop (docs/spec/output.md).
     #[test]
     fn progress_writes_nothing_when_stderr_is_not_a_terminal() {
-        let mut progress = Progress::new(RecordingSink::default(), false, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), false);
         assert!(progress.ticker.is_none(), "no terminal, no animation");
         progress.load();
         progress.reference();
@@ -9313,7 +9405,7 @@ mod tests {
     /// summary line: nothing transient survives into the report (docs/spec/output.md).
     #[test]
     fn progress_names_each_phase_and_ends_with_the_summary() {
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         progress.load();
         progress.reference();
         progress.probe(1, 3);
@@ -9360,7 +9452,7 @@ mod tests {
     fn the_probe_count_follows_the_probes_that_finished() {
         let slow = thread::spawn(|| thread::sleep(Duration::from_millis(60)));
         let quick = thread::spawn(|| ());
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         assert_eq!(await_probes(vec![slow, quick], &mut progress).len(), 2);
         let frames = drawn(&progress);
         // The first frame is honest: nothing has finished yet, so it does not claim one.
@@ -9392,7 +9484,7 @@ mod tests {
     /// probed **so far** in the run).
     #[test]
     fn the_probe_count_continues_into_the_widening_pass() {
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         assert_eq!(
             await_probes(
                 vec![thread::spawn(|| ()), thread::spawn(|| ())],
@@ -9447,7 +9539,7 @@ mod tests {
     /// candidate set has no count to show: no `0/0` line that a viewer reads as a stuck run.
     #[test]
     fn an_empty_candidate_set_shows_no_probing_line() {
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         let none: Vec<thread::JoinHandle<()>> = Vec::new();
         assert!(await_probes(none, &mut progress).is_empty());
         assert!(drawn(&progress).is_empty(), "{:?}", drawn(&progress));
@@ -9477,22 +9569,31 @@ mod tests {
         assert_eq!(spinner_frame(Duration::from_millis(1_100)), '⠙');
     }
 
-    /// The one line a frame carries: the cell, a space, then the phase's own text, so the probing count
-    /// rides inside the same frame instead of becoming a second line (docs/spec/output.md).
+    /// The one line a frame carries: the frame for the time the phase has been active, the role that
+    /// frame is painted from, and the phase's own text, so the probing count rides inside the same
+    /// line instead of becoming a second line (docs/spec/output.md). No byte of the line is painted
+    /// or escaped here: the face that draws it decides that, so a surface that draws cells never
+    /// receives a sequence the run already spelled (docs/spec/tui.md, TUI-13).
     #[test]
     fn the_frame_line_carries_the_probing_count() {
-        assert_eq!(
-            spinner_line(
-                Duration::from_millis(200),
-                &probing_line(2, 3),
-                Painter::plain()
-            ),
-            "⠹ probing 3 mirrors… 2/3"
+        let line = phase_line(Duration::from_millis(200), &probing_line(2, 3));
+        assert_eq!(line.role, Role::Accent, "the frame is the accent role");
+        assert_eq!(line.frame, Some('⠹'), "the frame follows the time");
+        assert_eq!(line.text, "probing 3 mirrors… 2/3");
+        assert!(
+            !line.text.contains('\u{1b}'),
+            "the seam carries no escape byte: {}",
+            line.text
         );
         // One line, whatever it carries: no newline, and the frame is the first cell.
-        let line = spinner_line(Duration::ZERO, "ranking", Painter::plain());
-        assert_eq!(line, "⠋ ranking");
-        assert_eq!(line.lines().count(), 1);
+        let line = phase_line(Duration::ZERO, "ranking");
+        assert_eq!(line.frame, Some('⠋'));
+        assert_eq!(shown(&line), "⠋ ranking");
+        assert_eq!(shown(&line).lines().count(), 1);
+        // A settled line is plain text with no frame and no accent role.
+        let settled = PhaseLine::settled(String::from("done — 3 usable, 0 rejected in 1.0 s"));
+        assert_eq!(settled.role, Role::Plain);
+        assert_eq!(settled.frame, None);
     }
 
     /// The spinner's frame is the accent and the phase's words beside it are not (docs/spec/output.md):
@@ -9500,63 +9601,72 @@ mod tests {
     /// accent forms differ on the same frame.
     #[test]
     fn the_accent_paints_the_spinner_frame_and_not_the_phase_text() {
-        let eight = spinner_line(
-            Duration::ZERO,
-            "loading the mirror list",
-            Painter::new(true, Accent::EightBit),
+        let line = phase_line(Duration::ZERO, "loading the mirror list");
+        let eight = written(&line, Painter::new(true, Accent::EightBit));
+        assert_eq!(
+            eight,
+            "\r\u{1b}[38;5;166m⠋\u{1b}[0m loading the mirror list\u{1b}[K"
         );
-        assert_eq!(eight, "\u{1b}[38;5;166m⠋\u{1b}[0m loading the mirror list");
-        let (_, text) = eight.split_once(' ').expect("the frame, a space, the text");
-        assert!(
-            !text.contains('\u{1b}'),
-            "the phase text is painted: {text}"
+        // The text after the frame cell is not painted in any form: the escapes on the line are the
+        // frame's own and the erase of the line's tail.
+        let (_, tail) = eight
+            .split_once("\u{1b}[0m ")
+            .expect("the painted frame, its reset and a space");
+        let text = tail
+            .strip_suffix("\u{1b}[K")
+            .expect("the erase of the line's tail");
+        assert_eq!(
+            text, "loading the mirror list",
+            "the phase text is painted: {tail}"
         );
-        assert_eq!(strip_escapes(&eight), "⠋ loading the mirror list");
 
-        let true_color = spinner_line(
-            Duration::ZERO,
-            "loading the mirror list",
-            Painter::new(true, Accent::TrueColor),
-        );
+        let true_color = written(&line, Painter::new(true, Accent::TrueColor));
         assert_eq!(
             true_color,
-            "\u{1b}[38;2;233;84;32m⠋\u{1b}[0m loading the mirror list"
+            "\r\u{1b}[38;2;233;84;32m⠋\u{1b}[0m loading the mirror list\u{1b}[K"
         );
         assert_ne!(eight, true_color);
 
         // Colour off on the very line the animation draws: the bytes a pipe and a log see.
         assert_eq!(
-            spinner_line(Duration::ZERO, "ranking", Painter::plain()),
-            "⠋ ranking"
+            written(&line, Painter::plain()),
+            "\r⠋ loading the mirror list\u{1b}[K"
+        );
+        // A settled line has no frame, so the plain face paints nothing on it whichever ink it has.
+        let settled = PhaseLine::settled(String::from("done — 1 usable, 0 rejected in 0.2 s"));
+        assert_eq!(
+            written(&settled, Painter::new(true, Accent::TrueColor)),
+            "\rdone — 1 usable, 0 rejected in 0.2 s\u{1b}[K"
         );
     }
 
-    /// The painting reaches the real sink through the ticker: `Progress` starts with the run's one
-    /// painter, so the first frame a terminal would show is the accented one and nothing else on the
-    /// line is.
+    /// The painting reaches the real sink through the ticker: `Progress` starts one animation and the
+    /// sink paints the frame it hands over, so the first frame a terminal would show is the accented
+    /// one and nothing else on the line is.
     #[test]
     fn the_progress_line_carries_the_accent_when_colour_is_on() {
-        let mut progress = Progress::new(
-            RecordingSink::default(),
-            true,
-            Painter::new(true, Accent::EightBit),
-        );
+        let ink = Painter::new(true, Accent::EightBit);
+        let mut progress = Progress::new(StderrSink::with_writer(ink, Vec::new()), true);
         progress.load();
         progress.stop();
         let sink = lock(&progress.sink);
-        let first = sink.lines.first().expect("the loading phase drew a frame");
+        let bytes = String::from_utf8(sink.err.clone()).expect("UTF-8");
+        let first = bytes
+            .strip_prefix('\r')
+            .and_then(|rest| rest.split_once("\u{1b}[K"))
+            .map(|(frame, _)| frame.to_string())
+            .unwrap_or_else(|| panic!("the loading phase drew no frame: {bytes:?}"));
         assert_eq!(first, "\u{1b}[38;5;166m⠋\u{1b}[0m loading the mirror list");
         assert!(
-            sink.lines
-                .iter()
-                .all(|line| line.contains("loading the mirror list")),
-            "every frame carries the phase text: {:?}",
-            sink.lines
+            bytes
+                .split('\r')
+                .filter(|frame| !frame.is_empty() && *frame != "\u{1b}[K")
+                .all(|frame| frame.contains("loading the mirror list")),
+            "every frame carries the phase text: {bytes:?}"
         );
         assert!(
-            sink.settled.is_empty(),
-            "a run that stopped before ranking prints no summary: {:?}",
-            sink.settled
+            !bytes.contains("done —"),
+            "a run that stopped before ranking prints no summary: {bytes:?}"
         );
     }
 
@@ -9575,7 +9685,7 @@ mod tests {
             Wake::Message(Tick::Stop),
         ];
         let mut waits = script.into_iter();
-        run_ticker(&mut sink, Painter::plain(), move |_| {
+        run_ticker(&mut sink, move |_| {
             waits.next().expect("the script ends with Stop")
         });
         assert_eq!(
@@ -9628,7 +9738,7 @@ mod tests {
             Wake::Message(Tick::Stop),
         ];
         let mut waits = script.into_iter();
-        run_ticker(&mut sink, Painter::plain(), move |_| {
+        run_ticker(&mut sink, move |_| {
             waits.next().expect("the script ends with Stop")
         });
         assert_eq!(
@@ -9665,7 +9775,7 @@ mod tests {
             Wake::Message(Tick::Stop),
         ];
         let mut waits = script.into_iter();
-        run_ticker(&mut sink, Painter::plain(), move |_| {
+        run_ticker(&mut sink, move |_| {
             waits.next().expect("the script ends with Stop")
         });
         assert_eq!(sink.events.len(), 3, "{:?}", sink.events);
@@ -9682,7 +9792,7 @@ mod tests {
     /// of sharing it, and the animation draws again for the phase that follows.
     #[test]
     fn progress_hands_the_live_line_back_before_a_warning() {
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         progress.load();
         progress.clear();
         progress.ranked();
@@ -9710,7 +9820,7 @@ mod tests {
     /// frame can land on the summary or on the report's first line (docs/spec/output.md).
     #[test]
     fn progress_stops_its_ticker_before_the_done_line() {
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         progress.load();
         progress.ranked();
         progress.finish(4, 0);
@@ -9738,7 +9848,7 @@ mod tests {
     #[test]
     fn stopping_the_animation_joins_it() {
         let sink = Arc::new(Mutex::new(RecordingSink::default()));
-        let mut ticker = Ticker::start(Arc::clone(&sink), Painter::plain());
+        let mut ticker = Ticker::start(Arc::clone(&sink));
         ticker.text("ranking".to_string());
         ticker.hide();
         let drawn_before = lock(&sink).events.len();
@@ -9756,7 +9866,7 @@ mod tests {
     /// earlier shape, and it left the report's first line at the mercy of a frame.
     #[test]
     fn an_early_stop_joins_the_animation_before_the_report() {
-        let mut progress = Progress::new(RecordingSink::default(), true, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), true);
         progress.load();
         progress.stop();
         let stopped = lock(&progress.sink).events.clone();
@@ -9787,7 +9897,7 @@ mod tests {
     /// A piped run has no animation to stop, and stopping one is neither an error nor a line.
     #[test]
     fn stopping_a_piped_run_writes_nothing() {
-        let mut progress = Progress::new(RecordingSink::default(), false, Painter::plain());
+        let mut progress = Progress::new(RecordingSink::default(), false);
         progress.stop();
         let sink = lock(&progress.sink);
         assert!(sink.events.is_empty(), "{:?}", sink.events);

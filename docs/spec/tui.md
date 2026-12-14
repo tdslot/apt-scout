@@ -112,6 +112,11 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   that have already settled, each with a mark that matches its colour.
   The screen MUST report the same phase text the plain run writes to
   standard error, so the two faces cannot report different phases or different counts.
+  The phase line MUST reach the screen as a role plus its text, never as bytes the run has already
+  painted, so no boundary the line crosses turns the app's own escape sequence into visible text.
+  The screen MUST paint that role from its own palette, on the spinner's cell alone, with the phase
+  text beside it plain, so a reader of the frame's cells sees the accent as that cell's style and the
+  Braille frame turn while the run's animation advances (`DESIGN.md`, colour roles and motion).
   A spinner MAY turn while the run is working, driven by the run's own animation, and it MUST
   stop the moment the run stops: no other motion is allowed, so no bar travels, no decoration moves
   on its own and nothing is redrawn once the ranking exists (`DESIGN.md`, motion rule).
