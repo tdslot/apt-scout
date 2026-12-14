@@ -411,6 +411,83 @@ colour_problem() {
   return 0
 }
 
+# The banner the table opens with — the rows above its first section line, or above the dialog that
+# takes the section's place — and the glyphs the capture drew. The phase line once reached the screen
+# already painted, so the app's own colour landed in those rows as text; TEST-11 fails a capture whose
+# banner rows carry anything but the wordmark, its border and the words the frame itself writes, and
+# one whose drawn glyphs spell the app's own escape sequence, even where a later frame painted over it.
+banner_problem() {
+  local file="$dir/$1.ansi" text
+  text=$(drawn "$file" 2>/dev/null || true)
+  if grep -a -q -E -- '\\x1b\[[0-9;]+m' <<<"$text"; then
+    printf '%s' "the glyphs the capture drew spell the app's own escape sequence"
+    return 0
+  fi
+  text=$(screen "$file" 2>/dev/null || true)
+  printf '%s\n' "$text" | python3 -c '
+import sys
+
+# Every cell the banner may hold: the wordmark mask and the borders the frame draws. They are taken
+# out first, because a border can stand in the space between two of the banner words.
+ALLOWED = set("\u2588\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c")
+# The words the frame writes on those rows: they are text and not residue, and a fragment of one may
+# survive where the mask leaves a gap.
+WORDS = (
+    "APT SCOUT",
+    "NON-ROOT / READ ONLY",
+    "ROOT / CAN WRITE",
+    " HOSTS",
+)
+FRAGMENTS = set()
+for word in WORDS:
+    for i in range(len(word)):
+        for j in range(i + 1, len(word) + 1):
+            FRAGMENTS.add(word[i:j])
+# A host count is digits and marks, never letters.
+MARKS = set("0123456789/.,")
+
+
+def opens_body(row):
+    # A body row is the section line, which the focus mark and the empty bar track may stand in
+    # front of, or a dialog that opens and closes on its own row.
+    bare = "".join(c for c in row if not c.isspace() and c not in "\u2591\u25b8")
+    if bare.startswith("01/MIRRORINDEX"):
+        return True
+    stripped = row.strip()
+    return stripped.startswith("\u250c") and stripped.endswith("\u2510")
+
+
+def leftover(row):
+    token = ""
+    for cell in row:
+        if cell in ALLOWED or cell.isspace():
+            if token and token not in FRAGMENTS and not set(token) <= MARKS:
+                return token
+            token = ""
+        else:
+            token += cell
+    if token and token not in FRAGMENTS and not set(token) <= MARKS:
+        return token
+    return ""
+
+
+rows = sys.stdin.read().split("\n")
+problem = ""
+for index, row in enumerate(rows):
+    if not opens_body(row):
+        continue
+    # A capture with no body row is not the table screen (the CLI report and the write case draw
+    # no wordmark), so it has no banner rows to judge.
+    for above in rows[:index]:
+        token = leftover(above)
+        if token:
+            problem = "the banner carries %r, not a glyph it draws: %s" % (token, above.strip())
+            break
+    break
+print(problem, end="")
+'
+}
+
 {
   echo "revision: $revision"
   echo "branch: $branch"
@@ -454,6 +531,9 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
         why=$(missing root-write "Before you confirm" "Apply changes?" "y write" "@@BACKUP" \
           "files 1" "mirror.lt.example") ;;
     esac
+  fi
+  if [ -z "$why" ]; then
+    why=$(banner_problem "$name")
   fi
   if [ -z "$why" ]; then
     pass "$name ($cols x $rows, uid $run_uid, exit $cap_code, restored)"

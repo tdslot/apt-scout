@@ -20,6 +20,11 @@ OTHER_ESC = re.compile(r"\x1b[()#][A-Za-z0-9]|\x1b[=>78]")
 # would execute when a person opens the .txt.
 STRING_ESC = re.compile(r"\x1b([\]P^_X])[^\x07\x1b]*(?:\x07|\x1b\\)?")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# The alternate-screen switch: `h` enters a screen that starts blank. Leaving it does not bring
+# the screen the program was on before back either, so the two are never one picture. What a capture
+# draws on the alternate screen is the picture its keys acted on, so leaving keeps that picture: the
+# rows this reader reconstructs are the table the run drew, never the two screens merged.
+ALT_ENTER = {("?1049", "h"), ("?1047", "h"), ("?47", "h")}
 
 
 def width(ch):
@@ -45,6 +50,12 @@ def render(data, rows, cols):
                 if 0 <= row < rows:
                     for x in range(min(col, cols), cols):
                         grid[row][x] = " "
+            elif (args, cmd) in ALT_ENTER:
+                # An alternate screen starts blank, and the screen the program was on before it is
+                # not part of the picture this capture's keys acted on: the two are never merged
+                # into one screen (docs/spec/testing.md, TEST-11).
+                grid = [[" "] * cols for _ in range(rows)]
+                row = col = 0
             pos = match.end()
             continue
         skip = OTHER_ESC.match(data, pos) or STRING_ESC.match(data, pos)
@@ -74,6 +85,9 @@ SELF_TEST_INPUT = (
     "\x1b[1;1Hpicture \u009btext\x1b]0;a title\x07\x1b[38;2;1;2;3mred\x1b[0m "
     "\u009bmore\x85last\x1b[2;1Hsecond line"
 )
+# The alternate-screen switch a full-screen TUI makes around its table: what it draws before the
+# switch is the screen before it, and leaving does not bring that screen back.
+ALT_INPUT = "main screen\x1b[?1049halt screen\x1b[?1049l"
 
 
 def self_test():
@@ -92,6 +106,16 @@ def self_test():
             print("self-test: the picture lost %r" % word, file=sys.stderr)
             return 1
     print("self-test: a control code in a capture does not reach the output")
+    # The defect the reader had: a table drawn on its own screen was merged with the screen the run
+    # drew before it, so the banner of the table carried the other screen's words.
+    alt = render(ALT_INPUT, 2, 40)
+    if "main screen" in alt:
+        print("self-test: an alternate screen merged with the screen before it", file=sys.stderr)
+        return 1
+    if "alt screen" not in alt:
+        print("self-test: leaving an alternate screen lost the picture it drew", file=sys.stderr)
+        return 1
+    print("self-test: an alternate screen is its own picture")
     return 0
 
 

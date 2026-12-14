@@ -565,13 +565,18 @@ A merged slice is not a completed user inspection.
   escaping boundary therefore turns the app's own SGR into the visible text `\x1b[38;2;233;84;32m` for as long as
   the working screen is up, and `spin_of` (`src/tui.rs:727`, called at `:596` and `:657`) reads that backslash
   instead of a Braille glyph, so the spinner TUI-13 promises never animates there.
-  Found by D16d's offline launch, which is what it is for. It is not transient: the residue is on the final screen,
-  in the banner cells ratatui never re-learns, and every capture that shows the banner carries it:
-  `wide.txt` lines 2 and 4 hold the `kin` and then the `4;3`, `r`, `g` fragments, `monochrome.txt` line 2 reads
-  `ap`-`cou` · `orkin` with a block glyph where each fragment landed. What missed it is the assertion set, not the
-  fixtures: #195's checks read the frame at fixed fields and none read the banner. Closing it moves composition and
-  not the boundary: the accent the screen draws the line with has to reach it as a role, not woven into the text one
-  boundary earlier, and the check that keeps it closed reads that banner cell. [SPEC: docs/spec/tui.md]
+  Found by D16d's offline launch. The defect is on the working screen and not on the table: the pre-fix capture
+  prints the app's own SGR as visible text (`wide.ansi` before the alternate-screen switch spells
+  `\x1b[38;2;233;84;32m` and `\x1b[0m`, six of the seven `1341c06` captures do, `monochrome` not because
+  `--no-color` emits no SGR), while the bytes between `?1049h` and `?1049l` reconstruct to a banner of pure
+  wordmark art. The captures looked worse than the screen because `scripts/tui-capture-text.py` ignored `?1049h`
+  and merged the working screen into the table's rows; the reader now clears its grid on the switch. Settled design:
+  composition moves, the boundary stays. `Sink` and `Reporter` take a `PhaseLine` carrying an accent `Role` plus
+  plain text, never a painted string, so the run's `Painter` paints only in `StderrSink` and the TUI's `Live` and
+  `Working` paint the role from their own palette; `escape::control_free` then sees text only, the carried Braille
+  frame replaces `spin_of`, and `split_stage` parses plain text. The check that closes it is TEST-11's: no
+  reconstructed glyph of the capture spells the app's own SGR, which fails six of the `1341c06` captures and passes
+  all seven after the fix. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [ ] **D110 — PENDING.** `key_legend` keeps the capture keys as prose ("Enter, Enter, y, y, Enter") while
   `$cases` holds them as escapes (`\x1b[B\r\ryy\r`), and nothing compares the two, so a changed sequence
   leaves the manifest and the `--check` checklist describing a run the script no longer takes - the drift #197 fixed
@@ -590,15 +595,12 @@ A merged slice is not a completed user inspection.
   and the four-point checklist, `--smoke` runs the two non-TTY cases (`PASS --version: apt-scout 1.1.1`, `PASS --tui
   without a terminal exits 2 and names the terminal`), and the live container run printed the rewrite plan for the
   fixture sources. D16 is the visual inspection; nothing here claims visual acceptance.
-- [ ] **D16 — BLOCKED by D109.** User visually inspects the finished laptop terminal UI.
-  Blocked because the banner the frames open with is known-broken (`D109`): an inspection of a screen whose first
-  two lines carry escape residue is not an inspection of the finished UI.
+- [ ] **D16 — READY.** User visually inspects the finished laptop terminal UI.
   The run to inspect is `bash scripts/tui-demo.sh` on the laptop, and the captures in
   `/tmp/apt-scout-captures/<revision>/` beside it, each `<name>.txt` readable without a terminal.
   What is already known and is not a new defect: the AS cell and the panel's `ip:`/`as:` read `unknown` (the scene
   answers no geolocation), localization is a non-decision (`D79`), `D97` collapses the host cell at a narrow width,
-  `D98` can lose a wide character's ellipsis, `D106` leaves checked alternatives out of the plan, and `D109` shows
-  the working screen's own escape sequence as text with no spinner.
+  `D98` can lose a wide character's ellipsis, and `D106` leaves checked alternatives out of the plan.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
 - [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
