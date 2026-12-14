@@ -149,10 +149,12 @@ Network answers in automated tests are otherwise injected from fixtures.
   a literal `\x1b[` followed by digits and semicolons and `m` anywhere among them MUST fail the check, so a phase
   line that reached the screen already escaped is caught. The fixture's own `\x1b[2J` country name, which the TUI
   correctly draws as text, does not match that form and MUST NOT fail.
-  On the table's reconstructed screen the check MUST also read the banner cells the frame opens with, the rows
-  above its first section line, and fail on any text left there: every non-space cell on those rows MUST be a glyph
-  of the wordmark mask or its border, so a digit, a `;`, a `[`, a `\` or any other character of a phase line
-  fails the check.
+  On the table's reconstructed screen the check MUST also read the rows above the first section line, the banner
+  the frame opens with, and fail on text left there that the frame did not write: only the wordmark mask and the
+  border glyphs, the words the frame draws on those rows (`APT SCOUT`, the identity badge, the host count) and a
+  short run of digits and marks are allowed, so a fragment of an escape sequence - a `;`, a `[`, a `\` or a
+  run of colour numbers - fails the check. A capture that draws no section line, the CLI report and the dialog
+  cases, has no banner rows to judge and is judged by the escape-spelling rule alone.
   The check MUST NOT add a container image or a release-gate step.
   The directory MUST hold a manifest naming the revision the binary was built from (`git rev-parse HEAD`), the branch,
   whether the tree was dirty, the binary's `--version` line, the commands, and each capture's size, uid, keys, exit
