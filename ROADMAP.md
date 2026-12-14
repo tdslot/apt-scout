@@ -574,19 +574,28 @@ A merged slice is not a completed user inspection.
   Evidence: `TUI-DEMO 10 checks, 10 PASS, 0 FAIL` with the seven captures in
   `/tmp/apt-scout-captures/f5f408f-dirty`, and the check replayed over the pre-fix set names six of seven.
   `cargo test` 422 + 7, clippy 0 warnings under both cfgs, `check-docs failures 0`, `--smoke` 4 PASS.
-  Docker matrix green in two bounded runs: the read-only part 27 PASS and `--write-only` `SUITE 35 PASS, 0 FAIL,
-  0 SKIP`, 62 together, the full-script invocation hitting its 7-minute bound twice.
-  Review PASS WITH NOTES and security PASS WITH NOTES on the exact head, with four hand-break mutations shown to
-  fail the named test and restored: `escaped()` without `control_free`, `Role::Accent` painted plain, the frame
-  ignored, `phase_line` returning `Role::Plain`. Open notes: `PhaseLine.frame` is unvalidated at the screen seam
-  (only `phase_line` produces it) and `banner_problem` allows every substring of the banner words. [SPEC:
-  docs/spec/tui.md, docs/spec/testing.md]
+  Docker matrix: `--write-only` ran green, `SUITE 35 PASS, 0 FAIL, 0 SKIP`, and 27 read-only PASS were observed
+  in a log the 7-minute bound cut before its terminator, 62 together; the bound hit twice is what the split states.
+  Review first returned BLOCK on `7df5c47` (`TEST-11` claimed more than the check enforced, and no mutation
+  evidence) and cleared at PASS WITH NOTES on `0fef585`, which changed docs only; security PASS WITH NOTES on the
+  exact head. Four hand-break mutations were shown to fail the named test and restored: `escaped()` without
+  `control_free`, `Role::Accent` painted plain, the frame ignored, `phase_line` returning `Role::Plain`.
+  [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [ ] **D110 — PENDING.** `key_legend` keeps the capture keys as prose ("Enter, Enter, y, y, Enter") while
   `$cases` holds them as escapes (`\x1b[B\r\ryy\r`), and nothing compares the two, so a changed sequence
   leaves the manifest and the `--check` checklist describing a run the script no longer takes - the drift #197 fixed
   one representation deeper. Found by the review of #197, which took the sizes out of the copy but left the keys.
   Closing it renders the prose from the escapes through one token map, which changes what a reader of the manifest
   sees and so needs its own change; asserting a token count would only detect the drift. [SPEC: docs/spec/testing.md]
+- [ ] **D111 — PENDING.** `PhaseLine.frame` is unvalidated at the screen seam: `escaped()` keeps the frame as handed
+  and `live_frame` draws it straight into a cell, after `is_spinner` was removed in D109. No producer today passes
+  anything but a Braille glyph (the frame comes from `phase_line`), so it is not exploitable; closing it guards the
+  seam for the next caller rather than the ones it has. Raised as P2-1 by the security pass on #199.
+  [SPEC: docs/spec/tui.md]
+- [ ] **D112 — PENDING.** `banner_problem` allows more than `TEST-11` says: every substring of the banner words and
+  any-length run of digits pass, so a stray letter or a bare `208` would not fail it. Understated rather than
+  wrong, and fragment matching exists because the border mask can interrupt a word, so closing it needs a rule
+  that keeps real captures green. Raised as P2 by the review of #199. [SPEC: docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
