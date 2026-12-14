@@ -558,25 +558,29 @@ A merged slice is not a completed user inspection.
   the script can capture, build a second configuration, or read a capture back as the screen it drew. The rule that
   keeps every agent out of `AGENTS.md` is what puts this in a human's hands; no code depends on it and no requirement
   waits on it, because `TEST-11`'s build and captures are `scripts/tui-demo.sh`'s own. [SPEC: docs/spec/testing.md]
-- [ ] **D109 — READY.** The live screen prints its own escape sequence as text. `Sink::rewrite` and
-  `Reporter::rewrite` assign `escape::control_free(line)` (`src/tui.rs:673-676`, `:695-698`) because every line they
-  hold was composed elsewhere, while the run hands them a line it composed itself with the spinner's colour in it:
-  the accent is chosen at `main.rs:847` and the composed phase line is pinned by a test at `main.rs:9523`. The
-  escaping boundary therefore turns the app's own SGR into the visible text `\x1b[38;2;233;84;32m` for as long as
-  the working screen is up, and `spin_of` (`src/tui.rs:727`, called at `:596` and `:657`) reads that backslash
-  instead of a Braille glyph, so the spinner TUI-13 promises never animates there.
-  Found by D16d's offline launch. The defect is on the working screen and not on the table: the pre-fix capture
-  prints the app's own SGR as visible text (`wide.ansi` before the alternate-screen switch spells
-  `\x1b[38;2;233;84;32m` and `\x1b[0m`, six of the seven `1341c06` captures do, `monochrome` not because
-  `--no-color` emits no SGR), while the bytes between `?1049h` and `?1049l` reconstruct to a banner of pure
-  wordmark art. The captures looked worse than the screen because `scripts/tui-capture-text.py` ignored `?1049h`
-  and merged the working screen into the table's rows; the reader now clears its grid on the switch. Settled design:
-  composition moves, the boundary stays. `Sink` and `Reporter` take a `PhaseLine` carrying an accent `Role` plus
-  plain text, never a painted string, so the run's `Painter` paints only in `StderrSink` and the TUI's `Live` and
-  `Working` paint the role from their own palette; `escape::control_free` then sees text only, the carried Braille
-  frame replaces `spin_of`, and `split_stage` parses plain text. The check that closes it is TEST-11's: no
-  reconstructed glyph of the capture spells the app's own SGR, which fails six of the `1341c06` captures and passes
-  all seven after the fix. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [x] **D109 — DONE as [#199](https://github.com/tdslot/apt-scout/pull/199)/`2118e7a`.** The live screen printed its
+  own escape sequence as text and the spinner TUI-13 promises never turned. Composition moved and the boundary
+  stayed: `Sink` and `Reporter` take a `PhaseLine` carrying an accent `Role`, the Braille frame and plain text,
+  never a painted string, so the run's `Painter` paints only in `StderrSink` and the TUI's `Live` and `Working`
+  paint the role from their own palette; `escape::control_free` sees text only, the carried frame replaced
+  `spin_of` and `is_spinner`, and `split_stage` parses plain text. `TUI-13` gained the role-plus-text rule and
+  `TEST-11` the escape-spelling and alternate-screen rules; `SPEC.md` `TEST-11` went from `planned` to
+  `implemented`.
+  The defect was on the working screen and not on the table: the pre-fix `wide.ansi` before the alternate-screen
+  switch spelled `\x1b[38;2;233;84;32m` and `\x1b[0m` as text (six of the seven `1341c06` captures, `monochrome`
+  not because `--no-color` emits no SGR), while the bytes between `?1049h` and `?1049l` reconstructed to a banner of
+  pure wordmark art. The captures looked worse than the screen because `scripts/tui-capture-text.py` ignored
+  `?1049h` and merged the working screen into the table's rows; the reader now clears its grid on the switch.
+  Evidence: `TUI-DEMO 10 checks, 10 PASS, 0 FAIL` with the seven captures in
+  `/tmp/apt-scout-captures/f5f408f-dirty`, and the check replayed over the pre-fix set names six of seven.
+  `cargo test` 422 + 7, clippy 0 warnings under both cfgs, `check-docs failures 0`, `--smoke` 4 PASS.
+  Docker matrix green in two bounded runs: the read-only part 27 PASS and `--write-only` `SUITE 35 PASS, 0 FAIL,
+  0 SKIP`, 62 together, the full-script invocation hitting its 7-minute bound twice.
+  Review PASS WITH NOTES and security PASS WITH NOTES on the exact head, with four hand-break mutations shown to
+  fail the named test and restored: `escaped()` without `control_free`, `Role::Accent` painted plain, the frame
+  ignored, `phase_line` returning `Role::Plain`. Open notes: `PhaseLine.frame` is unvalidated at the screen seam
+  (only `phase_line` produces it) and `banner_problem` allows every substring of the banner words. [SPEC:
+  docs/spec/tui.md, docs/spec/testing.md]
 - [ ] **D110 — PENDING.** `key_legend` keeps the capture keys as prose ("Enter, Enter, y, y, Enter") while
   `$cases` holds them as escapes (`\x1b[B\r\ryy\r`), and nothing compares the two, so a changed sequence
   leaves the manifest and the `--check` checklist describing a run the script no longer takes - the drift #197 fixed
