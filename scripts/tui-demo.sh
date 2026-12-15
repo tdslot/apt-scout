@@ -411,11 +411,12 @@ colour_problem() {
   return 0
 }
 
-# The banner the table opens with — the rows above its first section line, or above the dialog that
-# takes the section's place — and the glyphs the capture drew. The phase line once reached the screen
-# already painted, so the app's own colour landed in those rows as text; TEST-11 fails a capture whose
-# banner rows carry anything but the wordmark, its border and the words the frame itself writes, and
-# one whose drawn glyphs spell the app's own escape sequence, even where a later frame painted over it.
+# The banner the table opens with — the rows above its first section line — and the glyphs the capture
+# drew. The phase line once reached the screen already painted, so the app's own colour landed in those
+# rows as text; TEST-11 fails a capture whose banner rows carry anything but the wordmark, its border
+# and the words the frame itself writes, and one whose drawn glyphs spell the app's own escape
+# sequence or a control character's backslash-hex spelling, even where a later frame painted over it.
+# Every dialog draws the table frame behind its box, so a dialog capture is judged on the same rows.
 banner_problem() {
   local file="$dir/$1.ansi" text
   text=$(drawn "$file" 2>/dev/null || true)
@@ -424,6 +425,10 @@ banner_problem() {
     return 0
   fi
   text=$(screen "$file" 2>/dev/null || true)
+  if grep -a -q -E -- '\\x[0-9a-fA-F]{2}' <<<"$text"; then
+    printf '%s' "the glyphs the capture drew spell a backslash-hex escape for a control character"
+    return 0
+  fi
   printf '%s\n' "$text" | python3 -c '
 import sys
 
@@ -493,6 +498,45 @@ print(problem, end="")
 '
 }
 
+# A dialog capture draws a centred box over the table frame: the title rides the box's top border, the
+# key row sits inside its border, and the frame is still drawn outside the box on each side. A dialog
+# that fills the frame fails (docs/spec/testing.md, TEST-11; docs/spec/tui.md, TUI-16).
+box_problem() {
+  local file="$dir/$1.ansi"
+  screen "$file" 2>/dev/null | python3 -c '
+import sys
+
+TITLES = (" Help ", " Before you confirm ", " Apply changes? ", " Quit? ", " Result ")
+rows = sys.stdin.read().split("\n")
+problem = "the dialog capture shows no dialog box"
+for index, row in enumerate(rows):
+    title = next((t for t in TITLES if t in row), None)
+    if title is None:
+        continue
+    at = row.find(title)
+    left = row.rfind("\u250c", 0, at)
+    right = row.find("\u2510", at)
+    if left < 0 or right < 0:
+        problem = "the title does not ride the top border of a box"
+    elif left < 1 or right >= len(row) - 1:
+        problem = "the dialog box fills the frame: no frame cell is left outside it"
+    else:
+        bottom = next(
+            (below for below in range(index + 1, len(rows))
+             if rows[below][left:left + 1] == "\u2514" and rows[below][right:right + 1] == "\u2518"),
+            None,
+        )
+        if bottom is None:
+            problem = "the box has no bottom border"
+        elif not rows[bottom - 1][left + 1:right].strip():
+            problem = "the box carries no key row inside its border"
+        else:
+            problem = ""
+    break
+print(problem, end="")
+'
+}
+
 {
   echo "revision: $revision"
   echo "branch: $branch"
@@ -520,10 +564,10 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
     case $name in
       wide)
         why=$(missing wide "mirror.lt.example" "Recommended" "02 / INSPECTOR" \
-          "✓ Signature verified" "Launchpad / noble-updates" "DEMO / READ ONLY" \
-          "LAUNCHPAD / 10 HOSTS" "PRIMARY  https://" "日本" "mirror-with-a-long") ;;
+          "Signature      ✓ verified" "Launchpad / noble-updates" "DEMO / READ ONLY" \
+          "LAUNCHPAD / 10 HOSTS" "PRIMARY  https://" "日本" "mirror-with-a-lo") ;;
       medium)
-        why=$(missing medium "rejected" "reason" "check") ;;
+        why=$(missing medium "rejected" "Reason" "not checkable") ;;
       compact)
         why=$(missing compact "MB/s" "BEHIND" "VERIFIED") ;;
       undersized)
@@ -533,10 +577,12 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
         [ -n "$why" ] || why=$(colour_problem monochrome) ;;
       nonroot-confirm)
         why=$(missing nonroot-confirm "Before you confirm" "Apply changes?" "y print sudo line" \
-          "sudo apt-scout --any" "@@EXIT 3") ;;
+          "sudo apt-scout --any" "@@EXIT 3")
+        [ -n "$why" ] || why=$(box_problem nonroot-confirm) ;;
       root-write)
         why=$(missing root-write "Before you confirm" "Apply changes?" "y write" "@@BACKUP" \
-          "files 1" "mirror.lt.example") ;;
+          "files 1" "mirror.lt.example")
+        [ -n "$why" ] || why=$(box_problem root-write) ;;
     esac
   fi
   if [ -z "$why" ]; then

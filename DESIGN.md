@@ -21,8 +21,8 @@ A change to a colour role, a glyph, or a motion rule is a change to this file in
 
 ### Colour: ten tokens, each with one job
 
-The TUI draws from ten tokens, and each token carries three values: the exact Afterglow colour, the
-256-colour cube value, and the sixteen-colour fallback it degrades to.
+The TUI draws from ten tokens, and each token carries three values: the exact colour, the 256-colour
+cube value, and the sixteen-colour fallback it degrades to.
 The terminal says which one it can show (`COLORTERM`, then `TERM`); a terminal that reports no colour
 gets no style at all (`docs/spec/tui.md`, TUI-12).
 
@@ -31,15 +31,18 @@ gets no style at all (`docs/spec/tui.md`, TUI-12).
 | `Canvas` | `#070E14` | 232 | `Black` | the ground everything sits on |
 | `Rule` | `#244050` | 238 | `DarkGray` | a single-cell divider |
 | `Body` | `#DFEDF2` | 255 | `White` | values, hostnames |
-| `Secondary` | `#93AEBD` | 109 | `Gray` | units, context, an unchecked box |
-| `Orange` | `#FF8548` | 209 | `Red` | APT, section numbers, the focused section |
-| `Mint` | `#54FFBF` | 86 | `Green` | SCOUT, checked, verified, the recommendation, the key bar |
-| `Ice` | `#61DAFA` | 81 | `Cyan` | data bars, the active pocket, a dialog frame, a read-only badge |
-| `CursorFill` | `#123B38` | 23 | `Blue` | the fill behind the cursor row |
+| `Secondary` | `#93AEBD` | 109 | `Gray` | labels, units, context, an unchecked box, `unknown` and `—` |
+| `Orange` | `#E95420` | 166 | `Red` | the accent: phase line, focus mark, section numbers, table headers, key bar |
+| `Mint` | `#54FFBF` | 86 | `Green` | the recommended row and the verified signature only |
+| `Purple` | `#C88AF0` | 177 | `Magenta` | SCOUT, data bars, active pocket, dialog box, read-only badge, primary URL |
+| `CursorFill` | `#77216F` | 89 | `Blue` | the fill behind the cursor row |
 | `Caution` | `#FFD070` | 222 | `Yellow` | unverified, lag, a root context, a can-write badge |
 | `Error` | `#FF727E` | 210 | `LightRed` | a rejection, a removal, a failure |
 
-A token is never chosen by taste and never reused for a second meaning.
+A token is never chosen by taste and never reused for a second meaning: `Mint` marks the recommended row
+and the verified signature and nothing else, `Orange` is the one accent, and `Purple` is the secondary
+structure.
+A checked box is the words `[x]` in `Body`, never in `Mint`: checked is not recommended.
 When two tokens could apply, the row says the fact in a word and the colour repeats it: colour is the
 second channel, never the first (`docs/spec/tui.md`, TUI-12).
 
@@ -52,9 +55,14 @@ second channel, never the first (`docs/spec/tui.md`, TUI-12).
 | `—` | never measured | a table cell whose measurement never happened, the footer's `— FILE` |
 | `▸` | the section the keys act on | the two cells before the focused section's title |
 | `…` | the text was cut, or facts were not drawn | the end of a clipped fact, or the panel's last line |
-| `✓` | the fact on this line was checked and holds | the signature line, when the probe verified that `InRelease` |
+| `␛` | a control character the run replaced | a header field, table cell or panel value from escaped foreign text |
+| `✓` | the fact on this line was checked and holds | the signature value, when the probe verified that `InRelease` |
 
-A `✓` stands on one line only: the signature line, and only when the probe's signature verification
+A control character in text the run did not author is escaped at the boundary, and the TUI draws its
+escaped spelling as `␛` in place, so the fixture country reads `Lit␛[2Jhuania` and no control byte
+reaches the terminal; the plain report keeps its `\x1b` spelling (`docs/spec/output.md`, OUT-12).
+
+A `✓` stands on one row only: the `Signature` row, and only when the probe's signature verification
 accepted that `InRelease`. It says that fact was checked, never that the mirror is recommended or fresh.
 No `✗` accompanies an unverified signature: the words `unverified (<reason>)` and the caution role
 carry it, and a tick that is sometimes wrong is worse than the word alone.
@@ -64,7 +72,7 @@ The mark is a second channel, not the first.
 
 ### The wordmark and the frame
 
-The screen opens with a five-row wordmark: `APT` in orange, one gap, `SCOUT` in mint.
+The screen opens with a five-row wordmark: `APT` in `Orange`, one gap, `SCOUT` in `Purple`.
 Each letter is a five-row by five-column mask from a fixed table, and every row of every letter is exactly five
 cells, so no row can shift; a letter the table does not carry is five spaces, never a box.
 
@@ -86,8 +94,8 @@ Beside the wordmark the frame carries two identity lines: `<DISTRO> / MIRROR SCO
 `<release> // <codename> // <arch> // <country>`.
 The clipped line ends in `…` and keeps one clear cell before the badge column.
 At the right edge the badge sits above `<list source> / <N> HOSTS`, and `<N>` is the rows the table holds.
-The badge is a one-cell band: `Ice` fill when the run may not write, `Caution` fill when it may, plain text
-on a terminal that reports no colour.
+The badge is a one-cell band: `Purple` fill when the run may not write, `Caution` fill when it may, plain
+text on a terminal that reports no colour.
 Its first word is `DEMO` only in the offline fixture build (`apt_scout_offline_demo`), else `ROOT` or
 `NON-ROOT`, and its second word is `CAN WRITE` only when the uid may write, else `READ ONLY`.
 A fact the run could not learn prints `unknown` in the quiet role, never a guessed one: a release without
@@ -95,17 +103,39 @@ A fact the run could not learn prints `unknown` in the quiet role, never a guess
 The table never loses rows to the branding.
 
 Below a hundred and twenty columns the inspector sits under the table; from a hundred and twenty up it is a
-forty-seven-cell column on the right, so the two never compete for the same cells.
+forty-nine-cell column on the right, so the two never compete for the same cells.
 The table picks its column set from its own width, never from the screen's: beside that column a
-hundred-column terminal leaves seventy-three for the table, and the bars return at a hundred.
+hundred-column terminal leaves seventy-one for the table, and the bars return at a hundred.
 The table's `Recommended` badge column has an empty header cell: the badge word is its own label.
-The inspector's title is `02 / INSPECTOR`, styled like `01 / MIRROR INDEX`, and the pocket row sits under
-the identity facts with the active pocket bracketed and in `Ice`; `←`/`→` switch the pocket.
-The inspector draws its URL, country and IP, AS number and name, then a `Rule` divider, the pocket row,
-the pocket's `Date`, `Behind`, `InRelease` subject and signature, then a second `Rule` divider, the
-recommendation line and the source-and-suite line (`docs/spec/tui.md`, TUI-1 and TUI-3).
+The inspector's title is `02 / INSPECTOR`, styled like `01 / MIRROR INDEX`.
+Its inner width is a fourteen-cell label column, one space, and a value column: labels in `Secondary`,
+values in `Body`, except the verified signature value and the Recommendation value in `Mint`.
+The rows run `URL`, `Country`, `IP`, `AS`, then a `Rule` divider, the pocket row, `Date`, `Behind`,
+`Signature`, then a second `Rule` divider, `Recommendation` (recommended row only) and `Source`.
+A rejected row replaces those rows with `Host`, `Status`, `Reason` and `Selection`.
+The pocket row is `[ -updates ]   -security` with the active pocket bracketed and in `Purple`; `←`/`→`
+switch the pocket.
+When the inspector sits under the table the pocket row folds into the title as
+`02 / INSPECTOR  [ -updates ]   -security` and both dividers are dropped, so at 80x24 the panel draws all
+nine fact rows and no `… N more`.
+At 80x24 the frame spends its 24 rows: 1 badge row, 1 rule, 1 section line, 1 table top border, 1 table
+header, 4 mirror rows (the fourth blank when fewer are ranked), 1 table bottom border, 1 inspector top
+border carrying the pocket row, 9 inspector fact rows, 1 inspector bottom border, 1 rule, 1 summary line
+and 1 key bar: 24 rows.
+A fact the run could not learn prints `unknown` in `Secondary`, and a measurement the run never took
+prints `—` in `Secondary`.
+When the frame is shorter still, the panel cuts at a line boundary and says `… N more` while the table
+keeps its three rows (`docs/spec/tui.md`, TUI-1 and TUI-3).
 When the frame is narrower than a hundred columns, the key bar drops `Tab focus` and `←→ pocket` so the
 remaining keys fit an eighty-column bar whole.
+
+Every dialog is a centred box over the table frame, not a screen of its own: its border and title are
+`Purple`, its content wraps inside the box, and its key footer sits inside the border in `Secondary`.
+The box is centred horizontally and vertically and takes at most eighty cells and at most the frame
+width minus two cells.
+The frame behind it is drawn once more with `Modifier::DIM` over its existing token styles; the dim adds
+no token and no colour, the ground stays `Canvas`, and a terminal with no colour gets no dim
+(`docs/spec/tui.md`, TUI-16).
 
 ### Hierarchy: what the eye hits first
 

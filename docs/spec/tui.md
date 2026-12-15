@@ -11,6 +11,10 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   as `… N more`.
   A fact too long for its line MUST be ellipsized in place, and a line that is not drawn at all MUST be
   counted: the two marks never replace one another.
+  At 80x24 the panel MUST draw every fact it has with no `… N more`, and the table MUST show at least
+  four ranked rows.
+  When the inspector sits under the table, the pocket row MUST fold into the panel title and the panel
+  dividers MUST be omitted, so the compact panel and the table fit together.
   The main screen's key bar MUST name its keys in this order: `↑↓ move`, `Space check`, `Tab focus`,
   `←→ pocket`, `Enter plan`, `r probe`, `? help`, `q/Esc quit`.
   When the frame is narrower than a hundred columns it MUST drop `Tab focus` and `←→ pocket`, so the
@@ -25,22 +29,40 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   number and name, the pocket row, the pocket's `Date` and `Behind` lag, the `InRelease` subject and
   signature, the recommendation on the recommended row, and the mirror list source with the suite.
   TUI-1's `… N more` rule decides how many of these lines a panel without room draws.
-  The title MUST read `02 / INSPECTOR`, and the pockets MUST sit on their own row under the identity
-  facts as `[ -updates ]   -security`, with the active pocket bracketed and in `Ice`.
-  The country and IP share a line as `<country> / <ip>`, and the AS number and name share the next as
-  `AS<number> / <name>`; an unknown number or name reads `unknown`.
-  The `Date` line carries the pocket's `InRelease` date, and the `Behind` line its lag in minutes as
-  `Behind <N>m`, followed by ` / ranking input` in the `-updates` pocket only.
-  The `InRelease` line names the pocket's subject as `InRelease (-updates)` or `InRelease (-security)`.
-  A verified signature MUST read `✓ Signature verified`, any other signature MUST read
-  `Signature unverified (<reason>)`, and the `-security` pocket MUST read
-  `Signature not measured for -security`, with no tick.
-  A pocket with no `InRelease` MUST read `no InRelease` on its `Date` line and draw no `Behind` line.
-  A fact the run could not learn MUST read `unknown`; a measurement the run never took reads `—`.
-  The recommendation line MUST read `Recommended / freshest, fastest in tie` on the row that carries
-  the `Recommended` badge and MUST be absent on every other row.
-  The last line MUST name the mirror list source and the suite as `<list source> / <codename>-<pocket>`.
-  A rejected row shows its rejection reason in place of these facts.
+  The panel MUST draw one fact per row in two columns: a label column of fourteen cells followed by one
+  space, labels in the `Secondary` role and values in the `Body` role.
+  The labels MUST be exactly `URL`, `Country`, `IP`, `AS`, `Date`, `Behind`, `Signature`,
+  `Recommendation` and `Source`.
+  The `Recommendation` value and the verified `Signature` value MUST be in the `Mint` role.
+  The title MUST read `02 / INSPECTOR`.
+  When the inspector sits under the table the title MUST carry the pocket row as
+  `02 / INSPECTOR  [ -updates ]   -security`; otherwise the pocket row MUST sit on its own row under the
+  identity facts with the active pocket bracketed and in the `Purple` role.
+  The pocket row names the `InRelease` subject: the active pocket is the `InRelease` that the `Date`,
+  `Behind` and `Signature` rows describe.
+  A `Rule` divider MUST separate `URL`, `Country`, `IP` and `AS` from the pocket row and the pocket
+  facts, and a second `Rule` divider MUST separate them from `Recommendation` and `Source`; both
+  dividers MUST be omitted when the pocket row is in the title.
+  The `URL` value is the mirror's URL.
+  The `Country` value is the country or `unknown`.
+  The `IP` value is the resolved address or `unknown`.
+  The `AS` value is `AS<number> / <name>`, `AS<number> / unknown` when the name is unknown, or `unknown`
+  when the number is unknown.
+  The `Date` value is the pocket's `InRelease` date or `no InRelease`, and a pocket with no `InRelease`
+  MUST draw no `Behind` row.
+  The `Behind` value is the lag in minutes as `<N>m`, followed by ` / ranking input` in the `-updates`
+  pocket only.
+  The `Signature` value MUST be `✓ verified` when the probe verified that `InRelease`, MUST be
+  `unverified (<reason>)` for any other measured signature, and MUST be `not measured for -security`
+  in the `-security` pocket with no tick.
+  The `Recommendation` value MUST be `freshest, fastest in tie` on the row that carries the
+  `Recommended` badge, and the row MUST be absent on every other row.
+  The `Source` value MUST be `<list source> / <codename>-<pocket>`.
+  A fact the run could not learn MUST read `unknown` in the `Secondary` role; a measurement the run
+  never took MUST read `—` in the `Secondary` role.
+  A rejected row shows the labels `Host`, `Status`, `Reason` and `Selection` in place of these facts,
+  with the values `<host>`, `rejected (<kind>)`, its reason, and
+  `not checkable: the probe refused this mirror`.
   The table calls the time to first byte `latency`, one word for one value.
 - `TUI-4` The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge.
   Rejected mirrors MUST be shown dimmed, with the reason, and MUST NOT be checkable.
@@ -127,8 +149,9 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
 - `TUI-12` The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the
   only signal: every tinted row also carries the same fact in a word in the same frame, so a
   terminal without colour loses nothing.
-  The tokens are `Canvas`, `Rule`, `Body`, `Secondary`, `Orange`, `Mint`, `Ice`, `CursorFill`,
+  The tokens are `Canvas`, `Rule`, `Body`, `Secondary`, `Orange`, `Mint`, `Purple`, `CursorFill`,
   `Caution` and `Error`, each with one meaning and never a second (`DESIGN.md` records the table).
+  `Mint` MUST mark only the recommended row and the verified signature; `Orange` MUST be the one accent.
   Each token MUST carry an exact colour, a 256-colour value and a sixteen-colour fallback, chosen
   from what the terminal reports, and a terminal with no colour MUST be given no style at all.
   `--no-color` or an empty-or-set `NO_COLOR` MUST select that last path and MUST NOT move a cell;
@@ -149,12 +172,13 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   Nothing on this screen may claim a write: the ranking
   and the confirmation come after it.
 - `TUI-14` A view too small to show the whole plan MUST NOT be able to confirm it.
-  The dialog shows the plan's own lines — the files, the old and the new URI, the backup path — and a
-  plan line wider than the dialog wraps onto the next row rather than being cut, so the ellipsis that
+  The dialog box shows the plan's own lines — the files, the old and the new URI, the backup path — and
+  a plan line wider than the box wraps onto the next row rather than being cut, so the ellipsis that
   marks a clipped fact never marks a decision screen.
-  The confirmation opens only when the terminal can draw every plan line, wrapped, together with the
-  dialog's own frame and key footer; below that the TUI MUST stay on the table, MUST NOT open the
-  dialog, and MUST say why in one line: `the plan needs N rows and the terminal has M`.
+  The confirmation opens only when the frame can draw the whole box: its top and bottom border, every
+  plan line wrapped to the box's inner width, and its key row; below that the TUI MUST stay on the
+  table, MUST NOT open the dialog, and MUST say why in one line: `the plan needs N rows and the terminal
+  has M`.
   While the plan does not fit, no key bar MAY name `y`.
   A resize MUST re-lay-out what is on screen from the state already held and MUST change nothing else:
   the cursor, the pocket, the checked set and the plan stay what they were.
@@ -176,3 +200,15 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   The primary and the alternatives MUST then be recomputed as the selection rule above states.
   While a re-probe runs the screen MUST report the work as the progress screen reports the first probe,
   with the same phase text and the same counts for the same work.
+- `TUI-16` (planned) Every dialog MUST draw as a centred box over the frame, with a border, a title, its content
+  and its key footer inside the box.
+  The box MUST be centred horizontally and vertically in the frame, at most eighty cells wide and at
+  most the frame width minus two cells.
+  The frame behind the box MUST be the table frame drawn with a dim style over its existing token
+  styles, so the dim adds no token and no colour and the ground stays `Canvas`.
+  On a terminal with no colour the dim MUST NOT be applied; the box's border, title and key footer
+  carry the dialog alone.
+  Every dialog uses this box: the confirmation, warnings, the result, help and the quit question.
+  The box's border and title MUST use the `Purple` role and its key footer the `Secondary` role.
+  A dialog whose box is taller than the frame MUST be clipped at its bottom border, except the
+  confirmation, whose fit rule TUI-14 keeps from opening at all.

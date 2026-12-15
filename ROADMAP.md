@@ -604,6 +604,16 @@ A merged slice is not a completed user inspection.
   inner height is zero (`src/tui.rs:1826-1828`), so the `… N more` count TUI-1 requires disappears with
   it, and two test doc comments still describe the old rule (`src/tui.rs:2769-2771` says the dash,
   `:4432-4434` says the 80x24 panel has room for every fact). Raised by the review of #202. [SPEC: docs/spec/tui.md]
+- [ ] **D116 — READY.** The TUI visual pass from the user's `D16` inspection.
+  The five rulings are settled in `docs/spec/tui.md`, `docs/spec/testing.md` and `DESIGN.md`: dialogs are a
+  centred bordered box over the frame, dimmed with `Modifier::DIM` over the existing tokens and no new
+  colour; `02 / INSPECTOR` has a fourteen-cell label column and a value column with one fact per row;
+  80x24 draws every fact with no `… N more`, folds the pocket into the title, drops the dividers and
+  shows four table rows; the palette takes `#E95420` orange as the accent and `#C88AF0`/`#77216F` purple
+  as the secondary, with `Mint` only on the recommended row and the verified signature; a control
+  character in foreign text stays escaped and is drawn as `␛` in the TUI. No write path changes.
+  [brief](docs/tasks/D116.md); the coder's plan is `plans/D116-plan.md`.
+  [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
@@ -642,13 +652,14 @@ A merged slice is not a completed user inspection.
   `rewritable_files`, `run_info` escaping). Review: BLOCK on `ad67ff7` (P1 `—` vs `unknown`, P1 80x24 panel
   MUST, P1 mutation proof), fixed in `1bb7e72`, PASS WITH NOTES on that head; security PASS on both heads.
   Notes filed as D114 and D115. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
+- [ ] **D106 — READY.** The TUI's checked alternatives reach the plan and the files.
   `APPLY-7` owns it: the first checked mirror in rank order is the active URI, and every other checked mirror is
   written as a commented `# alternative: <uri>` line above the changed line
   ([ADR-0006](docs/decisions/0006-what-the-writer-refuses.md)), in rank order and never in row order.
   The confirmation dialog lists the alternatives the plan carries, so the plan the user reads is the plan the
   writer receives, and `TUI-5`'s selection stops being wider than what the writer is given.
-  The human's ruling places it after the visual inspection of `D16`, so it is blocked there and not by `D16c`.
+  The human ruled on 2026-12-15 that it is implemented now, not after `D16`; it is the next task's own
+  pull request, so no spec delta for `D106` is in this docs PR.
   [brief](docs/tasks/D106.md), and what it does not do: no second write path, no non-interactive alternatives.
   [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.

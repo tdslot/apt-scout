@@ -403,7 +403,7 @@ fn host_cell(entry: &Entry) -> String {
     } else {
         ""
     };
-    format!("{}{question}{badge}", entry.host)
+    format!("{}{question}{badge}", visible(&entry.host))
 }
 
 /// One table row per mirror: accepted rows numbered from one, refused rows after them with no
@@ -482,7 +482,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) ->
             let facts = model.facts.get(index);
             let mut cells = vec![
                 Cell::from(format!("{cursor}{mark}")).style(if checked {
-                    palette.good().patch(palette.bold())
+                    palette.body().patch(palette.bold())
                 } else {
                     Style::new()
                 }),
@@ -492,7 +492,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) ->
             if bars {
                 // Only a terminal this wide can hold the Afterglow table: the country, the scheme and the
                 // AS move into the inspector before the host or the numbers give up a cell.
-                cells.push(Cell::from(entry.country.clone()));
+                cells.push(Cell::from(visible(&entry.country)));
                 cells.push(Cell::from(scheme_cell(
                     facts.map_or("", |facts| facts.url.as_str()),
                 )));
@@ -539,7 +539,7 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) ->
         let mut cells = vec![
             Cell::from("  -"),
             Cell::from("--"),
-            Cell::from(rejected.host.clone()).style(palette.bad().patch(palette.dim())),
+            Cell::from(visible(&rejected.host)).style(palette.bad().patch(palette.dim())),
         ];
         if bars {
             cells.push(Cell::from(""));
@@ -551,8 +551,8 @@ fn table_rows(model: &Model<'_>, state: &State, palette: Palette, bars: bool) ->
         if bars {
             cells.push(Cell::from(""));
         }
-        cells.push(Cell::from(rejected.kind.clone()).style(palette.bad()));
-        cells.push(Cell::from(rejected.why.clone()).style(palette.bad()));
+        cells.push(Cell::from(visible(&rejected.kind)).style(palette.bad()));
+        cells.push(Cell::from(visible(&rejected.why)).style(palette.bad()));
         out.push(Row::new(cells).style(palette.dim()));
     }
     out
@@ -836,7 +836,7 @@ fn live_frame(f: &mut Frame, view: &LiveView<'_>) {
         Span::styled(stage.to_string(), Style::new().add_modifier(Modifier::BOLD)),
     ]);
     f.render_widget(ratatui::widgets::Paragraph::new(phase), areas[1]);
-    let mut body: Vec<Line> = vec![Line::from(Span::styled(bar, palette.good()))];
+    let mut body: Vec<Line> = vec![Line::from(Span::styled(bar, palette.purple()))];
     for note in notes {
         // A neutral mark for every settled line: the line's own words say what happened, and a mark
         // guessed from prose (`contains("stale")`) would be a claim about a fact this screen does not
@@ -938,7 +938,7 @@ pub enum Token {
     Secondary,
     Orange,
     Mint,
-    Ice,
+    Purple,
     /// The fill behind the cursor row, which the table brings next.
     #[allow(dead_code)]
     CursorFill,
@@ -956,7 +956,7 @@ impl Token {
         Token::Secondary,
         Token::Orange,
         Token::Mint,
-        Token::Ice,
+        Token::Purple,
         Token::CursorFill,
         Token::Caution,
         Token::Error,
@@ -969,10 +969,10 @@ impl Token {
             Token::Rule => ((0x24, 0x40, 0x50), 238, Color::DarkGray),
             Token::Body => ((0xDF, 0xED, 0xF2), 255, Color::White),
             Token::Secondary => ((0x93, 0xAE, 0xBD), 109, Color::Gray),
-            Token::Orange => ((0xFF, 0x85, 0x48), 209, Color::Red),
+            Token::Orange => ((0xE9, 0x54, 0x20), 166, Color::Red),
             Token::Mint => ((0x54, 0xFF, 0xBF), 86, Color::Green),
-            Token::Ice => ((0x61, 0xDA, 0xFA), 81, Color::Cyan),
-            Token::CursorFill => ((0x12, 0x3B, 0x38), 23, Color::Blue),
+            Token::Purple => ((0xC8, 0x8A, 0xF0), 177, Color::Magenta),
+            Token::CursorFill => ((0x77, 0x21, 0x6F), 89, Color::Blue),
             Token::Caution => ((0xFF, 0xD0, 0x70), 222, Color::Yellow),
             Token::Error => ((0xFF, 0x72, 0x7E), 210, Color::LightRed),
         }
@@ -1056,8 +1056,8 @@ impl Palette {
         self.paint(Token::Body)
     }
 
-    fn ice(&self) -> Style {
-        self.paint(Token::Ice)
+    fn purple(&self) -> Style {
+        self.paint(Token::Purple)
     }
 
     fn quiet(&self) -> Style {
@@ -1111,7 +1111,7 @@ fn wordmark_lines(palette: Palette) -> Vec<Line<'static>> {
             let style = if in_orange {
                 palette.paint(Token::Orange)
             } else {
-                palette.paint(Token::Mint)
+                palette.paint(Token::Purple)
             };
             let cells =
                 letter(c).map_or("     ".to_string(), |rows| rows[y].replace('#', "\u{2588}"));
@@ -1144,8 +1144,18 @@ pub fn draw(
     info: &RunInfo,
     palette: Palette,
 ) {
+    if matches!(screen, Screen::Table) {
+        draw_frame(frame, model, state, info, palette);
+        return;
+    }
+    // Every dialog is a centred box over the table frame, never a screen of its own, and the frame
+    // behind it is dimmed with the modifier alone, so the dim adds no token and no colour and a
+    // terminal with no colour gets none at all (docs/spec/tui.md, TUI-16).
+    draw_frame(frame, model, state, info, palette);
+    let area = frame.area();
+    frame.buffer_mut().set_style(area, palette.dim());
     match screen {
-        Screen::Table => draw_frame(frame, model, state, info, palette),
+        Screen::Table => {}
         Screen::Help => draw_dialog(
             frame,
             " Help ",
@@ -1308,10 +1318,22 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// How many rows a dialog needs for these lines at this width: every plan line wrapped, the frame's
-/// two border rows and the one row of its key footer (docs/spec/tui.md, TUI-14).
+/// The width of a dialog box: at most eighty cells and at most the frame's width less two, so the
+/// frame stays visible on either side of it (docs/spec/tui.md, TUI-16).
+fn box_width(width: u16) -> u16 {
+    width.saturating_sub(2).min(80)
+}
+
+/// The inner width of a dialog box, where its lines wrap: the box's width less its two border cells.
+fn box_inner(width: u16) -> u16 {
+    box_width(width).saturating_sub(2)
+}
+
+/// How many rows a dialog needs for these lines at this width: every plan line wrapped to the box's
+/// inner width, the box's two border rows and the one row of its key footer (docs/spec/tui.md,
+/// TUI-14 and TUI-16).
 fn plan_rows(lines: &[String], width: u16) -> u16 {
-    let inner = usize::from(width.saturating_sub(2)).max(1);
+    let inner = usize::from(box_inner(width)).max(1);
     let body: usize = lines.iter().map(|line| wrapped(line, inner).len()).sum();
     u16::try_from(body.saturating_add(3)).unwrap_or(u16::MAX)
 }
@@ -1338,8 +1360,9 @@ fn plan_opens(lines: &[String], area: Rect, state: &mut State) -> bool {
     false
 }
 
-/// A dialog: a bordered box of already-composed lines that wraps rather than cuts them, and a footer
-/// naming the keys that work on this screen.
+/// A dialog: a centred bordered box of already-composed lines over the dimmed table frame, whose
+/// content wraps rather than cuts and whose key footer sits inside its border
+/// (docs/spec/tui.md, TUI-16).
 fn draw_dialog(
     frame: &mut Frame,
     title: &str,
@@ -1349,27 +1372,54 @@ fn draw_dialog(
     palette: Palette,
 ) {
     let area = frame.area();
-    let inner = usize::from(area.width.saturating_sub(2)).max(1);
+    let width = box_width(area.width);
+    let inner = usize::from(box_inner(area.width)).max(1);
     let mut body: Vec<Line> = Vec::new();
     for line in lines {
         // The style is the source line's, so a wrapped continuation keeps the colour of the line it
         // continues: a `+` line stays green over both rows (TUI-12).
-        let style = dialog_style(line, tone, palette);
-        for row in wrapped(line, inner) {
+        let text = visible(line);
+        let style = dialog_style(&text, tone, palette);
+        for row in wrapped(&text, inner) {
             body.push(Line::styled(row, style));
         }
     }
-    let areas = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(area);
+    let rows = u16::try_from(body.len()).unwrap_or(u16::MAX);
+    // A box taller than the frame is clipped at the frame's edge, the confirmation never reaching
+    // this point with one because its own fit rule keeps it from opening (TUI-14).
+    let height = rows.saturating_add(3).min(area.height);
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    let box_area = Rect::new(x, y, width.min(area.width), height);
+    let block = Block::bordered()
+        .border_style(palette.purple())
+        .title(Span::styled(
+            title.to_string(),
+            palette.purple().patch(palette.bold()),
+        ));
+    let inside = block.inner(box_area);
+    // The box is opaque: what it covers is cleared to the canvas, so the frame behind it stays outside
+    // its border, dimmed, and neither its glyphs nor the dim show through the decision
+    // (docs/spec/tui.md, TUI-16).
+    let buffer = frame.buffer_mut();
+    for y in box_area.top()..box_area.bottom() {
+        for x in box_area.left()..box_area.right() {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.reset();
+                cell.set_style(palette.canvas());
+            }
+        }
+    }
     frame.render_widget(
-        Paragraph::new(body).block(
-            // A dialog is the one place the ice token appears before the inspector does: it is the
-            // frame of a decision, not of a section.
-            Block::bordered().title(Span::styled(title, palette.ice().patch(palette.bold()))),
-        ),
-        areas[0],
+        Paragraph::new(body).style(palette.canvas()).block(block),
+        box_area,
     );
+    let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inside);
     frame.render_widget(
-        Paragraph::new(Span::styled(keys.to_string(), palette.quiet())),
+        Paragraph::new(Span::styled(
+            visible(keys),
+            palette.quiet().patch(palette.canvas()),
+        )),
         areas[1],
     );
 }
@@ -1382,7 +1432,7 @@ fn dialog_style(line: &str, tone: Tone, palette: Palette) -> Style {
         Tone::Warn => palette.warn(),
         Tone::Plan => {
             if line.starts_with('+') {
-                palette.good()
+                palette.body()
             } else if line.starts_with('-') {
                 palette.bad()
             } else if line.contains("nothing was written") {
@@ -1518,13 +1568,13 @@ fn badge_words(root: bool, demo: bool) -> String {
     format!("{who} / {privilege}")
 }
 
-/// The badge's one-cell band: `Ice` fill when the run may not write, `Caution` when it may, plain
+/// The badge's one-cell band: `Purple` fill when the run may not write, `Caution` when it may, plain
 /// text under `Depth::Mono` (DESIGN.md, the badge).
 fn badge_style(palette: Palette, root: bool) -> Style {
     if matches!(palette.depth, Depth::Mono) {
         return Style::new();
     }
-    let fill = if root { Token::Caution } else { Token::Ice };
+    let fill = if root { Token::Caution } else { Token::Purple };
     let background = fill.colour(palette.depth).unwrap_or(Color::Reset);
     let foreground = Token::Canvas.colour(palette.depth).unwrap_or(Color::Black);
     Style::new().bg(background).fg(foreground)
@@ -1567,7 +1617,7 @@ fn identity_lines(
         Line::from(Span::styled(
             format!(
                 "{} / {} HOSTS",
-                info.list_source.to_ascii_uppercase(),
+                visible(&info.list_source.to_ascii_uppercase()),
                 model.len()
             ),
             palette.quiet(),
@@ -1578,27 +1628,28 @@ fn identity_lines(
         .map(|line| clip_line(line, badge_width))
         .collect();
     let distro = if info.distro.is_empty() {
-        "unknown"
+        String::from("unknown")
     } else {
-        info.distro.as_str()
+        visible(&info.distro)
     };
     let release = if info.release.is_empty() {
         String::from("unknown")
     } else if info.lts {
-        format!("{} LTS", info.release)
+        format!("{} LTS", visible(&info.release))
     } else {
-        info.release.clone()
+        visible(&info.release)
     };
-    let country = info.country.as_deref().unwrap_or("unknown");
+    let country = visible(info.country.as_deref().unwrap_or("unknown"));
     let identity = vec![
         Line::from(vec![
             Span::styled(format!("{distro} / MIRROR "), palette.quiet()),
-            Span::styled("SCOUT", palette.paint(Token::Mint)),
+            Span::styled("SCOUT", palette.paint(Token::Purple)),
         ]),
         Line::from(Span::styled(
             format!(
                 "{release} // {} // {} // {country}",
-                info.codename, info.arch
+                visible(&info.codename),
+                visible(&info.arch)
             ),
             palette.quiet(),
         )),
@@ -1644,7 +1695,7 @@ fn summary_line(
     let (primary, alternatives) = primary_and_alternatives(model, state);
     let primary = primary
         .and_then(|row| model.facts.get(row))
-        .map(|facts| facts.url.clone());
+        .map(|facts| visible(&facts.url));
     let alternatives = alternatives.len();
     let files = match info.files {
         Some(count) if count > 0 => count.to_string(),
@@ -1653,7 +1704,7 @@ fn summary_line(
     match primary {
         Some(url) => Line::from(vec![
             Span::styled("PRIMARY  ", palette.quiet()),
-            Span::styled(url, palette.paint(Token::Mint)),
+            Span::styled(url, palette.paint(Token::Purple)),
             Span::styled(
                 format!("   /   {alternatives} ALT   /   {files} FILE"),
                 palette.quiet(),
@@ -1688,14 +1739,14 @@ fn caution_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
     Line::from(Span::styled(text.to_string(), palette.quiet()))
 }
 
-/// The key bar: mint on the canvas, the one inverted band on the screen, so the keys are the last thing
-/// the eye lands on and never in the way (DESIGN.md, hierarchy). It names its keys in one fixed order
-/// whatever section is focused, and under a hundred columns drops the two that would push the rest off
-/// an eighty-column bar (docs/spec/tui.md, TUI-1, TUI-6 and TUI-12).
+/// The key bar: orange on the canvas, the one inverted band on the screen, so the keys are the last
+/// thing the eye lands on and never in the way (DESIGN.md, hierarchy). It names its keys in one fixed
+/// order whatever section is focused, and under a hundred columns drops the two that would push the
+/// rest off an eighty-column bar (docs/spec/tui.md, TUI-1, TUI-6 and TUI-12).
 fn key_bar(focus: Focus, allow_enter: bool, narrow: bool, palette: Palette) -> Line<'static> {
     let style = Style::new()
-        .bg(Token::Mint.colour(Depth::Ansi16).unwrap_or(Color::Green))
-        .fg(Color::Black);
+        .bg(Token::Orange.colour(palette.depth).unwrap_or(Color::Red))
+        .fg(Token::Canvas.colour(palette.depth).unwrap_or(Color::Black));
     let style = if matches!(palette.depth, Depth::Mono) {
         Style::new()
     } else {
@@ -1746,7 +1797,11 @@ fn draw_table(
         area.width
     };
     let panel_inner = usize::from(panel_width.saturating_sub(2));
-    let lines = panel_lines(model, state, info, palette, panel_inner);
+    // Under the table the panel is compact: the pocket row folds into its title and its dividers go,
+    // so at 80x24 it draws every fact it has beside four table rows (docs/spec/tui.md, TUI-1 and
+    // TUI-3).
+    let compact = !inspector_beside;
+    let lines = panel_lines(model, state, info, palette, panel_inner, compact);
     // The panel takes the rows its facts need, and never more than leaves three rows of table: the
     // table's border, its header, three mirror rows and its bottom border are six cells. TUI-1 makes
     // "three rows of table" the floor, so a truncation at a small size is the panel's and never the
@@ -1768,8 +1823,8 @@ fn draw_table(
         Layout::vertical([Constraint::Min(3), Constraint::Length(panel_height)]).split(area)
     };
     // Below a hundred columns the bar goes before the number does (DESIGN.md, the table).
-    // The column set is what fits the *table*, not the screen: beside a 47-column inspector a
-    // 120-column terminal leaves 73 for the table, and eleven columns need a hundred (review of #180).
+    // The column set is what fits the *table*, not the screen: beside a 49-column inspector a
+    // 120-column terminal leaves 71 for the table, and eleven columns need a hundred (review of #180).
     let bars = areas[0].width >= 100;
     let widths: Vec<Constraint> = if bars {
         vec![
@@ -1809,8 +1864,11 @@ fn draw_table(
     table_state.select(state.cursor);
     frame.render_stateful_widget(table, areas[0], &mut table_state);
     frame.render_widget(
-        Paragraph::new(lines)
-            .block(Block::bordered().title(panel_title(state.focus == Focus::Detail, palette))),
+        Paragraph::new(lines).block(Block::bordered().title(panel_title(
+            state.focus == Focus::Detail,
+            if compact { Some(state.pocket) } else { None },
+            palette,
+        ))),
         areas[1],
     );
 }
@@ -1833,15 +1891,17 @@ fn counted_cut(lines: Vec<Line<'static>>, inner: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The inspector's width when it sits beside the table; under it the panel takes the screen's width.
-/// The clip and the side rect read this one number, so a fact is never cut for a box it does not sit in
-/// (review of #180).
-const INSPECTOR_WIDTH: u16 = 47;
+/// The inspector's width when it sits beside the table: a fourteen-cell label column, one space, a
+/// thirty-two-cell URL and the two border cells. Under it the panel takes the screen's width. The
+/// clip and the side rect read this one number, so a fact is never cut for a box it does not sit in
+/// (review of #180; DESIGN.md, the frame).
+const INSPECTOR_WIDTH: u16 = 49;
 
-/// The inspector's title: `02 / INSPECTOR`, styled like `01 / MIRROR INDEX`. The pocket row moved to
-/// the content lines, so the title names the section and nothing else (DESIGN.md, geometry).
-fn panel_title(focused: bool, palette: Palette) -> Line<'static> {
-    Line::from(vec![
+/// The inspector's title: `02 / INSPECTOR`, styled like `01 / MIRROR INDEX`. Under the table the
+/// pocket row folds into the title, so the panel keeps its height for facts (docs/spec/tui.md,
+/// TUI-1 and TUI-3; DESIGN.md, the frame).
+fn panel_title(focused: bool, pocket: Option<Pocket>, palette: Palette) -> Line<'static> {
+    let mut spans = vec![
         Span::styled(focus_mark(focused), palette.paint(Token::Orange)),
         Span::styled("02", palette.paint(Token::Orange)),
         Span::styled(" / ", palette.quiet()),
@@ -1849,7 +1909,132 @@ fn panel_title(focused: bool, palette: Palette) -> Line<'static> {
             "INSPECTOR".to_string(),
             palette.paint(Token::Body).patch(palette.bold()),
         ),
-    ])
+    ];
+    if let Some(pocket) = pocket {
+        spans.push(Span::styled("  ", palette.quiet()));
+        spans.extend(pocket_spans(palette, pocket));
+    }
+    Line::from(spans)
+}
+
+/// The pocket row: `[ -updates ]   -security` with the active pocket bracketed and in the secondary
+/// structure role, the other plain and quiet (DESIGN.md, the frame).
+fn pocket_spans(palette: Palette, pocket: Pocket) -> Vec<Span<'static>> {
+    let updates_active = pocket == Pocket::Updates;
+    let updates = if updates_active {
+        "[ -updates ]"
+    } else {
+        "-updates"
+    };
+    let security = if updates_active {
+        "-security"
+    } else {
+        "[ -security ]"
+    };
+    vec![
+        Span::styled(
+            updates.to_string(),
+            if updates_active {
+                palette.purple()
+            } else {
+                palette.quiet()
+            },
+        ),
+        Span::styled("   ", palette.quiet()),
+        Span::styled(
+            security.to_string(),
+            if updates_active {
+                palette.quiet()
+            } else {
+                palette.purple()
+            },
+        ),
+    ]
+}
+
+/// The width of the inspector's label column, in cells; one space follows it (docs/spec/tui.md,
+/// TUI-3).
+const INSPECTOR_LABEL: usize = 14;
+
+/// One inspector row: the label padded to the fourteen-cell column in the quiet role, one space, and
+/// the value in the role its fact earns, clipped in place at the panel's inner width
+/// (docs/spec/tui.md, TUI-3; DESIGN.md, the frame).
+fn fact_line(
+    label: &str,
+    value: String,
+    role: Style,
+    palette: Palette,
+    width: usize,
+) -> Line<'static> {
+    // A fact the run could not learn reads `unknown` and a measurement it never took reads `—`, both
+    // in the quiet role, so the words carry the fact and the colour only repeats it (TUI-3, TUI-12).
+    let role = if value == "unknown" || value == "\u{2014}" {
+        palette.quiet()
+    } else {
+        role
+    };
+    let pad = INSPECTOR_LABEL.saturating_sub(label.chars().count());
+    clip_line(
+        Line::from(vec![
+            Span::styled(label.to_string(), palette.quiet()),
+            Span::styled(" ".repeat(pad + 1), palette.quiet()),
+            Span::styled(value, role),
+        ]),
+        width,
+    )
+}
+
+/// A string as the TUI draws it: a `\xNN` spelling of a control character becomes the `␛`
+/// placeholder, because the run escaped foreign text at the boundary and the backslash-hex form is
+/// not a fact the person should read as text; a raw control character becomes the same placeholder,
+/// so nothing can carry one to the terminal (DESIGN.md, the glyph alphabet; TUI-3 and TEST-11).
+/// Printable characters, `[2J` included, are left exactly as they are.
+fn visible(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\'
+            && index + 3 < bytes.len()
+            && bytes[index + 1] == b'x'
+            && let Some(byte) = hex_byte(bytes[index + 2], bytes[index + 3])
+            && is_control(byte)
+        {
+            out.push('\u{241b}');
+            index += 4;
+            continue;
+        }
+        let Some(ch) = text[index..].chars().next() else {
+            break;
+        };
+        if ch.is_control() {
+            out.push('\u{241b}');
+        } else {
+            out.push(ch);
+        }
+        index += ch.len_utf8();
+    }
+    out
+}
+
+/// The byte two hexadecimal digits spell, or `None` when either is not one.
+fn hex_byte(high: u8, low: u8) -> Option<u8> {
+    Some(hex_digit(high)? << 4 | hex_digit(low)?)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Whether a byte is a control code `escape::control_free` escapes: `Cc`, the ASCII controls and the
+/// C1 range a terminal may still honour.
+fn is_control(byte: u8) -> bool {
+    byte <= 0x1f || (0x7f..=0x9f).contains(&byte)
 }
 
 /// Cut `text` to `width` characters, marking the cut with an ellipsis. A panel that clipped
@@ -1900,15 +2085,19 @@ fn clip_line(line: Line<'static>, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The inspector's lines, in the order docs/spec/tui.md TUI-3 states. Each line is clipped in place
-/// at the panel's inner width, so a fact too long for its line ends in an ellipsis and a line that
-/// does not fit the panel at all is counted by `counted_cut`.
+/// The inspector's lines, in the order docs/spec/tui.md TUI-3 states: one fact per row, a
+/// fourteen-cell label column and a value column. Each row is clipped in place at the panel's inner
+/// width, so a fact too long for its row ends in an ellipsis and a row that does not fit the panel at
+/// all is counted by `counted_cut`. When the inspector sits under the table (`compact`) the pocket row
+/// folds into the title and the dividers are dropped, so the panel draws every fact it has at 80x24
+/// (TUI-1, TUI-3).
 fn panel_lines(
     model: &Model<'_>,
     state: &State,
     info: &RunInfo,
     palette: Palette,
     width: usize,
+    compact: bool,
 ) -> Vec<Line<'static>> {
     let Some(row) = state.cursor else {
         return vec![Line::from(clip("no mirror to show", width))];
@@ -1918,13 +2107,34 @@ fn panel_lines(
     {
         // A refused row has no measurements, so the panel shows the reason instead of them.
         return vec![
-            Line::from(clip(&rejected.host, width)),
-            Line::from(clip(
-                &format!("status: rejected ({})", rejected.kind),
+            fact_line(
+                "Host",
+                visible(&rejected.host),
+                palette.body(),
+                palette,
                 width,
-            )),
-            Line::from(clip(&format!("reason: {}", rejected.why), width)),
-            Line::from(clip("not checkable: the probe refused this mirror", width)),
+            ),
+            fact_line(
+                "Status",
+                format!("rejected ({})", visible(&rejected.kind)),
+                palette.body(),
+                palette,
+                width,
+            ),
+            fact_line(
+                "Reason",
+                visible(&rejected.why),
+                palette.body(),
+                palette,
+                width,
+            ),
+            fact_line(
+                "Selection",
+                String::from("not checkable: the probe refused this mirror"),
+                palette.body(),
+                palette,
+                width,
+            ),
         ];
     }
     let (Some(entry), Some(facts)) = (model.entries.get(row), model.facts.get(row)) else {
@@ -1940,50 +2150,46 @@ fn panel_lines(
             palette.paint(Token::Rule),
         ))
     };
+    let updates_active = state.pocket == Pocket::Updates;
     let mut out: Vec<Line<'static>> = Vec::new();
-    out.push(Line::from(clip(&facts.url, width)));
-    out.push(Line::from(clip(
-        &format!("{} / {}", facts.place, facts.ip),
+    out.push(fact_line(
+        "URL",
+        visible(&facts.url),
+        palette.body(),
+        palette,
         width,
-    )));
+    ));
+    out.push(fact_line(
+        "Country",
+        visible(&facts.place),
+        palette.body(),
+        palette,
+        width,
+    ));
+    out.push(fact_line(
+        "IP",
+        visible(&facts.ip),
+        palette.body(),
+        palette,
+        width,
+    ));
     let as_line = if facts.as_number == "unknown" {
         String::from("unknown")
     } else {
-        format!("AS{} / {}", facts.as_number, facts.as_name)
+        format!(
+            "AS{} / {}",
+            visible(&facts.as_number),
+            visible(&facts.as_name)
+        )
     };
-    out.push(Line::from(clip(&as_line, width)));
-    out.push(divider());
-    let updates_active = state.pocket == Pocket::Updates;
-    let updates = if updates_active {
-        "[ -updates ]"
-    } else {
-        "-updates"
-    };
-    let security = if updates_active {
-        "-security"
-    } else {
-        "[ -security ]"
-    };
-    let pocket_row = Line::from(vec![
-        Span::styled(
-            updates.to_string(),
-            if updates_active {
-                palette.ice()
-            } else {
-                palette.quiet()
-            },
-        ),
-        Span::styled("   ", palette.quiet()),
-        Span::styled(
-            security.to_string(),
-            if updates_active {
-                palette.quiet()
-            } else {
-                palette.ice()
-            },
-        ),
-    ]);
-    out.push(clip_line(pocket_row, width));
+    out.push(fact_line("AS", as_line, palette.body(), palette, width));
+    if !compact {
+        out.push(divider());
+        out.push(clip_line(
+            Line::from(pocket_spans(palette, state.pocket)),
+            width,
+        ));
+    }
     let (date, behind) = match state.pocket {
         Pocket::Updates => (
             Some(facts.updates_date.clone()),
@@ -1993,59 +2199,87 @@ fn panel_lines(
     };
     match date {
         Some(date) => {
-            out.push(Line::from(clip(&format!("Date {date}"), width)));
+            out.push(fact_line(
+                "Date",
+                visible(&date),
+                palette.body(),
+                palette,
+                width,
+            ));
             if let Some(behind) = behind {
                 let ranking = if updates_active {
                     " / ranking input"
                 } else {
                     ""
                 };
-                out.push(Line::from(clip(
-                    &format!("Behind {behind}{ranking}"),
+                out.push(fact_line(
+                    "Behind",
+                    format!("{}{ranking}", visible(&behind)),
+                    palette.body(),
+                    palette,
                     width,
-                )));
+                ));
             }
         }
-        None => out.push(Line::from(clip("Date no InRelease", width))),
+        None => out.push(fact_line(
+            "Date",
+            String::from("no InRelease"),
+            palette.body(),
+            palette,
+            width,
+        )),
     }
-    out.push(Line::from(clip(
-        &format!("InRelease (-{pocket_name})"),
-        width,
-    )));
     match state.pocket {
         Pocket::Updates => {
-            let line = if facts.signature_text == "verified" {
-                Line::from(Span::styled(
-                    "\u{2713} Signature verified".to_string(),
+            if facts.signature_text == "verified" {
+                out.push(fact_line(
+                    "Signature",
+                    String::from("\u{2713} verified"),
                     palette.good(),
-                ))
+                    palette,
+                    width,
+                ));
             } else {
-                Line::from(Span::styled(
-                    format!("Signature {}", facts.signature_text),
+                out.push(fact_line(
+                    "Signature",
+                    visible(&facts.signature_text),
                     palette.warn(),
-                ))
-            };
-            out.push(clip_line(line, width));
+                    palette,
+                    width,
+                ));
+            }
         }
-        Pocket::Security => out.push(Line::from(clip(
-            "Signature not measured for -security",
+        Pocket::Security => out.push(fact_line(
+            "Signature",
+            String::from("not measured for -security"),
+            palette.body(),
+            palette,
             width,
-        ))),
+        )),
     }
-    out.push(divider());
+    if !compact {
+        out.push(divider());
+    }
     if entry.recommended {
-        out.push(clip_line(
-            Line::from(vec![
-                Span::styled("Recommended".to_string(), palette.good()),
-                Span::styled(" / freshest, fastest in tie", palette.quiet()),
-            ]),
+        out.push(fact_line(
+            "Recommendation",
+            String::from("freshest, fastest in tie"),
+            palette.good(),
+            palette,
             width,
         ));
     }
-    out.push(Line::from(clip(
-        &format!("{} / {}-{pocket_name}", info.list_source, info.codename),
+    out.push(fact_line(
+        "Source",
+        format!(
+            "{} / {}-{pocket_name}",
+            visible(&info.list_source),
+            visible(&info.codename)
+        ),
+        palette.body(),
+        palette,
         width,
-    )));
+    ));
     out
 }
 
@@ -2517,12 +2751,13 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
 #[cfg(test)]
 mod tests {
     use super::{
-        Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, RunInfo,
-        Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, badge_words, clip,
-        confirm_keys, counted_cut, drain_queued, draw, draw_dialog, escaped, install_reprobe,
-        key_bar_text, lag_cell, letter, live_frame, plan_fits, plan_rows, primary_and_alternatives,
-        progress_bar, route, speed_bar, split_stage, wordmark_lines, wrapped,
+        Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, INSPECTOR_WIDTH,
+        LiveView, Model, NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed,
+        Route, RunInfo, Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of,
+        badge_words, clip, confirm_keys, counted_cut, drain_queued, draw, draw_dialog, escaped,
+        fact_line, install_reprobe, key_bar_text, lag_cell, letter, live_frame, plan_fits,
+        plan_rows, primary_and_alternatives, progress_bar, route, speed_bar, split_stage, visible,
+        wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
     use crate::PhaseLine;
@@ -2658,6 +2893,76 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    /// The corners of the dialog box whose top border carries `title`: the index of that border row
+    /// and the columns of its two corners (docs/spec/tui.md, TUI-16).
+    fn dialog_box(text: &str, title: &str) -> (usize, usize, usize) {
+        let lines: Vec<Vec<char>> = text.lines().map(|line| line.chars().collect()).collect();
+        let lines_text: Vec<String> = lines.iter().map(|line| line.iter().collect()).collect();
+        // The title names the box's own border row, not the table frame's border behind it.
+        let top = lines_text
+            .iter()
+            .position(|line| line.contains(title))
+            .expect("the dialog has a top border");
+        let title_chars: Vec<char> = title.chars().collect();
+        let at = lines[top]
+            .windows(title_chars.len())
+            .position(|window| window == title_chars.as_slice())
+            .expect("the title is on the top border");
+        let left = lines[top][..at]
+            .iter()
+            .rposition(|cell| *cell == '\u{250c}')
+            .expect("the dialog has a top-left corner");
+        let right = at
+            + lines[top][at..]
+                .iter()
+                .position(|cell| *cell == '\u{2510}')
+                .expect("the dialog has a top-right corner");
+        (top, left, right)
+    }
+
+    /// The rows inside the dialog box a frame drew, found by the title on its top border: the box is
+    /// the block between its own corners, so the table frame behind it is not read as content
+    /// (docs/spec/tui.md, TUI-16).
+    fn dialog_rows(text: &str, title: &str) -> Vec<String> {
+        let (top, left, right) = dialog_box(text, title);
+        let lines: Vec<Vec<char>> = text.lines().map(|line| line.chars().collect()).collect();
+        let mut rows = Vec::new();
+        for line in &lines[top + 1..] {
+            if line.get(left) == Some(&'\u{2514}') {
+                break;
+            }
+            let row: String = line[left + 1..right].iter().collect();
+            rows.push(row.trim_end().to_string());
+        }
+        rows
+    }
+
+    /// One inspector row as the panel draws it: the label in a fourteen-cell column, one space, then
+    /// the value (docs/spec/tui.md, TUI-3).
+    fn fact_row(label: &str, value: &str) -> String {
+        format!("{label:<14} {value}")
+    }
+
+    /// A model with four ranked mirrors and one refused, for the rule that the table keeps four
+    /// rows at 80x24 (docs/spec/tui.md, TUI-1).
+    fn four_entries() -> (Vec<Entry>, Vec<DetailFacts>, Vec<RejectedRow>) {
+        let (mut entries, facts, rejected) = fixture();
+        for index in 3..=4 {
+            let host = format!("extra{index}.example");
+            entries.push(Entry {
+                url: format!("http://{host}/ubuntu/"),
+                host,
+                country: String::from("NO"),
+                latency_ms: 40 + index * 10,
+                throughput_bps: 5_000_000,
+                lag_secs: 3600,
+                verified: true,
+                recommended: false,
+            });
+        }
+        (entries, facts, rejected)
     }
 
     /// A model over the three fixtures, with a fresh state: cursor on the first row and the
@@ -2848,8 +3153,9 @@ mod tests {
         );
     }
 
-    /// An unknown AS number reads `unknown` on its own line, and a row that is not recommended draws
-    /// no recommendation line; the suite line names the source and the pocket (TUI-3).
+    /// An unknown AS number reads `unknown` on its own row in the quiet role, and a row that is not
+    /// recommended draws no recommendation row; the source row names the source and the pocket
+    /// (TUI-3).
     #[test]
     fn an_unknown_as_reads_unknown_and_a_non_recommended_row_has_no_recommendation() {
         let (entries, facts, rejected) = fixture();
@@ -2866,15 +3172,18 @@ mod tests {
             text.lines().any(|line| {
                 line.trim_start_matches('\u{2502}')
                     .trim_end_matches(['\u{2502}', ' '])
-                    == "unknown"
+                    == fact_row("AS", "unknown")
             }),
-            "the unknown AS line is missing: {text}"
+            "the unknown AS row is missing: {text}"
         );
         assert!(
             !text.contains("freshest, fastest in tie"),
             "a non-recommended row drew the recommendation: {text}"
         );
-        assert!(text.contains("Launchpad / noble-updates"), "{text}");
+        assert!(
+            text.contains(&fact_row("Source", "Launchpad / noble-updates")),
+            "{text}"
+        );
     }
 
     #[test]
@@ -2895,8 +3204,96 @@ mod tests {
     #[test]
     fn clip_marks_what_it_cut() {
         assert_eq!(clip("abcdef", 6), "abcdef");
-        assert_eq!(clip("abcdef", 3), "ab…");
+        assert_eq!(clip("abcdef", 3), "ab\u{2026}");
         assert_eq!(clip("abcdef", 0), "");
+    }
+
+    /// A control character in foreign text is escaped at the boundary and drawn as `␛` in the TUI: no
+    /// backslash-hex spelling and no raw control byte reaches the screen, and a printable `[2J`
+    /// survives as it stands (docs/spec/tui.md, TUI-3; docs/spec/testing.md, TEST-11).
+    #[test]
+    fn a_control_character_is_drawn_as_the_placeholder() {
+        let escaped = crate::escape::control_free("Lit\u{1b}[2Jhuania");
+        assert_eq!(escaped, "Lit\\x1b[2Jhuania");
+        let drawn = visible(&escaped);
+        assert_eq!(drawn, "Lit\u{241b}[2Jhuania");
+        assert!(
+            !drawn.chars().any(char::is_control),
+            "a control byte survived"
+        );
+        assert!(
+            !drawn.contains("\\x"),
+            "the backslash-hex spelling survived"
+        );
+        // A raw control character is replaced as well, so nothing hands one to the terminal.
+        let raw = visible("Lit\u{1b}[2Jhuania");
+        assert_eq!(raw, "Lit\u{241b}[2Jhuania");
+        assert!(
+            !raw.chars().any(char::is_control),
+            "a raw control byte survived"
+        );
+        // Text with nothing escaped is unchanged, a literal `[2J` and a printable `\x41` included.
+        assert_eq!(visible("[2J"), "[2J");
+        assert_eq!(visible("Lithuania"), "Lithuania");
+        assert_eq!(visible("\\x41"), "\\x41");
+    }
+
+    /// A fact the run could not learn reads `unknown` and a measurement it never took reads `—`, both
+    /// in the quiet role, while an ordinary value is `Body`; the label column is fourteen cells and
+    /// one space (docs/spec/tui.md, TUI-3 and TUI-12).
+    #[test]
+    fn an_unknown_value_is_drawn_in_the_quiet_role() {
+        let palette = Palette::new(Depth::True);
+        let unknown = fact_line("AS", String::from("unknown"), palette.body(), palette, 60);
+        assert_eq!(unknown.spans[0].content, "AS");
+        assert_eq!(unknown.spans[1].content, " ".repeat(13));
+        assert_eq!(unknown.spans[0].style.fg, palette.quiet().fg);
+        assert_eq!(unknown.spans[2].style.fg, palette.quiet().fg);
+        let never = fact_line(
+            "Behind",
+            String::from("\u{2014}"),
+            palette.body(),
+            palette,
+            60,
+        );
+        assert_eq!(never.spans[2].style.fg, palette.quiet().fg);
+        let known = fact_line(
+            "AS",
+            String::from("AS12929 / Telia"),
+            palette.body(),
+            palette,
+            60,
+        );
+        assert_eq!(known.spans[2].style.fg, palette.body().fg);
+    }
+
+    /// A refused row replaces the panel's facts with `Host`, `Status`, `Reason` and `Selection`, each
+    /// a fourteen-cell label and a value, in that order (docs/spec/tui.md, TUI-3).
+    #[test]
+    fn a_refused_row_names_its_own_four_rows() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 2);
+        let text = render_at(&model, &state, 100, 44);
+        let order = [
+            fact_row("Host", "gone.example"),
+            fact_row("Status", "rejected (404)"),
+            fact_row("Reason", "HTTP 404 not found"),
+            fact_row("Selection", "not checkable: the probe refused this mirror"),
+        ];
+        let mut at = 0;
+        for needle in order {
+            let found = text[at..]
+                .find(needle.as_str())
+                .unwrap_or_else(|| panic!("{needle} missing after {at}: {text}"));
+            at += found + needle.len();
+        }
     }
 
     #[test]
@@ -2909,26 +3306,30 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        // Taller than the minimum, so the panel is not truncating: this asserts the facts, not the
-        // eight-row promise, which the truncation test covers.
-        let text = render_at(&model, &state, 100, 44);
+        // Wide enough that the inspector sits beside the table, where every fact row and both `Rule`
+        // dividers are drawn; the compact form under the table is the title test's subject.
+        let text = render_at(&model, &state, 160, 50);
         assert!(text.contains("02 / INSPECTOR"), "{text}");
+        let rule = "\u{2500}".repeat(usize::from(INSPECTOR_WIDTH - 2));
         let order = [
-            "http://mirror.example/ubuntu/",
-            "Lithuania / 192.0.2.7",
-            "AS12929 / Telia",
-            "[ -updates ]   -security",
-            "Date 2026-11-12 08:29 UTC",
-            "Behind 5m / ranking input",
-            "InRelease (-updates)",
-            "\u{2713} Signature verified",
-            "Recommended / freshest, fastest in tie",
-            "Launchpad / noble-updates",
+            String::from("02 / INSPECTOR"),
+            fact_row("URL", "http://mirror.example/ubuntu/"),
+            fact_row("Country", "Lithuania"),
+            fact_row("IP", "192.0.2.7"),
+            fact_row("AS", "AS12929 / Telia"),
+            rule.clone(),
+            String::from("[ -updates ]   -security"),
+            fact_row("Date", "2026-11-12 08:29 UTC"),
+            fact_row("Behind", "5m / ranking input"),
+            fact_row("Signature", "\u{2713} verified"),
+            rule,
+            fact_row("Recommendation", "freshest, fastest in tie"),
+            fact_row("Source", "Launchpad / noble-updates"),
         ];
         let mut at = 0;
-        for needle in order {
+        for needle in &order {
             let found = text[at..]
-                .find(needle)
+                .find(needle.as_str())
                 .unwrap_or_else(|| panic!("{needle} missing after {at}: {text}"));
             at += found + needle.len();
         }
@@ -2961,9 +3362,10 @@ mod tests {
         let mut state = State::new(&model);
         state.move_by(&model, 1);
         let text = render(&model, &state);
-        assert!(text.contains("Germany / 198.51.100.9"), "{text}");
+        assert!(text.contains(&fact_row("Country", "Germany")), "{text}");
+        assert!(text.contains(&fact_row("IP", "198.51.100.9")), "{text}");
         assert!(
-            text.contains("Signature unverified (no signature)"),
+            text.contains(&fact_row("Signature", "unverified (no signature)")),
             "{text}"
         );
         assert!(!text.contains("freshest, fastest in tie"), "{text}");
@@ -3005,8 +3407,14 @@ mod tests {
         let text = render(&model, &state);
         assert!(text.contains("gone.example"), "{text}");
         assert!(text.contains("404"), "{text}");
-        assert!(text.contains("status: rejected (404)"), "{text}");
-        assert!(text.contains("reason: HTTP 404 not found"), "{text}");
+        assert!(
+            text.contains(&fact_row("Status", "rejected (404)")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&fact_row("Reason", "HTTP 404 not found")),
+            "{text}"
+        );
         assert!(text.contains("not checkable"), "{text}");
         // Rank numbers belong to the ranked rows: the refused row has none.
         assert!(!text.contains(" 3 "), "a refused row was numbered: {text}");
@@ -3836,6 +4244,100 @@ mod tests {
         panic!("no row contains {needle:?}");
     }
 
+    /// The buffer a frame drew, for the tests that read cells rather than text.
+    fn buffer_of(
+        width: u16,
+        height: u16,
+        screen: &Screen,
+        model: &Model<'_>,
+        state: &State,
+        palette: Palette,
+    ) -> ratatui::buffer::Buffer {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| draw(frame, model, state, screen, &info(), palette))
+            .expect("draw");
+        terminal.backend().buffer().clone()
+    }
+
+    /// `Mint` marks the recommended row and the verified signature and nothing else: a checked box is
+    /// `Body`, a checked mirror that is not recommended is not mint, and the key bar paints none
+    /// (docs/spec/tui.md, TUI-12; DESIGN.md, the colour table).
+    #[test]
+    fn mint_marks_only_the_recommended_row_and_the_verified_signature() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        // A second, non-recommended mirror boxed too: checked is not recommended.
+        if let Some(id) = model.id_of(1) {
+            state.checked.insert(id);
+        }
+        let palette = Palette::new(Depth::True);
+        let buffer = buffer_of(80, 24, &Screen::Table, &model, &state, palette);
+        let mint = Token::Mint.colour(Depth::True).expect("mint");
+        let mut minted: Vec<String> = Vec::new();
+        for y in 0..buffer.area.height {
+            let painted = (0..buffer.area.width).any(|x| buffer[(x, y)].fg == mint);
+            if painted {
+                let row: String = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect();
+                minted.push(row);
+            }
+        }
+        assert!(
+            minted.iter().all(|row| {
+                row.contains("mirror.example")
+                    || row.contains("\u{2713} verified")
+                    || row.contains(fact_row("Recommendation", "freshest, fastest in tie").as_str())
+            }),
+            "Mint leaked past the recommended row and the verified signature: {minted:?}"
+        );
+        assert!(
+            minted.iter().any(|row| row.contains("mirror.example")),
+            "the recommended row is not mint: {minted:?}"
+        );
+        assert!(
+            minted.iter().any(|row| row.contains("\u{2713} verified")),
+            "the verified signature is not mint: {minted:?}"
+        );
+        assert!(
+            minted
+                .iter()
+                .any(|row| row.contains(&fact_row("Recommendation", "freshest, fastest in tie"))),
+            "the recommendation value is not mint: {minted:?}"
+        );
+        // The ticked box on the non-recommended row is `Body` bold, and the key bar is the one
+        // inverted band in `Orange` on `Canvas`.
+        let slow = (0..buffer.area.height)
+            .find(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, *y)].symbol())
+                    .collect::<String>()
+                    .contains("slow.example")
+            })
+            .expect("the second row is on the screen");
+        let ticked = (0..buffer.area.width)
+            .find(|x| buffer[(*x, slow)].symbol() == "x")
+            .expect("the second row carries a ticked box");
+        assert_eq!(
+            buffer[(ticked, slow)].fg,
+            Token::Body.colour(Depth::True).expect("body"),
+            "a checked box is Body, never Mint"
+        );
+        let bar = buffer.area.height - 1;
+        assert!(
+            !(0..buffer.area.width).any(|x| buffer[(x, bar)].fg == mint),
+            "the key bar carries Mint"
+        );
+    }
+
     /// Green is the recommended row's own tint, not the checked mark's: the cell this reads is the
     /// host's, and the mark sits in column 1 (review of #170, P1-1).
     #[test]
@@ -4304,6 +4806,23 @@ mod tests {
             let text = render_at(&model, &state, 120, 40);
             assert!(text.contains(expected), "root={root}: {text}");
         }
+        // The read-only badge is `Purple` on `Canvas` and the can-write one `Caution` on `Canvas`, the
+        // two tokens DESIGN.md's colour table gives them.
+        let palette = Palette::new(Depth::True);
+        let read_only = super::badge_style(palette, false);
+        assert_eq!(
+            read_only.bg,
+            Some(Token::Purple.colour(Depth::True).expect("purple"))
+        );
+        assert_eq!(
+            read_only.fg,
+            Some(Token::Canvas.colour(Depth::True).expect("canvas"))
+        );
+        let can_write = super::badge_style(palette, true);
+        assert_eq!(
+            can_write.bg,
+            Some(Token::Caution.colour(Depth::True).expect("caution"))
+        );
     }
 
     /// A terminal too short for the wordmark keeps the mirrors: the branding collapses to one identity
@@ -4442,54 +4961,90 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        // At 80x24 the panel has ten inner rows for twelve facts: it draws the first nine, then
-        // counts the rest, and the table keeps its three rows (docs/spec/tui.md, TUI-1).
+        // At 80x24 the panel draws every fact it has: the pocket row folded into its title and the
+        // dividers dropped leave room for all nine rows and four table rows (docs/spec/tui.md,
+        // TUI-1 and TUI-3).
         let text = render_at(&model, &state, 80, 24);
-        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            !text.contains("\u{2026} more"),
+            "the panel counted a fact away at 80x24: {text}"
+        );
+        for fact in [
+            fact_row("URL", "http://mirror.example/ubuntu/"),
+            fact_row("Country", "Lithuania"),
+            fact_row("IP", "192.0.2.7"),
+            fact_row("AS", "AS12929 / Telia"),
+            fact_row("Date", "2026-11-12 08:29 UTC"),
+            fact_row("Behind", "5m / ranking input"),
+            fact_row("Signature", "\u{2713} verified"),
+            fact_row("Recommendation", "freshest, fastest in tie"),
+            fact_row("Source", "Launchpad / noble-updates"),
+        ] {
+            assert!(text.contains(&fact), "{fact} is not on the screen: {text}");
+        }
+        // Shorter than 80x24 the panel cuts at a line boundary and counts what it kept back: six
+        // rows above the six the table keeps leave three facts and the mark.
+        let short = render_at(&model, &state, 80, 18);
+        let lines: Vec<&str> = short.lines().collect();
         let close = lines
             .iter()
-            .rposition(|line| line.starts_with('└'))
+            .rposition(|line| line.starts_with('\u{2514}'))
             .expect("the panel has a bottom border");
         let last = lines[close - 1];
         assert!(
-            last.starts_with("│\u{2026} 3 more"),
+            last.starts_with("\u{2502}\u{2026} 6 more"),
             "the panel did not count what it kept back: {last}"
         );
-        for fact in [
-            "http://mirror.example/ubuntu/",
-            "Lithuania / 192.0.2.7",
-            "AS12929 / Telia",
-            "[ -updates ]   -security",
-            "Date 2026-11-12 08:29 UTC",
-            "Behind 5m / ranking input",
-            "InRelease (-updates)",
-            "\u{2713} Signature verified",
-        ] {
-            assert!(text.contains(fact), "{fact} is not on the screen: {text}");
-        }
         // With the room, every mandated fact is drawn, in the order TUI-3 states.
         let roomy = render_at(&model, &state, 120, 30);
         let order = [
-            "http://mirror.example/ubuntu/",
-            "Lithuania / 192.0.2.7",
-            "AS12929 / Telia",
-            "[ -updates ]   -security",
-            "Date 2026-11-12 08:29 UTC",
-            "Behind 5m / ranking input",
-            "InRelease (-updates)",
-            "\u{2713} Signature verified",
-            "Recommended / freshest, fastest in tie",
-            "Launchpad / noble-updates",
+            fact_row("URL", "http://mirror.example/ubuntu/"),
+            fact_row("Country", "Lithuania"),
+            fact_row("IP", "192.0.2.7"),
+            fact_row("AS", "AS12929 / Telia"),
+            String::from("[ -updates ]   -security"),
+            fact_row("Date", "2026-11-12 08:29 UTC"),
+            fact_row("Behind", "5m / ranking input"),
+            fact_row("Signature", "\u{2713} verified"),
+            fact_row("Recommendation", "freshest, fastest in tie"),
+            fact_row("Source", "Launchpad / noble-updates"),
         ];
         let mut at = 0;
-        for fact in order {
+        for fact in &order {
             let found = roomy
                 .lines()
                 .skip(at)
-                .position(|line| line.contains(fact))
+                .position(|line| line.contains(fact.as_str()))
                 .unwrap_or_else(|| panic!("{fact} is missing or out of order: {roomy}"));
             at += found + 1;
         }
+    }
+
+    /// At 80x24 the table keeps four ranked rows while the panel draws every fact it has; nothing is
+    /// cut down to `… N more` (docs/spec/tui.md, TUI-1).
+    #[test]
+    fn the_table_keeps_four_ranked_rows_at_80x24() {
+        let (entries, facts, rejected) = four_entries();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 80, 24);
+        for row in [
+            "mirror.example",
+            "slow.example ?",
+            "extra3.example",
+            "extra4.example",
+        ] {
+            assert!(text.contains(row), "{row} fell out of the table: {text}");
+        }
+        assert!(
+            !text.contains("\u{2026} more"),
+            "the table or the panel counted a row away: {text}"
+        );
     }
 
     /// The panel is given the rows its facts need, and the table keeps every row it had: at 80x24 that
@@ -4523,29 +5078,48 @@ mod tests {
             root: false,
         };
         let mut state = State::new(&model);
+        // Under the table the pocket row folds into the title, so the panel keeps its height for
+        // facts (TUI-1, TUI-3).
         let updates = render_at(&model, &state, 92, 26);
         let title = updates
             .lines()
             .find(|line| line.contains("INSPECTOR"))
             .expect("the panel has a title");
-        assert!(title.contains("02 / INSPECTOR"), "{title}");
         assert!(
-            updates
-                .lines()
-                .any(|line| line.starts_with('│') && line.contains("[ -updates ]   -security")),
-            "the pocket row is not a content line: {updates}"
+            title.contains("02 / INSPECTOR  [ -updates ]   -security"),
+            "{title}"
         );
         state.pocket = Pocket::Security;
         let security = render_at(&model, &state, 92, 26);
+        let title = security
+            .lines()
+            .find(|line| line.contains("INSPECTOR"))
+            .expect("the panel has a title");
         assert!(
-            security
-                .lines()
-                .any(|line| line.starts_with('│') && line.contains("-updates   [ -security ]")),
-            "the pocket row does not follow the pocket: {security}"
+            title.contains("02 / INSPECTOR  -updates   [ -security ]"),
+            "the title does not follow the pocket: {title}"
+        );
+        // Beside the table the title names only the section and the pocket row keeps its own row
+        // between the two `Rule` dividers.
+        state.pocket = Pocket::Updates;
+        let wide = render_at(&model, &state, 160, 50);
+        let title = wide
+            .lines()
+            .find(|line| line.contains("INSPECTOR"))
+            .expect("the panel has a title");
+        assert!(title.contains("02 / INSPECTOR"), "{title}");
+        assert!(
+            !title.contains("-updates"),
+            "the pocket row did not leave the title beside the table: {title}"
+        );
+        assert!(
+            wide.lines()
+                .any(|line| line.contains("\u{2502}[ -updates ]   -security")),
+            "the pocket row is not a content line beside the table: {wide}"
         );
     }
 
-    /// The signature line is scoped to the pocket above it: the panel holds the `-updates` proof that
+    /// The signature row is scoped to the pocket above it: the panel holds the `-updates` proof that
     /// decided the ranking, and the `-security` pocket must not borrow it (security pass on #180).
     /// It also names the subject rather than repeating the `-security` value above it (review of #180).
     #[test]
@@ -4559,11 +5133,14 @@ mod tests {
         };
         let mut state = State::new(&model);
         let updates = render_at(&model, &state, 100, 44);
-        assert!(updates.contains("\u{2713} Signature verified"), "{updates}");
+        assert!(
+            updates.contains(&fact_row("Signature", "\u{2713} verified")),
+            "{updates}"
+        );
         state.pocket = Pocket::Security;
         let security = render_at(&model, &state, 100, 44);
         assert!(
-            security.contains("Signature not measured for -security"),
+            security.contains(&fact_row("Signature", "not measured for -security")),
             "{security}"
         );
         assert!(
@@ -4582,7 +5159,7 @@ mod tests {
         let mut state = State::new(&model);
         let text = render_at(&model, &state, 100, 44);
         assert!(
-            text.contains("Signature unverified (invalid signature)"),
+            text.contains(&fact_row("Signature", "unverified (invalid signature)")),
             "{text}"
         );
         assert!(
@@ -4590,17 +5167,20 @@ mod tests {
             "a non-verified value got a tick: {text}"
         );
 
-        // ... and the `-security` pocket's absence line is `Date no InRelease` with no `Behind`.
+        // ... and the `-security` pocket's absence reads `no InRelease` on its `Date` row, with no
+        // `Behind` row at all.
         state.pocket = Pocket::Security;
         let text = render_at(&model, &state, 100, 44);
-        assert!(text.contains("Date no InRelease"), "{text}");
-        assert!(text.contains("InRelease (-security)"), "{text}");
+        assert!(text.contains(&fact_row("Date", "no InRelease")), "{text}");
         assert!(
             !text.contains("Behind"),
             "a pocket with no InRelease carried a lag: {text}"
         );
         assert!(!text.contains("ranking input"), "{text}");
-        assert!(text.contains("Launchpad / noble-security"), "{text}");
+        assert!(
+            text.contains(&fact_row("Source", "Launchpad / noble-security")),
+            "{text}"
+        );
     }
     /// The pocket is what the inspector shows, and the arrows switch it without touching the selection:
     /// `-updates` decides the ranking and `-security` is reported beside it (TUI-3).
@@ -4778,8 +5358,12 @@ mod tests {
         }
         // Its own footer, not the table's: every dialog names the keys that work on it (TUI-9).
         assert!(text.contains("Esc/? close"), "{text}");
+        let footer = dialog_rows(&text, " Help ")
+            .pop()
+            .expect("the help has a key footer");
+        assert!(footer.contains("Esc/? close"), "{footer}");
         assert!(
-            !text.contains("q/Esc quit"),
+            !footer.contains("q/Esc quit"),
             "the help shows the table's footer: {text}"
         );
 
@@ -4815,6 +5399,157 @@ mod tests {
             ) {
                 Route::Stay(Screen::Table) => {}
                 _ => panic!("{key:?} must close the help"),
+            }
+        }
+    }
+
+    /// Every dialog draws as a centred box over the table frame: the box is at most eighty cells and
+    /// at most the frame's width less two, the frame stays visible outside it on each side, the key
+    /// row sits inside its border, and the confirmation, warnings, result, help and quit all use the
+    /// same box (docs/spec/tui.md, TUI-16).
+    #[test]
+    fn every_dialog_draws_a_centred_box() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let plan = vec![String::from(
+            "  sources.list  http://a.example  ->  https://b.example",
+        )];
+        let screens = [
+            (" Help ", Screen::Help),
+            (
+                " Before you confirm ",
+                Screen::Warnings {
+                    lines: plan.clone(),
+                    warnings: vec![String::from("the mirror is near the lag limit")],
+                },
+            ),
+            (
+                " Apply changes? ",
+                Screen::Confirm {
+                    lines: plan.clone(),
+                },
+            ),
+            (
+                " Quit? ",
+                Screen::Quit {
+                    lines: vec![String::from(
+                        "the selection changed; nothing has been written",
+                    )],
+                },
+            ),
+            (
+                " Result ",
+                Screen::Result {
+                    lines: vec![String::from("nothing was written")],
+                    exit: 1,
+                    landed: false,
+                },
+            ),
+        ];
+        let (width, height) = (120usize, 40usize);
+        for (title, screen) in screens {
+            let text = frame_text(width as u16, height as u16, &screen, &model, &state);
+            let (top, left, right) = dialog_box(&text, title);
+            let box_width = right - left + 1;
+            assert!(
+                box_width <= 80 && width - box_width >= 2,
+                "{title}: the box is {box_width} cells wide in a {width}-cell frame: {text}"
+            );
+            let before = left;
+            let after = width - 1 - right;
+            assert!(
+                before >= 1 && after >= 1 && before.abs_diff(after) <= 1,
+                "{title}: the box is not centred: {before} cells before, {after} after: {text}"
+            );
+            // The frame behind the box is drawn: the row the box's top border rides carries the
+            // table's own border outside the box on each side.
+            let cells: Vec<char> = text
+                .lines()
+                .nth(top)
+                .expect("the title row is on the screen")
+                .chars()
+                .collect();
+            assert!(
+                cells[..left].iter().any(|cell| *cell != ' '),
+                "{title}: nothing of the frame is left of the box: {text}"
+            );
+            assert!(
+                cells[right + 1..].iter().any(|cell| *cell != ' '),
+                "{title}: nothing of the frame is right of the box: {text}"
+            );
+            let rows = dialog_rows(&text, title);
+            let box_height = rows.len() + 3;
+            let below = height - (top + box_height);
+            assert!(
+                top.abs_diff(below) <= 1,
+                "{title}: the box is not centred vertically: {top} rows above, {below} below: {text}"
+            );
+            // The key footer is the last row inside the border, never the frame's key bar.
+            let footer = rows.last().expect("the box has a key row");
+            assert!(
+                !footer.is_empty(),
+                "{title}: the box has no key row: {text}"
+            );
+        }
+    }
+
+    /// The frame behind a dialog is the table frame drawn again with `Modifier::DIM`: the dim adds no
+    /// token and no colour, it leaves the box's own cells at full strength, and a terminal with no
+    /// colour gets no dim at all (docs/spec/tui.md, TUI-16 and TUI-12).
+    #[test]
+    fn the_frame_behind_a_dialog_is_dimmed_and_a_monochrome_one_is_not() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let screen = Screen::Help;
+        let palette = Palette::new(Depth::True);
+        let text = frame_text(120, 40, &screen, &model, &state);
+        let (top, left, _) = dialog_box(&text, " Help ");
+        let buffer = buffer_of(120, 40, &screen, &model, &state, palette);
+        // The wordmark above the box is the frame's own orange, dimmed.
+        let wordmark = &buffer[(1, 0)];
+        assert_eq!(
+            wordmark.fg,
+            Token::Orange.colour(Depth::True).expect("orange")
+        );
+        assert!(
+            wordmark.modifier.contains(ratatui::style::Modifier::DIM),
+            "the frame behind the box is not dimmed: {wordmark:?}"
+        );
+        // The box's border and its content are not dimmed.
+        let corner = &buffer[(left as u16, top as u16)];
+        assert_eq!(
+            corner.fg,
+            Token::Purple.colour(Depth::True).expect("purple")
+        );
+        assert!(
+            !corner.modifier.contains(ratatui::style::Modifier::DIM),
+            "the box itself is dimmed: {corner:?}"
+        );
+        let footer = &buffer[(left as u16 + 2, top as u16 + 1)];
+        assert!(
+            !footer.modifier.contains(ratatui::style::Modifier::DIM),
+            "the box's content is dimmed: {footer:?}"
+        );
+        // No colour depth, no dim: `--no-color` gives every cell the terminal default style.
+        let off = buffer_of(120, 40, &screen, &model, &state, Palette::off());
+        for y in 0..off.area.height {
+            for x in 0..off.area.width {
+                assert!(
+                    !off[(x, y)].modifier.contains(ratatui::style::Modifier::DIM),
+                    "a monochrome screen dimmed a cell at ({x}, {y})"
+                );
             }
         }
     }
@@ -5556,8 +6291,8 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        let total = super::panel_lines(&model, &state, &info(), Palette::off(), 78).len();
-        // Eighteen rows leave the panel seven rows above the six the table keeps: it can show four
+        let total = super::panel_lines(&model, &state, &info(), Palette::off(), 78, true).len();
+        // Eighteen rows leave the panel six rows above the six the table keeps: it can show three
         // facts and has to say what it left out.
         let text = render_at(&model, &state, 80, 18);
         let lines: Vec<&str> = text.lines().collect();
@@ -5635,18 +6370,12 @@ mod tests {
             lines: lines.clone(),
         };
         let text = frame_text(80, 20, &screen, &model, &state);
+        let rows = dialog_rows(&text, " Apply changes? ");
+        let body = rows.concat();
         assert!(
-            !text.contains('\u{2026}'),
+            !body.contains('\u{2026}'),
             "a decision screen cut a plan line: {text}"
         );
-        let body: String = text
-            .lines()
-            .filter(|line| line.starts_with('\u{2502}') || line.starts_with('\u{250c}'))
-            .map(|line| {
-                line.trim_start_matches(['\u{2502}', '\u{250c}'])
-                    .trim_end_matches(['\u{2502}', ' '])
-            })
-            .collect();
         assert!(
             body.contains(&url),
             "the wrapped plan line does not read whole: {text}"
