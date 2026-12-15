@@ -998,6 +998,13 @@ pub fn rewrite_source(
 ) -> Result<RewritePlan, String> {
     crate::mirrors::validate_url(selected_uri)
         .map_err(|e| format!("selected mirror URI is invalid: {e}"))?;
+    if alternatives.len() > crate::plan::MAX_ALTERNATIVES {
+        return Err(format!(
+            "too many alternative mirrors: {} (at most {})",
+            alternatives.len(),
+            crate::plan::MAX_ALTERNATIVES
+        ));
+    }
     for uri in alternatives {
         crate::mirrors::validate_url(uri)
             .map_err(|e| format!("alternative mirror URI is invalid: {e}"))?;

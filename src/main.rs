@@ -2868,15 +2868,16 @@ fn plan_changes(
                             plan::Authority::Mirror {
                                 uri, alternatives, ..
                             } => {
-                                out.push(added_line(uri, ink));
                                 // The comments the write puts above this changed line, in the order
-                                // the plan carries them (docs/spec/apply.md, APPLY-7).
+                                // the plan carries them, so the printed plan reads like the file
+                                // (docs/spec/apply.md, APPLY-7).
                                 for alternative in alternatives {
                                     out.push(added_line(
                                         &format!("# alternative: {alternative}"),
                                         ink,
                                     ));
                                 }
+                                out.push(added_line(uri, ink));
                             }
                             // A restore plan carries bytes and no mirror URI: `run_restore` prints
                             // its own block, and a restore never reaches this diff.
@@ -8386,7 +8387,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("the dialog shows no alternative: {dialog:?}")),
         );
         assert!(
-            added_at < alternative_at,
+            alternative_at < added_at,
             "the alternative prints above the mirror it accompanies: {dialog:?}"
         );
         let written = String::from_utf8_lossy(&two.writes()[0].new_bytes).into_owned();

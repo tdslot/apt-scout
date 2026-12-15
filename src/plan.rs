@@ -15,6 +15,9 @@ use crate::verify::VerifiedDate;
 const MAX_NAME_BYTES: usize = 64;
 const MAX_WRITES: usize = 32;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
+/// The most alternatives one plan may carry: the same bound the write list has, so a selection
+/// cannot grow the comment block without limit.
+pub const MAX_ALTERNATIVES: usize = 32;
 /// The one file a plan may create: a stock install has no source for the security suite.
 const SECURITY_SOURCES: &str = "system-security.sources";
 
@@ -270,6 +273,22 @@ impl Plan {
                     return Err(PlanError::DuplicateAlternative(alt.clone()));
                 }
             }
+            if alternatives.len() > MAX_ALTERNATIVES {
+                return Err(PlanError::AlternativeCount(alternatives.len()));
+            }
+            // The dialog prints what the plan carries and the writer writes what it carries, so
+            // each alternative MUST have its comment line in the bytes, or the two would disagree.
+            for alt in alternatives {
+                let line = format!("# alternative: {alt}");
+                let written = self.writes.iter().any(|w| {
+                    String::from_utf8_lossy(&w.new_bytes)
+                        .lines()
+                        .any(|l| l == line)
+                });
+                if !written {
+                    return Err(PlanError::AlternativeUnwritten(alt.clone()));
+                }
+            }
         }
         Ok(())
     }
@@ -307,6 +326,8 @@ pub enum PlanError {
     AlternativeUri(String),
     DuplicateAlternative(String),
     PrimaryAsAlternative(String),
+    AlternativeCount(usize),
+    AlternativeUnwritten(String),
 }
 
 impl fmt::Display for PlanError {
@@ -344,6 +365,18 @@ impl fmt::Display for PlanError {
             PlanError::SelectedUri(u) => write!(f, "uri rule: {u:?} is not http(s)"),
             PlanError::AlternativeUri(u) => {
                 write!(f, "alternative rule: {u:?} is not an http(s) URI")
+            }
+            PlanError::AlternativeCount(n) => {
+                write!(
+                    f,
+                    "alternative rule: at most {MAX_ALTERNATIVES} alternatives, not {n}"
+                )
+            }
+            PlanError::AlternativeUnwritten(u) => {
+                write!(
+                    f,
+                    "alternative rule: {u:?} is carried but no written file has its comment"
+                )
             }
             PlanError::DuplicateAlternative(u) => {
                 write!(f, "alternative rule: {u:?} appears twice")
@@ -583,10 +616,21 @@ mod tests {
     /// of the three arms makes the corresponding assertion below see `Ok(())` instead of the error.
     #[test]
     fn validate_checks_the_alternatives_the_plan_carries() {
-        let mirror = |alternatives: Vec<String>| Plan {
-            authority: Authority::Mirror { uri: "https://m.example/ubuntu".to_string(), proof: proof(), alternatives },
-            platform: Some(Platform::Ubuntu),
-            writes: vec![w(LIST, Effect::Replace, old())],
+        let mirror = |alternatives: Vec<String>| {
+            // The bytes carry the comment lines, because `validate` binds the list to them.
+            let mut bytes = String::new();
+            for alt in &alternatives {
+                bytes.push_str(&format!("# alternative: {alt}\n"));
+            }
+            bytes.push_str("new\n");
+            let mut write = w(LIST, Effect::Replace, old());
+            write.digest = sha256(bytes.as_bytes());
+            write.new_bytes = bytes.into_bytes();
+            Plan {
+                authority: Authority::Mirror { uri: "https://m.example/ubuntu".to_string(), proof: proof(), alternatives },
+                platform: Some(Platform::Ubuntu),
+                writes: vec![write],
+            }
         };
         let ok = mirror(vec!["https://a.example/ubuntu".to_string(), "http://b.example/ubuntu".to_string()]);
         assert_eq!(ok.validate(), Ok(()));
@@ -603,6 +647,25 @@ mod tests {
         assert_eq!(mirror(vec![mine.clone()]).validate(), Err(PlanError::PrimaryAsAlternative(mine)));
         let twice = "https://a.example/ubuntu".to_string();
         assert_eq!(mirror(vec![twice.clone(), twice.clone()]).validate(), Err(PlanError::DuplicateAlternative(twice)));
+        // A list of alternatives whose comment lines are not in the bytes would print one thing and
+        // write another, and a list past the bound is refused.
+        let unbacked = Plan {
+            authority: Authority::Mirror {
+                uri: "https://m.example/ubuntu".to_string(),
+                proof: proof(),
+                alternatives: vec!["https://a.example/ubuntu".to_string()],
+            },
+            platform: Some(Platform::Ubuntu),
+            writes: vec![w(LIST, Effect::Replace, old())],
+        };
+        assert_eq!(
+            unbacked.validate(),
+            Err(PlanError::AlternativeUnwritten("https://a.example/ubuntu".to_string()))
+        );
+        let many: Vec<String> = (0..=MAX_ALTERNATIVES)
+            .map(|i| format!("https://a{i}.example/ubuntu"))
+            .collect();
+        assert_eq!(mirror(many.clone()).validate(), Err(PlanError::AlternativeCount(MAX_ALTERNATIVES + 1)));
         // The constructor a caller reaches keeps the list as given, so the refusal is `validate`'s
         // and not something the constructor already refused.
         let probed = probe("https://m.example/ubuntu", RFC_A);
