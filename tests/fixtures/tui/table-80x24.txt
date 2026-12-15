@@ -6,18 +6,18 @@
 │▌[x]  01  mirror.example   21 ms    12.4 MB/s 3h        yes       Recommended │
 │ [ ]  02  slow.example ?   88 ms    ?         ahead     no                    │
 │  -   --  gone.example                                  404       HTTP 404 not│
+│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-┌  02 / INSPECTOR──────────────────────────────────────────────────────────────┐
-│http://mirror.example/ubuntu/                                                 │
-│Lithuania / 192.0.2.7                                                         │
-│AS12929 / Telia                                                               │
-│──────────────────────────────────────────────────────────────────────────────│
-│[ -updates ]   -security                                                      │
-│Date 2026-11-12 08:29 UTC                                                     │
-│Behind 5m / ranking input                                                     │
-│InRelease (-updates)                                                          │
-│✓ Signature verified                                                          │
-│… 3 more                                                                      │
+┌  02 / INSPECTOR  [ -updates ]   -security────────────────────────────────────┐
+│URL            http://mirror.example/ubuntu/                                  │
+│Country        Lithuania                                                      │
+│IP             192.0.2.7                                                      │
+│AS             AS12929 / Telia                                                │
+│Date           2026-11-12 08:29 UTC                                           │
+│Behind         5m / ranking input                                             │
+│Signature      ✓ verified                                                     │
+│Recommendation freshest, fastest in tie                                       │
+│Source         Launchpad / noble-updates                                      │
 └──────────────────────────────────────────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────
 PRIMARY  http://mirror.example/ubuntu/   /   0 ALT   /   1 FILE                 

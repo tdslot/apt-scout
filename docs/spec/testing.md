@@ -147,15 +147,21 @@ Network answers in automated tests are otherwise injected from fixtures.
   into the table's rows and the text beside a capture shows cells the person never saw together.
   The reconstructed glyphs of the whole capture, working screen included, MUST NOT spell the app's own SGR as text:
   a literal `\x1b[` followed by digits and semicolons and `m` anywhere among them MUST fail the check, so a phase
-  line that reached the screen already escaped is caught. The fixture's own `\x1b[2J` country name, which the TUI
-  correctly draws as text, does not match that form and MUST NOT fail.
+  line that reached the screen already escaped is caught.
+  The reconstructed glyphs MUST NOT spell a backslash-hex escape for a control character: the fixture's
+  control-character country name MUST be drawn with the placeholder `␛`, and a literal `\x` followed by two
+  hex digits in the glyphs MUST fail the check.
   On the table's reconstructed screen the check MUST also read the rows above the first section line, the banner
   the frame opens with, and fail on text left there that the frame did not write: only the wordmark mask, the
   border glyphs and the clip mark, the words the frame draws on those rows (`APT SCOUT`, the identity line, the
   badge, the host count) and a short run of digits and marks are allowed, so a fragment of an escape sequence -
   a `;`, a `[`, a `\` or a run of colour numbers - fails the check.
-  A capture that draws no section line, the CLI report and the dialog
-  cases, has no banner rows to judge and is judged by the escape-spelling rule alone.
+  The dialog captures draw the table frame behind the dialog box, so they are judged on their banner rows as the
+  table captures are; a capture that draws no section line has no banner rows to judge and is judged by the
+  escape-spelling rule alone.
+  A dialog capture MUST show the box centred: its top and bottom border, its title on the top border, its key
+  row inside the border, and at least one frame cell outside the box on each side, and it MUST fail when the
+  dialog fills the frame.
   The check MUST NOT add a container image or a release-gate step.
   The directory MUST hold a manifest naming the revision the binary was built from (`git rev-parse HEAD`), the branch,
   whether the tree was dirty, the binary's `--version` line, the commands, and each capture's size, uid, keys, exit
