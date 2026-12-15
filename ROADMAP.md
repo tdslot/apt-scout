@@ -635,12 +635,13 @@ A merged slice is not a completed user inspection.
   `ESCAPE_SITES` 42→47 with its pinning test). Gates on `1bb7e72`: fmt 0, clippy 0 in both cfgs, 429
   unit + 7 cli tests passed (1 ignored), `check-docs` 0, `--smoke` 4/4, `--capture-all` 10/10 in
   `/tmp/apt-scout-captures/1bb7e72`; Docker `SUITE 53 PASS` (26.04 filter, all 35 write cases included)
-  and `SUITE 35 PASS` (`--write-only`), the 20.04/22.04/24.04 live and man-page cases in a log the
-  7-minute bound cut at 22 PASS. Six hand-break mutations each failed their named test (`REC` header,
-  header `unknown`, `Tab focus`, `is_lts`, `rewritable_files`, `run_info` escaping). Review: BLOCK on
-  `ad67ff7` (P1 `—` vs `unknown`, P1 80x24 panel MUST, P1 mutation proof), fixed in `1bb7e72`, PASS WITH
-  NOTES on that head; security PASS on both heads. Notes filed as D114 and D115. [SPEC: docs/spec/tui.md,
-  docs/spec/testing.md]
+  and `SUITE 35 PASS` (`--write-only`); the live cases for 20.04, 22.04 and 24.04 and the man-page
+  cases for 20.04 and 22.04 passed in a run the 7-minute bound cut at 22 PASS, and the man-page case
+  for 24.04 passed in a filtered `24.04` run (`/tmp/mk-docker4.log`). Six hand-break mutations each failed
+  their named test (`REC` header, header `unknown`, `Tab focus`, `is_lts`, `rewritable_files`, `run_info`
+  escaping). Review: BLOCK on `ad67ff7` (P1 `—` vs `unknown`, P1 80x24 panel MUST, P1 mutation proof),
+  fixed in `1bb7e72`, PASS WITH NOTES on that head; security PASS on both heads. Notes filed as D114 and
+  D115. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
   `APPLY-7` owns it: the first checked mirror in rank order is the active URI, and every other checked mirror is
   written as a commented `# alternative: <uri>` line above the changed line
