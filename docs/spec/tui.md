@@ -24,6 +24,7 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   The detail panel MUST show, in this order, the mirror's URL, its country and resolved IP, its AS
   number and name, the pocket row, the pocket's `Date` and `Behind` lag, the `InRelease` subject and
   signature, the recommendation on the recommended row, and the mirror list source with the suite.
+  TUI-1's `… N more` rule decides how many of these lines a panel without room draws.
   The title MUST read `02 / INSPECTOR`, and the pockets MUST sit on their own row under the identity
   facts as `[ -updates ]   -security`, with the active pocket bracketed and in `Ice`.
   The country and IP share a line as `<country> / <ip>`, and the AS number and name share the next as

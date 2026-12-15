@@ -49,9 +49,9 @@ second channel, never the first (`docs/spec/tui.md`, TUI-12).
 | --- | --- | --- |
 | `·` | settled, no verdict claimed | a settled progress line that reports work, not a result |
 | `█` `░` | filled and empty | a progress bar |
-| `—` | not measured, or not held by the run | a table cell whose measurement never happened, a header field os-release lacks |
+| `—` | never measured | a table cell whose measurement never happened, the footer's `— FILE` |
 | `▸` | the section the keys act on | the two cells before the focused section's title |
-| `…` | the text was cut, or facts were not drawn | the end of a clipped fact, and the panel's last line when it left facts out |
+| `…` | the text was cut, or facts were not drawn | the end of a clipped fact, or the panel's last line |
 | `✓` | the fact on this line was checked and holds | the signature line, when the probe verified that `InRelease` |
 
 A `✓` stands on one line only: the signature line, and only when the probe's signature verification
@@ -84,12 +84,13 @@ too, because the badge already says whether this run can write.
 
 Beside the wordmark the frame carries two identity lines: `<DISTRO> / MIRROR SCOUT` and
 `<release> // <codename> // <arch> // <country>`.
+The clipped line ends in `…` and keeps one clear cell before the badge column.
 At the right edge the badge sits above `<list source> / <N> HOSTS`, and `<N>` is the rows the table holds.
 The badge is a one-cell band: `Ice` fill when the run may not write, `Caution` fill when it may, plain text
 on a terminal that reports no colour.
 Its first word is `DEMO` only in the offline fixture build (`apt_scout_offline_demo`), else `ROOT` or
 `NON-ROOT`, and its second word is `CAN WRITE` only when the uid may write, else `READ ONLY`.
-A value the run does not have prints `—` in the quiet role, never a guessed one: a release without
+A fact the run could not learn prints `unknown` in the quiet role, never a guessed one: a release without
 `VERSION_ID`, a country `--any` did not resolve.
 The table never loses rows to the branding.
 
@@ -147,8 +148,8 @@ the run has finished (`docs/spec/tui.md`, TUI-13).
 - Prefer removing a border to adding a colour.
 - When a fact could not be learned, print `unknown` in the quiet role, the word the panel and the plain
   report share: an absence must never look like a failure.
-- When the run does not have a value at all (a measurement a row never took, a header field os-release
-  lacks), print `—` in the quiet role.
+- When the run does not have a value at all (a measurement a row never took), print `—` in the quiet
+  role.
 
 ## Verification
 

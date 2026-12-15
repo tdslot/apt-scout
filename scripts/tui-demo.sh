@@ -435,7 +435,7 @@ ALLOWED = set("\u2588\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u253
 WORDS = (
     "APT SCOUT",
     "UBUNTU / MIRROR SCOUT",
-    "24.04 LTS // noble // amd64 // \u2014",
+    "24.04 LTS // noble // amd64 // unknown",
     "LAUNCHPAD / 10 HOSTS",
     "DEMO / READ ONLY",
     "DEMO / CAN WRITE",

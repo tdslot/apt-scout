@@ -1578,18 +1578,18 @@ fn identity_lines(
         .map(|line| clip_line(line, badge_width))
         .collect();
     let distro = if info.distro.is_empty() {
-        "\u{2014}"
+        "unknown"
     } else {
         info.distro.as_str()
     };
     let release = if info.release.is_empty() {
-        String::from("\u{2014}")
+        String::from("unknown")
     } else if info.lts {
         format!("{} LTS", info.release)
     } else {
         info.release.clone()
     };
-    let country = info.country.as_deref().unwrap_or("\u{2014}");
+    let country = info.country.as_deref().unwrap_or("unknown");
     let identity = vec![
         Line::from(vec![
             Span::styled(format!("{distro} / MIRROR "), palette.quiet()),
@@ -2793,9 +2793,9 @@ mod tests {
             ..info()
         };
         let text = render_at_info(&model, &state, &missing, 120, 40);
-        assert!(text.contains("\u{2014} / MIRROR SCOUT"), "{text}");
+        assert!(text.contains("unknown / MIRROR SCOUT"), "{text}");
         assert!(
-            text.contains("\u{2014} // noble // amd64 // \u{2014}"),
+            text.contains("unknown // noble // amd64 // unknown"),
             "{text}"
         );
 
