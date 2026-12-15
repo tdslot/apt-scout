@@ -599,7 +599,7 @@ A merged slice is not a completed user inspection.
 - [ ] **D114 — PENDING.** The D113 review P2: the header release line interpolates `info.codename` and
   `info.arch` raw (`src/tui.rs:1595-1601`), so an empty value would print empty where every other unknown
   header field prints `unknown`; the test’s `missing` struct keeps `info()`’s codename and arch
-  (`src/tui.rs:2786-2792`), so the empty case is untested. Raised by the review of #202. [SPEC: docs/spec/tui.md]
+  (`src/tui.rs:2786-2794`), so the empty case is untested. Raised by the review of #202. [SPEC: docs/spec/tui.md]
 - [ ] **D115 — PENDING.** Two small defects the D113 review found: the panel draws nothing at all when its
   inner height is zero (`src/tui.rs:1826-1828`), so the `… N more` count TUI-1 requires disappears with
   it, and two test doc comments still describe the old rule (`src/tui.rs:2769-2771` says the dash,
