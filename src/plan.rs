@@ -15,6 +15,9 @@ use crate::verify::VerifiedDate;
 const MAX_NAME_BYTES: usize = 64;
 const MAX_WRITES: usize = 32;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
+/// The most alternatives one plan may carry: the same bound the write list has, so a selection
+/// cannot grow the comment block without limit.
+pub const MAX_ALTERNATIVES: usize = 32;
 /// The one file a plan may create: a stock install has no source for the security suite.
 const SECURITY_SOURCES: &str = "system-security.sources";
 
@@ -48,10 +51,20 @@ pub enum Effect {
 /// module only — [`VerifiedDate`] in the verifier, [`ValidatedBackup`] in the restore reader — so a
 /// caller cannot mint an authority out of a URI, a date or a [`BackupId`], and a restore cannot be
 /// authorized by a backup nothing has read.
+///
+/// `alternatives` are the other mirrors the user checked, in rank order: the plan carries them so
+/// the dialog that prints them and the writer that writes them receive the same list
+/// (docs/spec/apply.md, APPLY-7). A restore plan carries none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Authority {
-    Mirror { uri: String, proof: VerifiedDate },
-    Restore { backup: BackupId },
+    Mirror {
+        uri: String,
+        proof: VerifiedDate,
+        alternatives: Vec<String>,
+    },
+    Restore {
+        backup: BackupId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +167,7 @@ impl Plan {
     pub fn for_apply(
         probed: &Probed,
         platform: Platform,
+        alternatives: Vec<String>,
         writes: Vec<PlannedWrite>,
     ) -> Result<Plan, PlanError> {
         let proof = probed.verified_updates.ok_or(PlanError::NoProof)?;
@@ -161,6 +175,7 @@ impl Plan {
             authority: Authority::Mirror {
                 uri: probed.url.clone(),
                 proof,
+                alternatives,
             },
             platform: Some(platform),
             writes,
@@ -238,10 +253,42 @@ impl Plan {
             }
         }
         // Only a mirror plan names a URI, so only a mirror plan has one to check.
-        if let Authority::Mirror { uri, .. } = &self.authority
-            && !(uri.starts_with("http://") || uri.starts_with("https://"))
+        if let Authority::Mirror {
+            uri, alternatives, ..
+        } = &self.authority
         {
-            return Err(PlanError::SelectedUri(uri.clone()));
+            if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                return Err(PlanError::SelectedUri(uri.clone()));
+            }
+            // Each alternative is a mirror this run checked, so it must be a URI the primary could
+            // have been and must name a different mirror than the primary and its siblings.
+            for (i, alt) in alternatives.iter().enumerate() {
+                if !(alt.starts_with("http://") || alt.starts_with("https://")) {
+                    return Err(PlanError::AlternativeUri(alt.clone()));
+                }
+                if alt == uri {
+                    return Err(PlanError::PrimaryAsAlternative(alt.clone()));
+                }
+                if alternatives[..i].contains(alt) {
+                    return Err(PlanError::DuplicateAlternative(alt.clone()));
+                }
+            }
+            if alternatives.len() > MAX_ALTERNATIVES {
+                return Err(PlanError::AlternativeCount(alternatives.len()));
+            }
+            // The dialog prints what the plan carries and the writer writes what it carries, so
+            // each alternative MUST have its comment line in the bytes, or the two would disagree.
+            for alt in alternatives {
+                let line = format!("# alternative: {alt}");
+                let written = self.writes.iter().any(|w| {
+                    String::from_utf8_lossy(&w.new_bytes)
+                        .lines()
+                        .any(|l| l == line)
+                });
+                if !written {
+                    return Err(PlanError::AlternativeUnwritten(alt.clone()));
+                }
+            }
         }
         Ok(())
     }
@@ -276,6 +323,11 @@ pub enum PlanError {
     ReplaceMissingOriginal(String),
     FileTooLarge(String),
     SelectedUri(String),
+    AlternativeUri(String),
+    DuplicateAlternative(String),
+    PrimaryAsAlternative(String),
+    AlternativeCount(usize),
+    AlternativeUnwritten(String),
 }
 
 impl fmt::Display for PlanError {
@@ -311,6 +363,27 @@ impl fmt::Display for PlanError {
             PlanError::ReplaceMissingOriginal(t) => write!(f, "replace rule: {t} has no original"),
             PlanError::FileTooLarge(t) => write!(f, "size rule: {t} over {MAX_FILE_BYTES} bytes"),
             PlanError::SelectedUri(u) => write!(f, "uri rule: {u:?} is not http(s)"),
+            PlanError::AlternativeUri(u) => {
+                write!(f, "alternative rule: {u:?} is not an http(s) URI")
+            }
+            PlanError::AlternativeCount(n) => {
+                write!(
+                    f,
+                    "alternative rule: at most {MAX_ALTERNATIVES} alternatives, not {n}"
+                )
+            }
+            PlanError::AlternativeUnwritten(u) => {
+                write!(
+                    f,
+                    "alternative rule: {u:?} is carried but no written file has its comment"
+                )
+            }
+            PlanError::DuplicateAlternative(u) => {
+                write!(f, "alternative rule: {u:?} appears twice")
+            }
+            PlanError::PrimaryAsAlternative(u) => {
+                write!(f, "alternative rule: {u:?} is the plan's own mirror")
+            }
         }
     }
 }
@@ -361,7 +434,7 @@ mod tests {
 
     fn plan(platform: Platform, writes: Vec<PlannedWrite>) -> Plan {
         let uri = "https://m.example/ubuntu".to_string();
-        Plan { authority: Authority::Mirror { uri, proof: proof() }, platform: Some(platform), writes }
+        Plan { authority: Authority::Mirror { uri, proof: proof(), alternatives: Vec::new() }, platform: Some(platform), writes }
     }
 
     /// A removable target: a `create` a mirror run made, on disk now.
@@ -416,10 +489,10 @@ mod tests {
         assert_eq!(bad(vec![huge]), Some(PlanError::FileTooLarge(LIST.to_string())));
         for uri in ["", "ftp://m.example/ubuntu"] {
             let one = vec![w(LIST, Effect::Replace, old())];
-            let plan = Plan { authority: Authority::Mirror { uri: uri.to_string(), proof: proof() }, platform: Some(Platform::PopOs), writes: one };
+            let plan = Plan { authority: Authority::Mirror { uri: uri.to_string(), proof: proof(), alternatives: Vec::new() }, platform: Some(Platform::PopOs), writes: one };
             assert_eq!(plan.validate(), Err(PlanError::SelectedUri(uri.to_string())));
         }
-        let ok = Plan { authority: Authority::Mirror { uri: "https://m.example/ubuntu".to_string(), proof: proof() }, platform: Some(Platform::PopOs), writes: vec![w(LIST, Effect::Replace, old())] };
+        let ok = Plan { authority: Authority::Mirror { uri: "https://m.example/ubuntu".to_string(), proof: proof(), alternatives: Vec::new() }, platform: Some(Platform::PopOs), writes: vec![w(LIST, Effect::Replace, old())] };
         assert!(ok.validate().is_ok());
         assert!(!ok.is_empty());
     }
@@ -436,7 +509,7 @@ mod tests {
         // The same write through the constructor a caller would reach: `for_apply` builds the
         // mirror authority itself, so a caller cannot route around the rule by choosing one.
         let apply = probe("https://m.example/ubuntu", RFC_A);
-        assert_eq!(Plan::for_apply(&apply, Platform::PopOs, vec![removal.clone()]),
+        assert_eq!(Plan::for_apply(&apply, Platform::PopOs, Vec::new(), vec![removal.clone()]),
             Err(PlanError::RemoveOutsideRestore(at.clone())));
         assert_eq!(PlanError::RemoveOutsideRestore(at.clone()).to_string(),
             format!("authority rule: {at} may be removed only by a restore plan"));
@@ -480,10 +553,10 @@ mod tests {
         // parameter type is what makes that unrepresentable rather than merely discouraged.
         //
         // A mirror plan is authorized the other way round, and it is the only form carrying a URI.
-        let proof_needed = Plan::for_apply(&probe("https://a.example/ubuntu", RFC_A), Platform::PopOs, vec![]);
+        let proof_needed = Plan::for_apply(&probe("https://a.example/ubuntu", RFC_A), Platform::PopOs, Vec::new(), vec![]);
         assert_eq!(proof_needed, Err(PlanError::WriteCount(0)));
         let mirror = plan(Platform::PopOs, vec![w(LIST, Effect::Replace, old())]);
-        let Authority::Mirror { uri, proof } = mirror.authority() else {
+        let Authority::Mirror { uri, proof, .. } = mirror.authority() else {
             panic!("an apply plan must be authorized by its mirror");
         };
         assert_eq!(uri, "https://m.example/ubuntu");
@@ -508,9 +581,9 @@ mod tests {
     fn create_is_refused_off_pop_os() {
         let writes = || vec![w(SECURITY, Effect::Create, None)];
         let probe = probe("https://m.example/ubuntu", RFC_A);
-        let ubuntu = Plan::for_apply(&probe, Platform::Ubuntu, writes());
+        let ubuntu = Plan::for_apply(&probe, Platform::Ubuntu, Vec::new(), writes());
         assert_eq!(ubuntu, Err(PlanError::CreateNewWrongPlatform(SECURITY.to_string())));
-        let pop = Plan::for_apply(&probe, Platform::PopOs, writes());
+        let pop = Plan::for_apply(&probe, Platform::PopOs, Vec::new(), writes());
         assert_eq!(pop.map(|p| p.writes().len()), Ok(1));
     }
 
@@ -518,8 +591,8 @@ mod tests {
     fn for_apply_binds_the_uri_to_its_own_proof() {
         let first = probe("https://a.example/ubuntu", RFC_A);
         let second = probe("https://b.example/ubuntu", RFC_B);
-        let plan = Plan::for_apply(&first, Platform::PopOs, vec![w(LIST, Effect::Replace, old())]).unwrap();
-        let Authority::Mirror { uri, proof } = plan.authority() else {
+        let plan = Plan::for_apply(&first, Platform::PopOs, Vec::new(), vec![w(LIST, Effect::Replace, old())]).unwrap();
+        let Authority::Mirror { uri, proof, .. } = plan.authority() else {
             panic!("an apply plan must be authorized by its mirror");
         };
         assert_eq!(uri, "https://a.example/ubuntu");
@@ -530,10 +603,77 @@ mod tests {
         let unavailable = SignatureStatus::Unavailable("no gpgv".to_string());
         let unverified = Probed { signature: unavailable, verified_updates: None,
             ..probe("https://a.example/ubuntu", RFC_A) };
-        assert_eq!(Plan::for_apply(&unverified, Platform::PopOs, vec![]), Err(PlanError::NoProof));
+        assert_eq!(Plan::for_apply(&unverified, Platform::PopOs, Vec::new(), vec![]), Err(PlanError::NoProof));
         // A verified status around a date from outside the signed region yields no proof either;
         // that body is `verify::tests::gpgv_accepts_a_prefixed_body`'s, and it carries no
         // `verified_updates` at all.
         let unsigned = Probed { verified_updates: None, ..probe("https://a.example/ubuntu", RFC_A) };
-        assert_eq!(Plan::for_apply(&unsigned, Platform::PopOs, vec![]), Err(PlanError::NoProof));    }
+        assert_eq!(Plan::for_apply(&unsigned, Platform::PopOs, Vec::new(), vec![]), Err(PlanError::NoProof));    }
+
+    /// A plan carries the checked alternatives (APPLY-7), and `validate` refuses the three ways a
+    /// list of them could stop naming other mirrors of the same shape as the primary: a URI the
+    /// primary could not have been, the primary itself, and the same alternative twice. Removing any
+    /// of the three arms makes the corresponding assertion below see `Ok(())` instead of the error.
+    #[test]
+    fn validate_checks_the_alternatives_the_plan_carries() {
+        let mirror = |alternatives: Vec<String>| {
+            // The bytes carry the comment lines, because `validate` binds the list to them.
+            let mut bytes = String::new();
+            for alt in &alternatives {
+                bytes.push_str(&format!("# alternative: {alt}\n"));
+            }
+            bytes.push_str("new\n");
+            let mut write = w(LIST, Effect::Replace, old());
+            write.digest = sha256(bytes.as_bytes());
+            write.new_bytes = bytes.into_bytes();
+            Plan {
+                authority: Authority::Mirror {
+                    uri: "https://m.example/ubuntu".to_string(),
+                    proof: proof(),
+                    alternatives,
+                },
+                platform: Some(Platform::Ubuntu),
+                writes: vec![write],
+            }
+        };
+        let ok = mirror(vec!["https://a.example/ubuntu".to_string(), "http://b.example/ubuntu".to_string()]);
+        assert_eq!(ok.validate(), Ok(()));
+        let Authority::Mirror { alternatives, .. } = ok.authority() else {
+            panic!("an apply plan must be authorized by its mirror");
+        };
+        assert_eq!(alternatives, &["https://a.example/ubuntu", "http://b.example/ubuntu"]);
+        // An alternative is a mirror the primary could have been, so a scheme that is not http(s) is
+        // refused; an empty one is refused the same way.
+        for bad in ["", "ftp://a.example/ubuntu", "a.example/ubuntu"] {
+            assert_eq!(mirror(vec![bad.to_string()]).validate(), Err(PlanError::AlternativeUri(bad.to_string())));
+        }
+        let mine = "https://m.example/ubuntu".to_string();
+        assert_eq!(mirror(vec![mine.clone()]).validate(), Err(PlanError::PrimaryAsAlternative(mine)));
+        let twice = "https://a.example/ubuntu".to_string();
+        assert_eq!(mirror(vec![twice.clone(), twice.clone()]).validate(), Err(PlanError::DuplicateAlternative(twice)));
+        // A list of alternatives whose comment lines are not in the bytes would print one thing and
+        // write another, and a list past the bound is refused.
+        let unbacked = Plan {
+            authority: Authority::Mirror {
+                uri: "https://m.example/ubuntu".to_string(),
+                proof: proof(),
+                alternatives: vec!["https://a.example/ubuntu".to_string()],
+            },
+            platform: Some(Platform::Ubuntu),
+            writes: vec![w(LIST, Effect::Replace, old())],
+        };
+        assert_eq!(
+            unbacked.validate(),
+            Err(PlanError::AlternativeUnwritten("https://a.example/ubuntu".to_string()))
+        );
+        let many: Vec<String> = (0..=MAX_ALTERNATIVES)
+            .map(|i| format!("https://a{i}.example/ubuntu"))
+            .collect();
+        assert_eq!(mirror(many.clone()).validate(), Err(PlanError::AlternativeCount(MAX_ALTERNATIVES + 1)));
+        // The constructor a caller reaches keeps the list as given, so the refusal is `validate`'s
+        // and not something the constructor already refused.
+        let probed = probe("https://m.example/ubuntu", RFC_A);
+        let built = Plan::for_apply(&probed, Platform::Ubuntu, vec!["ftp://a.example/ubuntu".to_string()], vec![w(LIST, Effect::Replace, old())]);
+        assert_eq!(built, Err(PlanError::AlternativeUri("ftp://a.example/ubuntu".to_string())));
+    }
 }

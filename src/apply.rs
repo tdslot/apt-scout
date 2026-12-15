@@ -392,7 +392,7 @@ fn check_freshness(plan: &Plan, baseline: Option<&VerifiedDate>) -> Result<(), A
     // freshness dimension: what holds its bytes is the manifest re-derivation in `restore::build`,
     // under the backup the plan names.
     let (uri, proof) = match plan.authority() {
-        Authority::Mirror { uri, proof } => (uri, *proof),
+        Authority::Mirror { uri, proof, .. } => (uri, *proof),
         Authority::Restore { .. } => return Ok(()),
     };
     let Some(baseline) = baseline else {
@@ -1252,7 +1252,7 @@ mod tests {
     }
 
     fn plan(writes: Vec<PlannedWrite>) -> Plan {
-        Plan::for_apply(&probe(), Platform::PopOs, writes).expect("plan for apply")
+        Plan::for_apply(&probe(), Platform::PopOs, Vec::new(), writes).expect("plan for apply")
     }
 
     /// The state of a fixture file, read without going through the module under test.

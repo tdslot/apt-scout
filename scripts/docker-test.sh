@@ -1159,6 +1159,24 @@ else
   fail "W35 second write fails -> exit $rc: $(echo "$got" | head -16)"
 fi
 
+# W36 (APPLY-7, TUI-5) Offline: the TUI's checked alternatives reach the plan and the files. The
+#   harness checks a one-mirror plan prints and writes no alternative, then a two-mirror plan shows
+#   `# alternative: http://mirror2.example.invalid/ubuntu` in the dialog, writes it directly above the
+#   changed line and keeps the primary as the active URI; a run that wrote the primary only fails the
+#   harness itself. `apt-get indextargets` then has to parse the written file, so the comment is a
+#   comment to apt and not a URI. The case fails if the dialog line is missing from the printed plan.
+rc=0; got=$(wrun ubuntu:24.04 sh -c "$FIX_LEGACY
+/apt-scout __write-harness tui-alternatives; echo rc=\$?
+apt-get indextargets >/dev/null 2>&1; echo apt=\$?" 2>&1) || true
+if printf '%s\n' "$got" | grep -q '^dialog: .*# alternative: http://mirror2.example.invalid/ubuntu' \
+  && printf '%s\n' "$got" | grep -q '^OK backup=/var/backups/apt-scout/[^ ]* via=tui-alternatives' \
+  && printf '%s\n' "$got" | grep -qx 'rc=0' \
+  && printf '%s\n' "$got" | grep -qx 'apt=0'; then
+  pass "W36 tui alternatives -> the dialog lists the alternative, the file carries it above the changed line, apt parses it"
+else
+  fail "W36 tui alternatives -> $(echo "$got" | tail -10)"
+fi
+
 printf 'SUITE %s PASS, %s FAIL, %s SKIP\n' "$passed" "$failed" "$skipped"
 
 exit $status

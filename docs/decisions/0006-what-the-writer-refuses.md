@@ -46,10 +46,10 @@ recognized at any path, and it is the one place where a bare listing widens rath
 
 ## Alternatives are comments, not config
 
-`APPLY-7` is planned and belongs to the TUI: the mirrors a user checks beyond the first will be
-written as `# alternative: <uri>` comments above the changed line, so the user can switch by
-uncommenting one. apt has no failover across URIs, so such a list is documentation: the tool cannot hand apt a
-second source to fall back on by itself.
+`APPLY-7` belongs to the TUI: the mirrors a user checks beyond the first are written as
+`# alternative: <uri>` comments above the changed line, so the user can switch by uncommenting one.
+apt has no failover across URIs, so such a list is documentation: the tool cannot hand apt a second
+source to fall back on by itself.
 
 ## Candidate hygiene follows the transport
 

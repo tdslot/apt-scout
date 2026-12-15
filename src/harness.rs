@@ -54,13 +54,17 @@ const APPENDED_LINE: &[u8] = b"# apt-scout harness\n";
 /// target would build a plan `Plan::validate` has to refuse, so this name is never selected.
 const EXCLUDED_NAME: &str = "system-security.sources";
 
+/// The other mirror the `tui-alternatives` case checks: unresolvable like `MIRROR_URL`, so no case
+/// can depend on it answering, and named so the `# alternative:` line it produces is unmistakable.
+const ALTERNATIVE_URL: &str = "http://mirror2.example.invalid/ubuntu";
+
 /// What the `apply-pop` case puts in the file it creates: the security suite the plan restores.
 /// The creation's mode is the writer's own (`apply::FILE_MODE`), never a plan field.
 const SECURITY_SOURCES: &[u8] =
     b"Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: noble-security\nComponents: main universe\n";
 
 /// Every case this build implements; the dispatch in `main` has one arm per entry.
-const CASES: [&str; 12] = [
+const CASES: [&str; 13] = [
     "selftest",
     "apply",
     "apply-pop",
@@ -73,6 +77,7 @@ const CASES: [&str; 12] = [
     "prefixed",
     "escaped-list",
     "tui-seam",
+    "tui-alternatives",
 ];
 
 /// The names `hostile-names` hands the real parsers: the last one must be accepted, the rest not.
@@ -184,6 +189,7 @@ pub fn main(args: Vec<String>) -> Option<ExitCode> {
         "prefixed" => prefixed(),
         "escaped-list" => escaped_list(),
         "tui-seam" => tui_seam(),
+        "tui-alternatives" => tui_alternatives(),
         _ => {
             eprintln!(
                 "error: unknown write-harness case '{name}'; cases are {}",
@@ -403,6 +409,141 @@ fn tui_seam() -> Result<String, Fault> {
     Ok(format!("OK backup={backup} via=tui-seam"))
 }
 
+/// The alternatives half of the TUI seam (docs/spec/apply.md, APPLY-7; docs/spec/tui.md, TUI-5).
+///
+/// The first checked mirror is the active URI and every other checked mirror reaches the plan as a
+/// `# alternative: <uri>` comment line, in rank order, so the confirmation dialog prints it and the
+/// writer writes it. The case drives `prepare(&[0])` first — a one-mirror plan, which must print and
+/// write no alternative line — then `prepare(&[0, 1])` and `commit()`, which must show the second
+/// mirror in the dialog and write it above the changed line in the real `/etc/apt` file. Every
+/// dialog line is printed so the shell asserts what the confirmation showed; the file itself is left
+/// for the shell to read and hand to apt.
+fn tui_alternatives() -> Result<String, Fault> {
+    require_container()?;
+    let roots = [MirrorRoot {
+        host: String::from("archive.ubuntu.com"),
+        path: String::from("/"),
+    }];
+    let inventory = sources::inventory(Path::new(APT_DIR), &roots, false);
+    let proof_date = proof()?;
+    let primary = probed_from(proof_date.seconds(), Some(proof_date));
+    let alternative = Probed {
+        url: String::from(ALTERNATIVE_URL),
+        ..probed_from(proof_date.seconds(), Some(proof_date))
+    };
+    let mut driver = TuiDriver {
+        root: true,
+        sudo: String::from("sudo apt-scout --tui"),
+        ranked: vec![primary, alternative],
+        apt_dir: Path::new(APT_DIR),
+        inventory: &inventory,
+        roots: &roots,
+        platform: Platform::Ubuntu,
+        countries: std::collections::HashMap::new(),
+        rejected: Vec::new(),
+        run_country: None,
+        baseline: Some(baseline()?),
+        pending: None,
+        reference: None,
+        candidates: Vec::new(),
+        codename: String::from("noble"),
+        arch: String::from("amd64"),
+        top: DEFAULT_TOP,
+        verbose: false,
+        mirror_asn: std::collections::HashMap::new(),
+        server_asn: None,
+    };
+    let wanted = format!("# alternative: {ALTERNATIVE_URL}");
+    let prepared = |driver: &mut TuiDriver<'_>, chosen: &[usize]| -> Result<Vec<String>, Fault> {
+        match driver.prepare(chosen) {
+            crate::tui::Prepared::Plan { lines, .. } => Ok(lines),
+            crate::tui::Prepared::Refused { lines, exit } => Err(Fault::Harness(format!(
+                "the seam refused {chosen:?} ({exit}): {}",
+                lines.join(" / ")
+            ))),
+        }
+    };
+    // A one-mirror plan carries, prints and writes no alternative (APPLY-7).
+    let single = prepared(&mut driver, &[0])?;
+    if single.iter().any(|line| line.contains("# alternative:")) {
+        return Err(Fault::Harness(format!(
+            "a one-mirror plan printed an alternative: {}",
+            single.join(" / ")
+        )));
+    }
+    let single_bytes = driver
+        .pending
+        .as_ref()
+        .map(|(plan, _)| plan.writes().first().map(|w| w.new_bytes.clone()))
+        .ok_or_else(|| Fault::Harness(String::from("a one-mirror plan left no plan")))?
+        .ok_or_else(|| Fault::Harness(String::from("a one-mirror plan left no write")))?;
+    if String::from_utf8_lossy(&single_bytes).contains("# alternative:") {
+        return Err(Fault::Harness(String::from(
+            "a one-mirror plan wrote an alternative",
+        )));
+    }
+    // Two checked mirrors: the second is the plan's alternative, in the dialog and in the bytes.
+    let lines = prepared(&mut driver, &[0, 1])?;
+    for line in &lines {
+        println!("dialog: {line}");
+    }
+    if !lines.iter().any(|line| line.contains(&wanted)) {
+        return Err(Fault::Harness(format!(
+            "the confirmation dialog shows no '{wanted}': {}",
+            lines.join(" / ")
+        )));
+    }
+    let backup = match driver.commit() {
+        Committed::Written { lines } => lines
+            .first()
+            .and_then(|line| line.strip_prefix("backup: "))
+            .map(str::to_string)
+            .ok_or_else(|| Fault::Harness(String::from("the write printed no backup line")))?,
+        Committed::Refused { lines, exit } => {
+            return Err(Fault::Harness(format!(
+                "the write refused a plan the dialog showed ({exit}): {}",
+                lines.join(" / ")
+            )));
+        }
+        Committed::NotRoot { .. } => {
+            return Err(Fault::Harness(String::from(
+                "the seam reported a non-root uid inside the write container",
+            )));
+        }
+    };
+    let path = replace_target()?.from_under(Path::new(APT_DIR));
+    let written = fs::read_to_string(&path)
+        .map_err(|e| Fault::Harness(format!("cannot read {} back: {e}", path.display())))?;
+    if !written.contains(&format!("{wanted}\n")) {
+        return Err(Fault::Harness(format!(
+            "{} does not carry the written '{wanted}' line: {}",
+            path.display(),
+            written.escape_debug()
+        )));
+    }
+    if !written.contains(MIRROR_URL) {
+        return Err(Fault::Harness(format!(
+            "{} does not name the primary mirror: {}",
+            path.display(),
+            written.escape_debug()
+        )));
+    }
+    // APPLY-7: the alternative is a comment directly above the changed line, never beside or below
+    // it, so apt reads the primary URI and never the comment.
+    let lines: Vec<&str> = written.lines().collect();
+    let above = lines
+        .windows(2)
+        .any(|pair| pair[0] == wanted && pair[1].contains(MIRROR_URL));
+    if !above {
+        return Err(Fault::Harness(format!(
+            "{} carries '{wanted}' but not directly above the changed line: {}",
+            path.display(),
+            written.escape_debug()
+        )));
+    }
+    Ok(format!("OK backup={backup} via=tui-alternatives"))
+}
+
 /// The targets one run changed, relative to `/etc/apt`, comma-separated and in change order.
 fn written_of(touched: &[Touched]) -> String {
     touched
@@ -468,7 +609,7 @@ fn require_container() -> Result<(), Fault> {
 fn plan_for(case: Case) -> Result<Plan, Fault> {
     let proof = proof()?;
     let probed = probed_from(proof.seconds(), Some(proof));
-    Plan::for_apply(&probed, case.platform(), writes_for(case)?).map_err(Fault::Plan)
+    Plan::for_apply(&probed, case.platform(), Vec::new(), writes_for(case)?).map_err(Fault::Plan)
 }
 
 /// The mirror every case plans against. Its URL is unresolvable, so no case can depend on it
@@ -724,6 +865,7 @@ fn prefixed() -> Result<String, Fault> {
     match Plan::for_apply(
         &probed_from(tolerated, None),
         Case::Apply.platform(),
+        Vec::new(),
         writes,
     ) {
         Err(err) => Err(Fault::Plan(err)),

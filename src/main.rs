@@ -393,6 +393,7 @@ fn build_plan(
     inventory: &sources::Inventory,
     roots: &[sources::MirrorRoot],
     selected: &fresh::Probed,
+    alternatives: &[String],
     platform: plan::Platform,
 ) -> Result<Option<plan::Plan>, (u8, String)> {
     let nothing_written = "Nothing was written.";
@@ -429,6 +430,7 @@ fn build_plan(
             text,
             &file.path,
             selected.url.as_str(),
+            alternatives,
             roots,
             platform == plan::Platform::PopOs,
         )
@@ -510,7 +512,7 @@ fn build_plan(
             format!("no apt source file would change: {why}. {nothing_written}"),
         ));
     }
-    let plan = plan::Plan::for_apply(selected, platform, writes).map_err(|e| match e {
+    let plan = plan::Plan::for_apply(selected, platform, alternatives.to_vec(), writes).map_err(|e| match e {
         plan::PlanError::NoProof => (
             1,
             format!(
@@ -2103,8 +2105,31 @@ impl tui::Driver for TuiDriver<'_> {
                 exit: 1,
             };
         };
+        // Every other checked mirror reaches the plan as an alternative, in the order given: rank
+        // order, which is the order the screen checked them in (docs/spec/tui.md, TUI-5). Each one
+        // resolves against the same ranking as the primary, so a row that left the ranking refuses
+        // the whole plan instead of silently dropping a mirror the user checked.
+        let mut alternatives: Vec<String> = Vec::new();
+        for &other in chosen.iter().skip(1) {
+            let Some(alternative) = self.ranked.get(other) else {
+                return tui::Prepared::Refused {
+                    lines: vec![String::from(
+                        "that mirror is no longer in this run's ranking",
+                    )],
+                    exit: 1,
+                };
+            };
+            alternatives.push(alternative.url.clone());
+        }
         let apt = self.apt_dir;
-        match build_plan(apt, self.inventory, self.roots, probed, self.platform) {
+        match build_plan(
+            apt,
+            self.inventory,
+            self.roots,
+            probed,
+            &alternatives,
+            self.platform,
+        ) {
             Ok(Some(plan)) => {
                 // The backup directory is named here, with the plan, and not when the key is pressed:
                 // the dialog prints this path and the write creates this directory and no other, so a
@@ -2840,7 +2865,18 @@ fn plan_changes(
                         out.push(format!("  {relative}:{}", entry.line));
                         out.push(removed_line(uri, ink));
                         match plan.authority() {
-                            plan::Authority::Mirror { uri, .. } => {
+                            plan::Authority::Mirror {
+                                uri, alternatives, ..
+                            } => {
+                                // The comments the write puts above this changed line, in the order
+                                // the plan carries them, so the printed plan reads like the file
+                                // (docs/spec/apply.md, APPLY-7).
+                                for alternative in alternatives {
+                                    out.push(added_line(
+                                        &format!("# alternative: {alternative}"),
+                                        ink,
+                                    ));
+                                }
                                 out.push(added_line(uri, ink));
                             }
                             // A restore plan carries bytes and no mirror URI: `run_restore` prints
@@ -2864,8 +2900,8 @@ fn plan_changes(
 /// The body of the `Planned change` section for a plan that will be written: the URI pairs and the
 /// backup directory the write creates. `backup` is `None` for a `--list` run, which creates no backup
 /// directory. What the write leaves alone is not here: `Sources` already reported every skip, and the
-/// confirmation repeats none of them (docs/spec/cli.md). Alternatives appear only when the run has some,
-/// and this run has none — extra mirrors as comments are a TUI option.
+/// confirmation repeats none of them (docs/spec/cli.md). Alternatives print when the plan carries
+/// any, which only a TUI confirmation does: a non-interactive run plans with none (ADR-0006).
 fn planned_change_lines(
     root: &Path,
     inventory: &sources::Inventory,
@@ -3379,6 +3415,7 @@ fn run() -> Result<u8, (u8, String)> {
             &apt_sources,
             &roots,
             best,
+            &[],
             platform,
         ) {
             Ok(wanted) => match wanted {
@@ -6394,6 +6431,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("a run whose write already happened must not fail");
@@ -6423,6 +6461,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("one URI is rewritable")
@@ -6465,6 +6504,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("the archive stanza is rewritable")
@@ -6511,6 +6551,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect_err("a file that changed under the plan must be refused");
@@ -6775,6 +6816,7 @@ mod tests {
             &inventory,
             &hosts,
             &selected,
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect_err("an unverified mirror must not be written");
@@ -6800,6 +6842,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect_err("an empty plan must be refused, not written");
@@ -6832,11 +6875,12 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("both inspected files have a rewritable URI")
         .expect("both inspected files are written");
-        let plan::Authority::Mirror { uri, proof } = plan.authority() else {
+        let plan::Authority::Mirror { uri, proof, .. } = plan.authority() else {
             panic!("an apply plan is authorized by its mirror");
         };
         assert_eq!(uri, MIRROR);
@@ -6901,6 +6945,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::PopOs,
         )
         .expect("the Pop!_OS split is planned")
@@ -8239,6 +8284,7 @@ mod tests {
             &inventory,
             &hosts,
             &selected,
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("the fixture is writable")
@@ -8303,6 +8349,68 @@ mod tests {
             );
             assert_eq!(from_seam.digest, from_cli.digest);
         }
+        // One mirror checked: no alternative is planned, printed or written (APPLY-7).
+        assert!(
+            !planned.iter().any(|line| line.contains("# alternative:")),
+            "a one-mirror plan printed an alternative: {planned:?}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&pending.writes()[0].new_bytes).contains("# alternative:"),
+            "a one-mirror plan wrote an alternative"
+        );
+        // Two checked mirrors (D106): the second reaches the plan in rank order, so the dialog shows
+        // it and the writer receives it inside the digest-bound bytes, and the bytes are the ones the
+        // CLI's own builder produces for the same pair.
+        const SECOND: &str = "https://second.example/ubuntu/";
+        driver
+            .ranked
+            .push(probed(SECOND, verify::SignatureStatus::verified_for_test()));
+        let dialog = match driver.prepare(&[0, 1]) {
+            tui::Prepared::Plan { lines, .. } => lines,
+            tui::Prepared::Refused { lines, .. } => {
+                panic!("two verified mirrors must plan: {lines:?}")
+            }
+        };
+        let (two, now_two) = driver.pending.as_ref().expect("prepare kept the plan");
+        let id_two = manifest::BackupId::from_secs(*now_two).expect("a valid backup id");
+        assert_eq!(
+            dialog,
+            planned_change_lines(&apt.0, &inventory, two, Some(&id_two), Painter::plain()),
+            "the dialog does not show the plan the write performs"
+        );
+        let alternative_line = format!("    + # alternative: {SECOND}");
+        let added = format!("    + {MIRROR}");
+        let at = |needle: &str| dialog.iter().position(|line| *line == needle);
+        let (added_at, alternative_at) = (
+            at(&added).unwrap_or_else(|| panic!("the dialog shows no added URI: {dialog:?}")),
+            at(&alternative_line)
+                .unwrap_or_else(|| panic!("the dialog shows no alternative: {dialog:?}")),
+        );
+        assert!(
+            alternative_at < added_at,
+            "the alternative prints above the mirror it accompanies: {dialog:?}"
+        );
+        let written = String::from_utf8_lossy(&two.writes()[0].new_bytes).into_owned();
+        assert_eq!(
+            written,
+            format!("# alternative: {SECOND}\ndeb {MIRROR} noble main\n"),
+            "the bytes the writer receives carry no alternative above the changed line"
+        );
+        let cli_two = build_plan(
+            &apt.0,
+            &inventory,
+            &hosts,
+            &driver.ranked[0],
+            &[SECOND.to_string()],
+            plan::Platform::Ubuntu,
+        )
+        .expect("the fixture is writable")
+        .expect("a plan carrying the alternative");
+        assert_eq!(
+            two.writes()[0].new_bytes,
+            cli_two.writes()[0].new_bytes,
+            "the seam wrote bytes the CLI would not have built"
+        );
     }
 
     /// `commit` before `prepare`, and `commit` as a non-root uid, both refuse: the seam cannot write a
@@ -8566,6 +8674,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(selected, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("the archive stanza is rewritable")
@@ -9021,6 +9130,7 @@ mod tests {
             &inventory,
             &hosts,
             &probed(MIRROR, verify::SignatureStatus::verified_for_test()),
+            &[],
             plan::Platform::Ubuntu,
         )
         .expect("the archive stanza is rewritable")

@@ -104,9 +104,19 @@
   Malformed lines and unsupported URI schemes MUST be reported and never guessed.
 - `APPLY-6` `mirror://` and `mirror+file:` URIs (older installs) MUST be left unchanged and reported
   with an explanation.
-- `APPLY-7` (planned) In the TUI the first checked mirror in rank order MUST become the active URI.
-  Other checked mirrors MUST be written as commented lines `# alternative: <uri>` above the changed
-  line (ADR-0006).
+- `APPLY-7` In the TUI the first checked mirror in rank order MUST become the active URI.
+  Every other checked mirror MUST be written as a commented line `# alternative: <uri>` above the
+  changed line, in rank order and never in row order.
+  The alternatives are comments only, so apt never uses them, and the primary rewrite MUST stay
+  byte-preserving: nothing but the changed URI and the added `# alternative:` lines differs from the
+  file on disk.
+  Every alternative MUST be a mirror this run probed and validated, and the plan MUST refuse an
+  alternative that is not an `http` or `https` URL.
+  The plan MUST carry the alternatives in rank order, so the confirmation dialog that prints them and
+  the writer that writes them receive the same list.
+  A one-mirror plan MUST print no alternatives and write no `# alternative:` line, and a
+  non-interactive run MUST keep writing the single recommended mirror with no alternatives
+  (ADR-0006).
 - `APPLY-8` Before writing, the run MUST check that the target is a regular file (do not follow
   symlinks), MUST keep mode and owner, and MUST leave no half-written file.
 - `APPLY-9` File creation MUST be planned, never incidental: the planned
