@@ -625,8 +625,9 @@ A merged slice is not a completed user inspection.
   cfgs, 436 unit + 7 cli tests passed (1 ignored), `--smoke` 4/4, `--capture-all` 10 checks 10 PASS in
   `/tmp/apt-scout-captures/9178523`; `check-docs` 0 on `390b41f` (the DESIGN.md wrap only). Docker on
   `390b41f`: `SUITE 35 PASS` (`--write-only`) and `SUITE 53 PASS` (26.04 filter); a full run on `9178523` was cut
-  by the 7-minute bound at 51 PASS and is not counted. Evidence comment on #205. Mutation: dropping the `is_control` branch in `visible()`
-  panics `a_control_character_is_drawn_as_the_placeholder` at `src/tui.rs:3226`. Review: PASS WITH NOTES on
+  by the 7-minute bound at 51 PASS and is not counted. Evidence comment on #205. Mutation: dropping the
+  `is_control` branch in `visible()` panics `a_control_character_is_drawn_as_the_placeholder` at
+  `src/tui.rs:3226`. Review: PASS WITH NOTES on
   `67f122a` and `9178523`, PASS on `390b41f`; security PASS WITH NOTES on `67f122a` (P2 raw control byte, fixed
   on `9178523`), PASS on `9178523` and `390b41f`. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 
