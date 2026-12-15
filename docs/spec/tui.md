@@ -77,6 +77,9 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   The bytes that turn it into a plan stay the writer's, never the TUI's.
   The first checked mirror in rank order MUST be the primary (active URI); other checked mirrors MUST
   be written as commented `alternative` lines (see Apply).
+  The confirmation dialog MUST list the alternatives the plan carries, in rank order, and the selection
+  MUST NOT be wider than what the writer is given: every checked mirror beyond the first reaches the
+  plan as an alternative.
 - `TUI-6` The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted).
   - `Up`/`Down`: move in the focused section. `Left`/`Right`: switch tab/page within a section
     (e.g. the `-updates` and `-security` detail tabs) or collapse/expand details.

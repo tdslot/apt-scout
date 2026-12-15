@@ -982,15 +982,30 @@ fn pop_security_content(
 /// `roots` is every host and path prefix this run can recognize as an Ubuntu archive mirror, from
 /// any country, plus the canonical archive; `is_rewritable` decides membership and keeps refusing
 /// the hosts that are never replaced, whatever a list names.
+///
+/// `alternatives` are the other mirrors the user checked, in rank order: each becomes one
+/// `# alternative: <uri>` comment line immediately above every changed line, and an empty slice
+/// leaves the bytes as they were before this parameter existed (docs/spec/apply.md, APPLY-7). Their
+/// text is validated here, before any planning, so a `# alternative:` line cannot carry a newline or
+/// anything else `crate::mirrors::validate_url` refuses.
 pub fn rewrite_source(
     text: &str,
     file: &Path,
     selected_uri: &str,
+    alternatives: &[String],
     roots: &[MirrorRoot],
     pop_os: bool,
 ) -> Result<RewritePlan, String> {
     crate::mirrors::validate_url(selected_uri)
         .map_err(|e| format!("selected mirror URI is invalid: {e}"))?;
+    for uri in alternatives {
+        crate::mirrors::validate_url(uri)
+            .map_err(|e| format!("alternative mirror URI is invalid: {e}"))?;
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    // One entry per changed physical line: two replaced tokens on one line still get one block, and
+    // a line the rewrite does not touch gets none.
+    let mut comment_at: Vec<usize> = Vec::new();
     let is_deb822 = file.extension().and_then(|e| e.to_str()) == Some("sources");
     let is_pop_system = pop_os && file.file_name().is_some_and(|n| n == "system.sources");
     let mut replacements = Vec::new();
@@ -1025,6 +1040,7 @@ pub fn rewrite_source(
                     line.start + range.start..line.start + range.end,
                     selected_uri.to_string(),
                 ));
+                comment_at.push(line.start);
             }
         }
     } else {
@@ -1065,6 +1081,7 @@ pub fn rewrite_source(
                             ..stanza_range.start + token.range.end,
                         selected_uri.to_string(),
                     ));
+                    comment_at.push(stanza_range.start + token.line.start);
                 } else if let Some(uri) = entry.uris.get(i) {
                     skipped.push(format!(
                         "{}:{}: {}",
@@ -1125,6 +1142,17 @@ pub fn rewrite_source(
         }
     }
 
+    comment_at.sort_unstable();
+    comment_at.dedup();
+    let comments: String = alternatives
+        .iter()
+        .map(|uri| format!("# alternative: {uri}{newline}"))
+        .collect();
+    if !comments.is_empty() {
+        // An insertion over an empty range at the line's first byte: strictly before the URI token
+        // on that line, and inside no replaced range, so the two edits of one line land cleanly.
+        replacements.extend(comment_at.into_iter().map(|at| (at..at, comments.clone())));
+    }
     let content = apply_replacements(text, replacements);
     let mut files = vec![PlannedFile {
         path: file.to_path_buf(),
@@ -1178,8 +1206,15 @@ mod tests {
         let expected = "# Keep header\r\ndeb [arch=amd64 signed-by=/key] https://mirror.example/ubuntu/ noble main # keep comment\r\ndeb-src https://security.ubuntu.com/ubuntu noble-security main\r\ndeb https://ppa.example/ubuntu noble main\r\n";
         let path = Path::new("/etc/apt/sources.list");
         let hosts = listed(&["archive.ubuntu.com", "mirror.example"]);
-        let result =
-            rewrite_source(input, path, "https://mirror.example/ubuntu/", &hosts, false).unwrap();
+        let result = rewrite_source(
+            input,
+            path,
+            "https://mirror.example/ubuntu/",
+            &[],
+            &hosts,
+            false,
+        )
+        .unwrap();
         assert_eq!(result.files.len(), 1);
         assert_eq!(result.files[0].content, expected);
         assert!(!result.files[0].create_new);
@@ -1187,6 +1222,7 @@ mod tests {
             expected,
             path,
             "http://archive.ubuntu.com/ubuntu",
+            &[],
             &hosts,
             false,
         )
@@ -1210,8 +1246,15 @@ mod tests {
             ("security.ubuntu.com", "/"),
         ]);
         let path = Path::new("/etc/apt/sources.list");
-        let plan = rewrite_source(input, path, "https://mirror.example/ubuntu/", &hosts, false)
-            .expect("the selected mirror is valid");
+        let plan = rewrite_source(
+            input,
+            path,
+            "https://mirror.example/ubuntu/",
+            &[],
+            &hosts,
+            false,
+        )
+        .expect("the selected mirror is valid");
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].content, expected);
         // Each refusal names the file, the line and the host, so the printed report is actionable
@@ -1258,8 +1301,15 @@ mod tests {
         ]);
         let input = "deb http://ftp.uni-stuttgart.de/debian trixie main\ndeb http://archive.ubuntu.com/ubuntu noble main\n";
         let expected = "deb http://ftp.uni-stuttgart.de/debian trixie main\ndeb https://mirror.example/ubuntu/ noble main\n";
-        let plan = rewrite_source(input, path, "https://mirror.example/ubuntu/", &hosts, false)
-            .expect("the selected mirror is valid");
+        let plan = rewrite_source(
+            input,
+            path,
+            "https://mirror.example/ubuntu/",
+            &[],
+            &hosts,
+            false,
+        )
+        .expect("the selected mirror is valid");
         assert_eq!(
             plan.files[0].content, expected,
             "the Debian line is untouched"
@@ -1421,6 +1471,7 @@ mod tests {
             input,
             Path::new("/etc/apt/sources.list"),
             "https://mirror.example/ubuntu/",
+            &[],
             &hosts,
             false,
         )
@@ -1447,6 +1498,7 @@ mod tests {
             input,
             Path::new("/etc/apt/sources.list"),
             "https://mirror.example/ubuntu/",
+            &[],
             &hosts,
             false,
         )
@@ -1661,6 +1713,7 @@ mod tests {
             input,
             Path::new("/etc/apt/sources.list"),
             "https://mirror.example/ubuntu/",
+            &[],
             &hosts,
             false,
         )
@@ -1732,18 +1785,134 @@ mod tests {
         let expected = "# top\r\nTypes: deb\r\nURIs: https://mirror.example/ubuntu/\r\n https://ppa.example/ubuntu\r\nSuites: noble noble-updates\r\nComponents: main\r\nSigned-By: /usr/share/keyrings/ubuntu.gpg\r\n\r\nTypes: deb\r\nURIs: http://archive.ubuntu.com/ubuntu\r\nSuites: noble\r\nEnabled: no\r\n\r\nTypes: deb\r\nURIs: http://archive.ubuntu.com/ubuntu\r\nSuites: noble-security\r\n";
         let hosts = listed(&["archive.ubuntu.com", "mirror.example"]);
         let path = Path::new("ubuntu.sources");
-        let result =
-            rewrite_source(input, path, "https://mirror.example/ubuntu/", &hosts, false).unwrap();
+        let result = rewrite_source(
+            input,
+            path,
+            "https://mirror.example/ubuntu/",
+            &[],
+            &hosts,
+            false,
+        )
+        .unwrap();
         assert_eq!(result.files[0].content, expected);
         let round_trip = rewrite_source(
             expected,
             path,
             "http://archive.ubuntu.com/ubuntu",
+            &[],
             &hosts,
             false,
         )
         .unwrap();
         assert_eq!(round_trip.files[0].content, input);
+    }
+
+    /// APPLY-7: a checked alternative is one `# alternative: <uri>` comment line above the line the
+    /// rewrite changes, in the order the plan carries it and never in any other order. Two changed
+    /// lines each get the block, and the file's CRLF ending survives the insertion.
+    #[test]
+    fn alternatives_go_above_every_changed_line_in_rank_order() {
+        let input = "# keep\r\ndeb http://archive.ubuntu.com/ubuntu noble main\r\ndeb http://archive.ubuntu.com/ubuntu noble-updates main\r\ndeb http://archive.ubuntu.com/ubuntu noble-backports main\r\n";
+        let one = "# alternative: https://a.example/ubuntu\r\n";
+        let two = "# alternative: https://b.example/ubuntu\r\n";
+        let expected = format!(
+            "# keep\r\n{one}{two}deb https://m.example/ubuntu noble main\r\n{one}{two}deb https://m.example/ubuntu noble-updates main\r\n{one}{two}deb https://m.example/ubuntu noble-backports main\r\n"
+        );
+        let alternatives = vec![
+            "https://a.example/ubuntu".to_string(),
+            "https://b.example/ubuntu".to_string(),
+        ];
+        let path = Path::new("/etc/apt/sources.list");
+        let hosts = listed(&["archive.ubuntu.com", "m.example"]);
+        let plan = rewrite_source(
+            input,
+            path,
+            "https://m.example/ubuntu",
+            &alternatives,
+            &hosts,
+            false,
+        )
+        .expect("the alternatives are valid");
+        assert_eq!(plan.files[0].content, expected);
+        // The same file with no alternative is the byte-preserving rewrite the round-trip tests pin:
+        // the comment lines are the only difference an alternative makes.
+        let none = rewrite_source(input, path, "https://m.example/ubuntu", &[], &hosts, false)
+            .expect("the selected mirror is valid");
+        assert_eq!(
+            none.files[0].content,
+            expected.replace(one, "").replace(two, "")
+        );
+    }
+
+    /// A deb822 `# alternative:` block sits above each changed URI line, including a continuation
+    /// line of a multi-`URIs:` field: the comment is above the line that changed, never at the top of
+    /// the stanza, and the continuation line's own leading space is preserved.
+    #[test]
+    fn deb822_alternatives_go_above_each_changed_uri_line() {
+        let input = "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\n http://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n";
+        let expected = "Types: deb\n# alternative: https://a.example/ubuntu\n# alternative: https://b.example/ubuntu\nURIs: https://m.example/ubuntu\n# alternative: https://a.example/ubuntu\n# alternative: https://b.example/ubuntu\n https://m.example/ubuntu\nSuites: noble\nComponents: main\n";
+        let alternatives = vec![
+            "https://a.example/ubuntu".to_string(),
+            "https://b.example/ubuntu".to_string(),
+        ];
+        let hosts = listed(&["archive.ubuntu.com", "m.example"]);
+        let plan = rewrite_source(
+            input,
+            Path::new("ubuntu.sources"),
+            "https://m.example/ubuntu",
+            &alternatives,
+            &hosts,
+            false,
+        )
+        .expect("the alternatives are valid");
+        assert_eq!(plan.files[0].content, expected);
+    }
+
+    /// Two URIs replaced on one physical line are one changed line, so the block goes above it once;
+    /// two blocks there would be a rewrite that changed more than the comment rule describes.
+    #[test]
+    fn a_line_with_two_replaced_tokens_gets_the_block_once() {
+        let input = "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n";
+        let expected = "Types: deb\n# alternative: https://a.example/ubuntu\nURIs: https://m.example/ubuntu https://m.example/ubuntu\nSuites: noble\nComponents: main\n";
+        let alternatives = vec!["https://a.example/ubuntu".to_string()];
+        let hosts = listed(&["archive.ubuntu.com", "m.example"]);
+        let plan = rewrite_source(
+            input,
+            Path::new("ubuntu.sources"),
+            "https://m.example/ubuntu",
+            &alternatives,
+            &hosts,
+            false,
+        )
+        .expect("the alternative is valid");
+        assert_eq!(plan.files[0].content, expected);
+    }
+
+    /// An alternative is validated before any planning, the same fail-closed way the selected URI is:
+    /// no `# alternative:` line can carry a newline or a scheme the selected mirror could not have.
+    #[test]
+    fn an_invalid_alternative_is_refused_before_any_planning() {
+        let input = "deb http://archive.ubuntu.com/ubuntu noble main\n";
+        let path = Path::new("/etc/apt/sources.list");
+        let hosts = listed(&["archive.ubuntu.com", "m.example"]);
+        for bad in [
+            "ftp://a.example/ubuntu",
+            "https://a.example/ubuntu\nEvil: yes",
+        ] {
+            let refused = rewrite_source(
+                input,
+                path,
+                "https://m.example/ubuntu",
+                &[bad.to_string()],
+                &hosts,
+                false,
+            );
+            let message = refused.expect_err("an invalid alternative is refused");
+            assert!(
+                message.starts_with("alternative mirror URI is invalid:"),
+                "{bad:?} was refused with {message:?}"
+            );
+        }
     }
 
     #[test]
@@ -1753,8 +1922,15 @@ mod tests {
         let expected_security = "Types: deb\r\nURIs: http://apt.pop-os.org/ubuntu\r\nSuites: jammy-security\r\nComponents: main\r\nEnabled: yes\r\nSigned-By: /usr/share/keyrings/pop-archive-keyring.gpg\r\nX-Repolib-Name: Pop_OS Security\r\n";
         let path = Path::new("/etc/apt/sources.list.d/system.sources");
         let hosts = listed(&["apt.pop-os.org", "mirror.example"]);
-        let result =
-            rewrite_source(input, path, "https://mirror.example/ubuntu/", &hosts, true).unwrap();
+        let result = rewrite_source(
+            input,
+            path,
+            "https://mirror.example/ubuntu/",
+            &[],
+            &hosts,
+            true,
+        )
+        .unwrap();
         assert_eq!(result.files.len(), 2);
         assert_eq!(result.files[0].path, path);
         assert_eq!(result.files[0].content, expected_main);
@@ -1771,6 +1947,7 @@ mod tests {
             security_only,
             path,
             "https://mirror.example/ubuntu/",
+            &[],
             &hosts,
             true,
         )
@@ -1785,8 +1962,15 @@ mod tests {
             std::env::temp_dir().join(format!("apt-scout-rewrite-plan-{}", std::process::id()));
         let path = root.join("sources.list");
         let input = "deb http://archive.ubuntu.com/ubuntu noble main\n";
-        let result =
-            rewrite_source(input, &path, "https://mirror.example/ubuntu/", &[], false).unwrap();
+        let result = rewrite_source(
+            input,
+            &path,
+            "https://mirror.example/ubuntu/",
+            &[],
+            &[],
+            false,
+        )
+        .unwrap();
         assert_eq!(
             result.files[0].content,
             "deb https://mirror.example/ubuntu/ noble main\n"
@@ -1802,6 +1986,7 @@ mod tests {
                 input,
                 Path::new("sources.list"),
                 "http://user@evil.example/",
+                &[],
                 HOSTS,
                 false
             )

@@ -677,6 +677,10 @@ A merged slice is not a completed user inspection.
   writer receives, and `TUI-5`'s selection stops being wider than what the writer is given.
   The human ruled on 2026-12-15 that it is implemented now, not after `D16`; its spec delta lands in
   its own pull request, before the code.
+  The design is settled by `docs/spec/apply.md` `APPLY-7` and `docs/spec/tui.md` `TUI-5` with `TUI-7`'s
+  confirmation dialog, ADR-0006 (alternatives are comments, not config) and `docs/threat-model.md` B4 and
+  A10 (the plan comes from the same process, every byte is digest-bound, a keystroke carries no data);
+  no ruling moves.
   [brief](docs/tasks/D106.md), and what it does not do: no second write path, no non-interactive alternatives.
   [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
