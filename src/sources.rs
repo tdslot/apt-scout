@@ -1922,6 +1922,31 @@ mod tests {
         }
     }
 
+    /// The comment block is copied per changed line, so the count is refused before anything is
+    /// allocated: a selection past `MAX_ALTERNATIVES` never reaches the rewrite.
+    #[test]
+    fn too_many_alternatives_are_refused_before_any_copy() {
+        let input = "deb http://archive.ubuntu.com/ubuntu noble main\n";
+        let path = Path::new("/etc/apt/sources.list");
+        let hosts = listed(&["archive.ubuntu.com", "m.example"]);
+        let many: Vec<String> = (0..=crate::plan::MAX_ALTERNATIVES)
+            .map(|i| format!("https://a{i}.example/ubuntu"))
+            .collect();
+        let refused = rewrite_source(
+            input,
+            path,
+            "https://m.example/ubuntu",
+            &many,
+            &hosts,
+            false,
+        );
+        let message = refused.expect_err("too many alternatives are refused");
+        assert!(
+            message.starts_with("too many alternative mirrors:"),
+            "the cap refused with {message:?}"
+        );
+    }
+
     #[test]
     fn rewrite_pop_os_purely_splits_security_file_and_preserves_default_mirror() {
         let input = "# Pop source\r\nTypes: deb\r\nURIs: http://apt.pop-os.org/ubuntu\r\nSuites: jammy jammy-security jammy-updates jammy-backports\r\nComponents: main\r\nX-Repolib-Default-Mirror: http://apt.pop-os.org/ubuntu\r\nEnabled: yes\r\nSigned-By: /usr/share/keyrings/pop-archive-keyring.gpg\r\nX-Repolib-Name: Pop_OS\r\n";

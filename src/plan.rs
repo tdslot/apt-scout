@@ -627,7 +627,11 @@ mod tests {
             write.digest = sha256(bytes.as_bytes());
             write.new_bytes = bytes.into_bytes();
             Plan {
-                authority: Authority::Mirror { uri: "https://m.example/ubuntu".to_string(), proof: proof(), alternatives },
+                authority: Authority::Mirror {
+                    uri: "https://m.example/ubuntu".to_string(),
+                    proof: proof(),
+                    alternatives,
+                },
                 platform: Some(Platform::Ubuntu),
                 writes: vec![write],
             }
