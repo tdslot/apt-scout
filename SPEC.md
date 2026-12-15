@@ -163,7 +163,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `TUI-13` | `docs/spec/tui.md` | A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines that have already settled, each with a mark that matches its colour. | implemented |
 | `TUI-14` | `docs/spec/tui.md` | A view too small to show the whole plan MUST NOT be able to confirm it. | partial: the fit check measures the full screen, not the dialog box |
 | `TUI-15` | `docs/spec/tui.md` | A re-probe MUST invalidate every plan built before it. | implemented |
-| `TUI-16` | `docs/spec/tui.md` | Every dialog MUST draw as a centred box over the frame, with a border, a title, its content and its key footer inside the box. | planned |
+| `TUI-16` | `docs/spec/tui.md` | Every dialog MUST draw as a centred box over the frame, with a border, a title, its content and its key footer inside the box. | implemented |
 
 A row that claims `implemented` is a claim about shipped code, and `ROADMAP.md`
 records the pull request, and the evidence behind each line is archived under `docs/history/`;
