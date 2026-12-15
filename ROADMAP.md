@@ -597,13 +597,13 @@ A merged slice is not a completed user inspection.
   wrong, and fragment matching exists because the border mask can interrupt a word, so closing it needs a rule
   that keeps real captures green. Raised as P2 by the review of #199. [SPEC: docs/spec/testing.md]
 - [ ] **D114 — PENDING.** The D113 review P2: the header release line interpolates `info.codename` and
-  `info.arch` raw (`src/tui.rs:1595-1601`), so an empty value would print empty where every other unknown
+  `info.arch` raw (`src/tui.rs:1651-1652`), so an empty value would print empty where every other unknown
   header field prints `unknown`; the test’s `missing` struct keeps `info()`’s codename and arch
-  (`src/tui.rs:2786-2794`), so the empty case is untested. Raised by the review of #202. [SPEC: docs/spec/tui.md]
+  (`src/tui.rs:3093-3100`), so the empty case is untested. Raised by the review of #202. [SPEC: docs/spec/tui.md]
 - [ ] **D115 — PENDING.** Two small defects the D113 review found: the panel draws nothing at all when its
-  inner height is zero (`src/tui.rs:1826-1828`), so the `… N more` count TUI-1 requires disappears with
-  it, and two test doc comments still describe the old rule (`src/tui.rs:2769-2771` says the dash,
-  `:4432-4434` says the 80x24 panel has room for every fact). Raised by the review of #202. [SPEC: docs/spec/tui.md]
+  inner height is zero (`src/tui.rs:1880-1886`), so the `… N more` count TUI-1 requires disappears with
+  it, and two test doc comments still describe the old rule (`src/tui.rs:3075` says the dash,
+  `:4951` says the 80x24 panel has room for every fact). Raised by the review of #202. [SPEC: docs/spec/tui.md]
 - [x] **D116 — DONE as [#205](https://github.com/tdslot/apt-scout/pull/205) (`43b405e`).** The TUI visual pass
   from the user's `D16` inspection, with no write path touched. Dialogs are a centred bordered box over the
   frame (`box_width`, `box_inner`, keys inside the border) with the frame behind dimmed by `Modifier::DIM` over
@@ -648,7 +648,7 @@ A merged slice is not a completed user inspection.
   `/tmp/apt-scout-captures/<revision>/` beside it, each `<name>.txt` readable without a terminal.
   What is already known and is not a new defect: the AS cell and the panel's `ip:`/`as:` read `unknown` (the scene
   answers no geolocation), localization is a non-decision (`D79`), `D97` collapses the host cell at a narrow width,
-  `D98` can lose a wide character's ellipsis, and `D106` leaves checked alternatives out of the plan.
+  `D98` can lose a wide character's ellipsis.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
 - [x] **D113 — DONE as [#202](https://github.com/tdslot/apt-scout/pull/202).** The frame takes the user’s

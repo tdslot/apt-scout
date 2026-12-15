@@ -203,7 +203,7 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   The primary and the alternatives MUST then be recomputed as the selection rule above states.
   While a re-probe runs the screen MUST report the work as the progress screen reports the first probe,
   with the same phase text and the same counts for the same work.
-- `TUI-16` (planned) Every dialog MUST draw as a centred box over the frame, with a border, a title, its content
+- `TUI-16` Every dialog MUST draw as a centred box over the frame, with a border, a title, its content
   and its key footer inside the box.
   The box MUST be centred horizontally and vertically in the frame, at most eighty cells wide and at
   most the frame width minus two cells.
