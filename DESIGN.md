@@ -119,8 +119,9 @@ When the inspector sits under the table the pocket row folds into the title as
 `02 / INSPECTOR  [ -updates ]   -security` and both dividers are dropped, so at 80x24 the panel draws all
 nine fact rows and no `… N more`.
 At 80x24 the frame spends its 24 rows: 1 badge row, 1 rule, 1 section line, 1 table top border, 1 table
-header, 4 mirror rows (the fourth blank when fewer are ranked), 1 table bottom border, 1 inspector top border carrying the pocket row, 9 inspector
-fact rows, 1 inspector bottom border, 1 rule, 1 summary line and 1 key bar: 24 rows.
+header, 4 mirror rows (the fourth blank when fewer are ranked), 1 table bottom border, 1 inspector top
+border carrying the pocket row, 9 inspector fact rows, 1 inspector bottom border, 1 rule, 1 summary line
+and 1 key bar: 24 rows.
 A fact the run could not learn prints `unknown` in `Secondary`, and a measurement the run never took
 prints `—` in `Secondary`.
 When the frame is shorter still, the panel cuts at a line boundary and says `… N more` while the table
