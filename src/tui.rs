@@ -50,13 +50,11 @@ pub struct Entry {
 /// host, the country, the link, the latency, the speed with its bar, the lag, the AS, the signature, and
 /// the verdict in words (DESIGN.md, the table).
 const HEADERS: [&str; 11] = [
-    "", "#", "HOST", "CC", "LINK", "LATENCY", "MB/s", "BEHIND", "AS", "VERIFIED", "REC",
+    "", "#", "HOST", "CC", "LINK", "LATENCY", "MB/s", "BEHIND", "AS", "VERIFIED", "",
 ];
 /// The same columns without the country, the scheme and the AS: what a terminal under a hundred columns
 /// can hold and still show the host, the numbers and the verdict (DESIGN.md, the table).
-const COMPACT_HEADERS: [&str; 8] = [
-    "", "#", "HOST", "LATENCY", "MB/s", "BEHIND", "VERIFIED", "REC",
-];
+const COMPACT_HEADERS: [&str; 8] = ["", "#", "HOST", "LATENCY", "MB/s", "BEHIND", "VERIFIED", ""];
 /// The keys the frame offers, per focused section: [`key_bar_text`] builds them and the footer names
 /// nothing else (docs/spec/tui.md, TUI-1 and TUI-6).
 fn lag_cell(secs: i64) -> String {
@@ -112,6 +110,20 @@ pub struct Model<'a> {
     /// what the confirmation's `y` can do and the user must not have to remember it
     /// (docs/spec/tui.md, TUI-9 and TUI-10).
     pub root: bool,
+}
+
+/// What the frame's chrome says about the run beside the ranking: the identity header's fields and
+/// the footer's file count. Every string is escaped where the run composed it, so the renderer only
+/// draws it (DESIGN.md, geometry).
+pub struct RunInfo {
+    pub list_source: String,
+    pub distro: String,
+    pub release: String,
+    pub lts: bool,
+    pub codename: String,
+    pub arch: String,
+    pub country: Option<String>,
+    pub files: Option<usize>,
 }
 
 impl Model<'_> {
@@ -1129,11 +1141,11 @@ pub fn draw(
     model: &Model<'_>,
     state: &State,
     screen: &Screen,
-    list_source: &str,
+    info: &RunInfo,
     palette: Palette,
 ) {
     match screen {
-        Screen::Table => draw_frame(frame, model, state, list_source, palette),
+        Screen::Table => draw_frame(frame, model, state, info, palette),
         Screen::Help => draw_dialog(
             frame,
             " Help ",
@@ -1390,11 +1402,11 @@ fn draw_frame(
     frame: &mut Frame,
     model: &Model<'_>,
     state: &State,
-    list_source: &str,
+    info: &RunInfo,
     palette: Palette,
 ) {
     let area = frame.area();
-    // A short or narrow terminal collapses the branding to one identity line and drops the caution
+    // A short or narrow terminal collapses the branding to the badge alone and drops the caution
     // line rather than the rows the table needs: the wordmark is furniture and the mirrors are the
     // reason the screen exists (DESIGN.md, geometry).
     let roomy = area.height >= 30 && area.width >= 100;
@@ -1411,22 +1423,38 @@ fn draw_frame(
         Constraint::Length(1),
     ])
     .split(area);
-    let top = Layout::horizontal([
-        Constraint::Length(if roomy { 52 } else { 0 }),
-        Constraint::Fill(1),
-    ])
-    .split(areas[0]);
     if roomy {
+        let badge_width = badge_width(model, info, area.width);
+        let top = Layout::horizontal([
+            Constraint::Length(52),
+            Constraint::Fill(1),
+            Constraint::Length(badge_width),
+        ])
+        .split(areas[0]);
         frame.render_widget(
             ratatui::widgets::Paragraph::new(wordmark_lines(palette)),
             top[0],
         );
+        let (identity, badge) = identity_lines(
+            model,
+            info,
+            palette,
+            true,
+            usize::from(top[1].width).saturating_sub(1),
+            usize::from(top[2].width),
+        );
+        frame.render_widget(ratatui::widgets::Paragraph::new(identity), top[1]);
+        frame.render_widget(
+            ratatui::widgets::Paragraph::new(badge).alignment(ratatui::layout::Alignment::Right),
+            top[2],
+        );
+    } else {
+        let (_, badge) = identity_lines(model, info, palette, false, 0, usize::from(area.width));
+        frame.render_widget(
+            ratatui::widgets::Paragraph::new(badge).alignment(ratatui::layout::Alignment::Right),
+            areas[0],
+        );
     }
-    frame.render_widget(
-        ratatui::widgets::Paragraph::new(identity_lines(model, palette, roomy))
-            .alignment(ratatui::layout::Alignment::Right),
-        top[1],
-    );
     frame.render_widget(
         Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
         areas[1],
@@ -1435,7 +1463,7 @@ fn draw_frame(
         Paragraph::new(section_line(model, palette, state.focus == Focus::Table)),
         areas[2],
     );
-    draw_table(frame, model, state, list_source, palette, areas[3]);
+    draw_table(frame, model, state, info, palette, areas[3]);
     frame.render_widget(
         Paragraph::new(Span::styled(rule(area.width), palette.paint(Token::Rule))),
         areas[4],
@@ -1447,14 +1475,19 @@ fn draw_frame(
     let too_small = state.too_small.filter(|plan| plan.needs > area.height);
     let summary = match too_small {
         Some(too_small) => too_small_line(too_small, area.height, palette),
-        None => summary_line(model, state, palette),
+        None => summary_line(model, state, info, palette),
     };
     frame.render_widget(Paragraph::new(summary), areas[5]);
     if roomy {
         frame.render_widget(Paragraph::new(caution_line(model, palette)), areas[6]);
     }
     frame.render_widget(
-        Paragraph::new(key_bar(state.focus, too_small.is_none(), palette)),
+        Paragraph::new(key_bar(
+            state.focus,
+            too_small.is_none(),
+            area.width < 100,
+            palette,
+        )),
         areas[7],
     );
 }
@@ -1471,29 +1504,110 @@ fn rule(width: u16) -> String {
     "\u{2500}".repeat(usize::from(width))
 }
 
-/// What this run is, on the right of the wordmark: the distribution and the privilege, in the words the
-/// rest of the run uses.
-fn identity_lines(model: &Model<'_>, palette: Palette, roomy: bool) -> Vec<Line<'static>> {
-    let privilege = if model.root {
-        "ROOT / CAN WRITE"
+/// The badge's two words: who this run is (`DEMO` only in the offline fixture build) and what it may
+/// do (DESIGN.md, the badge). Pure, so both demo and non-demo words are asserted without the cfg.
+fn badge_words(root: bool, demo: bool) -> String {
+    let who = if demo {
+        "DEMO"
+    } else if root {
+        "ROOT"
     } else {
-        "NON-ROOT / READ ONLY"
+        "NON-ROOT"
     };
-    let badge = if model.root {
-        palette.paint(Token::Caution)
-    } else {
-        palette.paint(Token::Ice)
-    };
-    let mut lines = Vec::new();
-    if roomy {
-        lines.push(Line::from(Span::styled("APT SCOUT", palette.quiet())));
+    let privilege = if root { "CAN WRITE" } else { "READ ONLY" };
+    format!("{who} / {privilege}")
+}
+
+/// The badge's one-cell band: `Ice` fill when the run may not write, `Caution` when it may, plain
+/// text under `Depth::Mono` (DESIGN.md, the badge).
+fn badge_style(palette: Palette, root: bool) -> Style {
+    if matches!(palette.depth, Depth::Mono) {
+        return Style::new();
     }
-    lines.push(Line::from(Span::styled(format!(" {} ", privilege), badge)));
-    lines.push(Line::from(Span::styled(
-        format!("{} HOSTS", model.len()),
-        palette.quiet(),
-    )));
-    lines
+    let fill = if root { Token::Caution } else { Token::Ice };
+    let background = fill.colour(palette.depth).unwrap_or(Color::Reset);
+    let foreground = Token::Canvas.colour(palette.depth).unwrap_or(Color::Black);
+    Style::new().bg(background).fg(foreground)
+}
+
+/// How much of the top row the badge block takes: its longer line, leaving the wordmark its 52 cells
+/// and the identity at least one before the badge grows.
+fn badge_width(model: &Model<'_>, info: &RunInfo, area_width: u16) -> u16 {
+    let words = badge_words(model.root, cfg!(apt_scout_offline_demo));
+    let source = format!(
+        "{} / {} HOSTS",
+        info.list_source.to_ascii_uppercase(),
+        model.len()
+    );
+    let wanted = (words.chars().count() + 2).max(source.chars().count()) as u16;
+    wanted.min(area_width.saturating_sub(53)).max(1)
+}
+
+/// What this run is: the identity block beside the wordmark and the badge block at the right edge
+/// (DESIGN.md, geometry). Collapsed, only the badge line survives. A line too long for its area is
+/// ellipsized in place, the same mark the panel uses.
+fn identity_lines(
+    model: &Model<'_>,
+    info: &RunInfo,
+    palette: Palette,
+    roomy: bool,
+    identity_width: usize,
+    badge_width: usize,
+) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    let band = format!(
+        " {} ",
+        badge_words(model.root, cfg!(apt_scout_offline_demo))
+    );
+    let badge_line = Line::from(Span::styled(band, badge_style(palette, model.root)));
+    if !roomy {
+        return (Vec::new(), vec![clip_line(badge_line, badge_width)]);
+    }
+    let badge = vec![
+        badge_line,
+        Line::from(Span::styled(
+            format!(
+                "{} / {} HOSTS",
+                info.list_source.to_ascii_uppercase(),
+                model.len()
+            ),
+            palette.quiet(),
+        )),
+    ];
+    let badge = badge
+        .into_iter()
+        .map(|line| clip_line(line, badge_width))
+        .collect();
+    let distro = if info.distro.is_empty() {
+        "unknown"
+    } else {
+        info.distro.as_str()
+    };
+    let release = if info.release.is_empty() {
+        String::from("unknown")
+    } else if info.lts {
+        format!("{} LTS", info.release)
+    } else {
+        info.release.clone()
+    };
+    let country = info.country.as_deref().unwrap_or("unknown");
+    let identity = vec![
+        Line::from(vec![
+            Span::styled(format!("{distro} / MIRROR "), palette.quiet()),
+            Span::styled("SCOUT", palette.paint(Token::Mint)),
+        ]),
+        Line::from(Span::styled(
+            format!(
+                "{release} // {} // {} // {country}",
+                info.codename, info.arch
+            ),
+            palette.quiet(),
+        )),
+    ];
+    let identity = identity
+        .into_iter()
+        .map(|line| clip_line(line, identity_width))
+        .collect();
+    (identity, badge)
 }
 
 /// The section the screen is in, and how many mirrors each group holds.
@@ -1519,18 +1633,31 @@ fn section_line(model: &Model<'_>, palette: Palette, focused: bool) -> Line<'sta
     ])
 }
 
-/// What is selected: the primary mirror, and how many alternatives are checked with it.
-fn summary_line(model: &Model<'_>, state: &State, palette: Palette) -> Line<'static> {
+/// What is selected: the primary mirror's full URL, how many alternatives are checked with it, and
+/// how many apt source files carry a rewritable URI (docs/spec/tui.md, TUI-5).
+fn summary_line(
+    model: &Model<'_>,
+    state: &State,
+    info: &RunInfo,
+    palette: Palette,
+) -> Line<'static> {
     let (primary, alternatives) = primary_and_alternatives(model, state);
     let primary = primary
-        .and_then(|row| model.entries.get(row))
-        .map(|entry| entry.host.clone());
+        .and_then(|row| model.facts.get(row))
+        .map(|facts| facts.url.clone());
     let alternatives = alternatives.len();
+    let files = match info.files {
+        Some(count) if count > 0 => count.to_string(),
+        _ => String::from("\u{2014}"),
+    };
     match primary {
-        Some(host) => Line::from(vec![
+        Some(url) => Line::from(vec![
             Span::styled("PRIMARY  ", palette.quiet()),
-            Span::styled(host, palette.paint(Token::Mint)),
-            Span::styled(format!("   /   {alternatives} ALT"), palette.quiet()),
+            Span::styled(url, palette.paint(Token::Mint)),
+            Span::styled(
+                format!("   /   {alternatives} ALT   /   {files} FILE"),
+                palette.quiet(),
+            ),
         ]),
         None => Line::from(Span::styled(
             "PRIMARY  none checked: Space marks a mirror",
@@ -1562,10 +1689,10 @@ fn caution_line(model: &Model<'_>, palette: Palette) -> Line<'static> {
 }
 
 /// The key bar: mint on the canvas, the one inverted band on the screen, so the keys are the last thing
-/// the eye lands on and never in the way (DESIGN.md, hierarchy). It names the focused section's keys
-/// and the ones that work everywhere, so a key that does nothing here is never advertised
-/// (docs/spec/tui.md, TUI-6 and TUI-12).
-fn key_bar(focus: Focus, allow_enter: bool, palette: Palette) -> Line<'static> {
+/// the eye lands on and never in the way (DESIGN.md, hierarchy). It names its keys in one fixed order
+/// whatever section is focused, and under a hundred columns drops the two that would push the rest off
+/// an eighty-column bar (docs/spec/tui.md, TUI-1, TUI-6 and TUI-12).
+fn key_bar(focus: Focus, allow_enter: bool, narrow: bool, palette: Palette) -> Line<'static> {
     let style = Style::new()
         .bg(Token::Mint.colour(Depth::Ansi16).unwrap_or(Color::Green))
         .fg(Color::Black);
@@ -1577,45 +1704,27 @@ fn key_bar(focus: Focus, allow_enter: bool, palette: Palette) -> Line<'static> {
     let text = format!(
         " {}{} ",
         focus_mark(focus == Focus::Buttons),
-        key_bar_text(focus, allow_enter)
+        key_bar_text(allow_enter, narrow)
     );
     Line::from(Span::styled(text, style))
 }
 
-/// The keys one footer names: the focused section's own, then the ones every section has. `allow_enter`
-/// is false while the plan the terminal cannot draw is still waiting, because a bar names only the keys
-/// that act there and `Enter` would not open anything (docs/spec/tui.md, TUI-9 and TUI-14). Every item
-/// is short enough that the longest footer fits an eighty-column bar whole, so no key ever falls off
-/// the end of the line that lists it.
-fn key_bar_text(focus: Focus, allow_enter: bool) -> String {
-    let mut keys: Vec<&str> = Vec::new();
-    match focus {
-        Focus::Table => {
-            keys.push("q/Esc quit");
-            keys.push("\u{2191}\u{2193} move");
-            keys.push("Space check");
-            if allow_enter {
-                keys.push("Enter plan");
-            }
-        }
-        Focus::Detail => {
-            keys.push("\u{2191}\u{2193} move");
-            keys.push("\u{2190}/\u{2192} pocket");
-            keys.push("Space check");
-            if allow_enter {
-                keys.push("Enter plan");
-            }
-        }
-        Focus::Buttons => {
-            if allow_enter {
-                keys.push("Enter plan");
-            }
-            keys.push("Esc quit");
-        }
+/// The keys one footer names, in the order docs/spec/tui.md TUI-1 states. `allow_enter` is false
+/// while the plan the terminal cannot draw is still waiting, because a bar names only the keys that
+/// act there and `Enter` would not open anything (TUI-9 and TUI-14). `narrow` drops `Tab focus` and
+/// `←→ pocket` so the remaining items fit an eighty-column bar whole.
+fn key_bar_text(allow_enter: bool, narrow: bool) -> String {
+    let mut keys: Vec<&str> = vec!["\u{2191}\u{2193} move", "Space check"];
+    if !narrow {
+        keys.push("Tab focus");
+        keys.push("\u{2190}\u{2192} pocket");
     }
-    keys.push("Tab");
+    if allow_enter {
+        keys.push("Enter plan");
+    }
     keys.push("r probe");
     keys.push("? help");
+    keys.push("q/Esc quit");
     keys.join(" \u{b7} ")
 }
 
@@ -1623,7 +1732,7 @@ fn draw_table(
     frame: &mut Frame,
     model: &Model<'_>,
     state: &State,
-    list_source: &str,
+    info: &RunInfo,
     palette: Palette,
     area: Rect,
 ) {
@@ -1637,14 +1746,15 @@ fn draw_table(
         area.width
     };
     let panel_inner = usize::from(panel_width.saturating_sub(2));
-    let lines = panel_lines(model, state, list_source, panel_inner);
-    // The panel takes the rows its facts need, and never more than leaves three rows of table: TUI-1
-    // makes "a narrow terminal hides nothing" a MUST, so a truncation at a small size is the
-    // terminal's and not the panel's (docs/spec/tui.md, TUI-1; DESIGN.md, density).
+    let lines = panel_lines(model, state, info, palette, panel_inner);
+    // The panel takes the rows its facts need, and never more than leaves three rows of table: the
+    // table's border, its header, three mirror rows and its bottom border are six cells. TUI-1 makes
+    // "three rows of table" the floor, so a truncation at a small size is the panel's and never the
+    // table's (docs/spec/tui.md, TUI-1; DESIGN.md, density).
     let panel_room = if inspector_beside {
         area.height
     } else {
-        area.height.saturating_sub(3)
+        area.height.saturating_sub(6)
     };
     // A cut fact list is counted: the last line the panel draws says how many it kept back, and the
     // `… N more` mark never stands in for a fact that was clipped on its own line (TUI-1).
@@ -1698,13 +1808,9 @@ fn draw_table(
     let mut table_state = TableState::default();
     table_state.select(state.cursor);
     frame.render_stateful_widget(table, areas[0], &mut table_state);
-    let body: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(
-        Paragraph::new(body).block(Block::bordered().title(panel_title(
-            state.pocket,
-            state.focus == Focus::Detail,
-            palette,
-        ))),
+        Paragraph::new(lines)
+            .block(Block::bordered().title(panel_title(state.focus == Focus::Detail, palette))),
         areas[1],
     );
 }
@@ -1713,7 +1819,7 @@ fn draw_table(
 /// where `N` is how many lines were kept back. A cut at a line boundary and a fact clipped in place
 /// are two different marks, and neither ever stands in for the other (docs/spec/tui.md, TUI-1;
 /// DESIGN.md, density).
-fn counted_cut(lines: Vec<String>, inner: usize) -> Vec<String> {
+fn counted_cut(lines: Vec<Line<'static>>, inner: usize) -> Vec<Line<'static>> {
     if lines.len() <= inner {
         return lines;
     }
@@ -1722,8 +1828,8 @@ fn counted_cut(lines: Vec<String>, inner: usize) -> Vec<String> {
     }
     let keep = inner - 1;
     let left_out = lines.len() - keep;
-    let mut out: Vec<String> = lines.into_iter().take(keep).collect();
-    out.push(format!("\u{2026} {left_out} more"));
+    let mut out: Vec<Line<'static>> = lines.into_iter().take(keep).collect();
+    out.push(Line::from(format!("\u{2026} {left_out} more")));
     out
 }
 
@@ -1732,25 +1838,17 @@ fn counted_cut(lines: Vec<String>, inner: usize) -> Vec<String> {
 /// (review of #180).
 const INSPECTOR_WIDTH: u16 = 47;
 
-/// The panel's title: `Detail` and the pocket being shown, the active one in brackets. The marker lives
-/// here because a title costs no content row, and drawn as a fact it pushed `redirects to`, `status` and
-/// `selected:` off the bottom at 80x24 (review of #180, TUI-1). `Ice` is the active pocket's role
-/// (DESIGN.md, geometry).
-fn panel_title(pocket: Pocket, focused: bool, palette: Palette) -> Line<'static> {
-    let (middle, active) = match pocket {
-        Pocket::Updates => (" ", "[ -updates ]"),
-        Pocket::Security => ("   -updates   ", "[ -security ]"),
-    };
-    let tail = match pocket {
-        Pocket::Updates => "   -security ",
-        Pocket::Security => " ",
-    };
+/// The inspector's title: `02 / INSPECTOR`, styled like `01 / MIRROR INDEX`. The pocket row moved to
+/// the content lines, so the title names the section and nothing else (DESIGN.md, geometry).
+fn panel_title(focused: bool, palette: Palette) -> Line<'static> {
     Line::from(vec![
-        Span::styled(focus_mark(focused), palette.accent()),
-        Span::styled("Detail ", palette.accent()),
-        Span::styled(middle, palette.quiet()),
-        Span::styled(active, palette.ice()),
-        Span::styled(tail, palette.quiet()),
+        Span::styled(focus_mark(focused), palette.paint(Token::Orange)),
+        Span::styled("02", palette.paint(Token::Orange)),
+        Span::styled(" / ", palette.quiet()),
+        Span::styled(
+            "INSPECTOR".to_string(),
+            palette.paint(Token::Body).patch(palette.bold()),
+        ),
     ])
 }
 
@@ -1767,92 +1865,187 @@ fn clip(text: &str, width: usize) -> String {
     format!("{keep}…")
 }
 
-/// The scheme a URL was written with, or `?` when it has none.
-fn scheme_of(url: &str) -> &str {
-    url.split_once("://").map_or("?", |(scheme, _)| scheme)
+/// Cut a styled line to `width` characters, marking the cut with an ellipsis: the same in-place rule
+/// `clip` applies to plain text, kept per span so a tick or a pocket keeps its role.
+fn clip_line(line: Line<'static>, width: usize) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    let total: usize = line
+        .spans
+        .iter()
+        .map(|span| span.content.chars().count())
+        .sum();
+    if total <= width {
+        return line;
+    }
+    let mut left = width - 1;
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for span in line.spans {
+        let count = span.content.chars().count();
+        let style = span.style;
+        if count <= left {
+            left -= count;
+            spans.push(Span::styled(span.content.into_owned(), style));
+        } else {
+            let kept: String = span.content.chars().take(left).collect();
+            spans.push(Span::styled(format!("{kept}\u{2026}"), style));
+            left = 0;
+            break;
+        }
+    }
+    if left > 0 {
+        spans.push(Span::raw("\u{2026}"));
+    }
+    Line::from(spans)
 }
 
-/// The panel's lines, one fact per line so nothing hides behind a column width. The list source is
-/// stated once because it is a fact about the list, not about the mirror (docs/spec/tui.md, TUI-3),
-/// and the selection is stated once because it is what the write would use (TUI-5).
-fn panel_lines(model: &Model<'_>, state: &State, list_source: &str, width: usize) -> Vec<String> {
-    let mut out = vec![clip(&format!("mirrors: {list_source}"), width)];
+/// The inspector's lines, in the order docs/spec/tui.md TUI-3 states. Each line is clipped in place
+/// at the panel's inner width, so a fact too long for its line ends in an ellipsis and a line that
+/// does not fit the panel at all is counted by `counted_cut`.
+fn panel_lines(
+    model: &Model<'_>,
+    state: &State,
+    info: &RunInfo,
+    palette: Palette,
+    width: usize,
+) -> Vec<Line<'static>> {
     let Some(row) = state.cursor else {
-        out.push(clip("no mirror to show", width));
-        return out;
+        return vec![Line::from(clip("no mirror to show", width))];
     };
     if let Some(rejected) = model.rejected.get(row.wrapping_sub(model.entries.len()))
         && row >= model.entries.len()
     {
         // A refused row has no measurements, so the panel shows the reason instead of them.
-        out.push(clip(&rejected.host, width));
-        out.push(clip(
-            &format!("status: rejected ({})", rejected.kind),
-            width,
-        ));
-        out.push(clip(&format!("reason: {}", rejected.why), width));
-        out.push(clip("not checkable: the probe refused this mirror", width));
-        return out;
+        return vec![
+            Line::from(clip(&rejected.host, width)),
+            Line::from(clip(
+                &format!("status: rejected ({})", rejected.kind),
+                width,
+            )),
+            Line::from(clip(&format!("reason: {}", rejected.why), width)),
+            Line::from(clip("not checkable: the probe refused this mirror", width)),
+        ];
     }
     let (Some(entry), Some(facts)) = (model.entries.get(row), model.facts.get(row)) else {
-        out.push(clip("no mirror to show", width));
-        return out;
+        return vec![Line::from(clip("no mirror to show", width))];
     };
-    out.push(clip(&facts.url, width));
-    // The pocket being shown is marked in the border's title, not here: a title costs no content row,
-    // and a marker drawn as a fact cost three of them at 80x24 (review of #180, TUI-1).
-    let same = if facts.same_as {
-        " (same as server)"
+    let pocket_name = match state.pocket {
+        Pocket::Updates => "updates",
+        Pocket::Security => "security",
+    };
+    let divider = || {
+        Line::from(Span::styled(
+            "\u{2500}".repeat(width),
+            palette.paint(Token::Rule),
+        ))
+    };
+    let mut out: Vec<Line<'static>> = Vec::new();
+    out.push(Line::from(clip(&facts.url, width)));
+    out.push(Line::from(clip(
+        &format!("{} / {}", facts.place, facts.ip),
+        width,
+    )));
+    let as_line = if facts.as_number == "unknown" {
+        String::from("unknown")
     } else {
-        ""
+        format!("AS{} / {}", facts.as_number, facts.as_name)
     };
-    out.push(clip(
-        &format!(
-            "country: {}  ip: {}  as: {}{same}",
-            facts.place, facts.ip, facts.as_label
+    out.push(Line::from(clip(&as_line, width)));
+    out.push(divider());
+    let updates_active = state.pocket == Pocket::Updates;
+    let updates = if updates_active {
+        "[ -updates ]"
+    } else {
+        "-updates"
+    };
+    let security = if updates_active {
+        "-security"
+    } else {
+        "[ -security ]"
+    };
+    let pocket_row = Line::from(vec![
+        Span::styled(
+            updates.to_string(),
+            if updates_active {
+                palette.ice()
+            } else {
+                palette.quiet()
+            },
         ),
-        width,
-    ));
-    // The column and the panel use one word for one value: the table's `latency` is the time to
-    // first byte (docs/spec/pipeline.md step 7), and the panel does not rename it.
-    out.push(clip(
-        &format!(
-            "scheme: {}  latency: {} ms  throughput: {}",
-            scheme_of(&facts.url),
-            entry.latency_ms,
-            throughput_cell(entry.throughput_bps)
+        Span::styled("   ", palette.quiet()),
+        Span::styled(
+            security.to_string(),
+            if updates_active {
+                palette.quiet()
+            } else {
+                palette.ice()
+            },
         ),
+    ]);
+    out.push(clip_line(pocket_row, width));
+    let (date, behind) = match state.pocket {
+        Pocket::Updates => (
+            Some(facts.updates_date.clone()),
+            Some(facts.updates_behind.clone()),
+        ),
+        Pocket::Security => (facts.security_date.clone(), facts.security_behind.clone()),
+    };
+    match date {
+        Some(date) => {
+            out.push(Line::from(clip(&format!("Date {date}"), width)));
+            if let Some(behind) = behind {
+                let ranking = if updates_active {
+                    " / ranking input"
+                } else {
+                    ""
+                };
+                out.push(Line::from(clip(
+                    &format!("Behind {behind}{ranking}"),
+                    width,
+                )));
+            }
+        }
+        None => out.push(Line::from(clip("Date no InRelease", width))),
+    }
+    out.push(Line::from(clip(
+        &format!("InRelease (-{pocket_name})"),
         width,
-    ));
-    out.push(clip(&format!("-updates: {}", facts.updates_text), width));
-    out.push(clip(&format!("-security: {}", facts.security_text), width));
-    // The signature line is scoped to the pocket above it: the panel holds one proof, the `-updates`
-    // one the ranking used, so in the `-security` pocket it says what that pocket has rather than
-    // lending the updates proof to a suite it never described (security pass on #180).
+    )));
     match state.pocket {
-        Pocket::Updates => out.push(clip(
-            &format!("signature: {}  (InRelease -updates)", facts.signature_text),
+        Pocket::Updates => {
+            let line = if facts.signature_text == "verified" {
+                Line::from(Span::styled(
+                    "\u{2713} Signature verified".to_string(),
+                    palette.good(),
+                ))
+            } else {
+                Line::from(Span::styled(
+                    format!("Signature {}", facts.signature_text),
+                    palette.warn(),
+                ))
+            };
+            out.push(clip_line(line, width));
+        }
+        Pocket::Security => out.push(Line::from(clip(
+            "Signature not measured for -security",
             width,
-        )),
-        // The subject, not the value: the `-security` line above already carried the value, and a
-        // second copy of it named nothing (review of #180).
-        Pocket::Security => out.push(clip("signature: not measured for -security", width)),
+        ))),
     }
-    if let Some(host) = &facts.redirect {
-        out.push(clip(&format!("redirects to {host}"), width));
+    out.push(divider());
+    if entry.recommended {
+        out.push(clip_line(
+            Line::from(vec![
+                Span::styled("Recommended".to_string(), palette.good()),
+                Span::styled(" / freshest, fastest in tie", palette.quiet()),
+            ]),
+            width,
+        ));
     }
-    out.push(clip("status: accepted", width));
-    let (primary, alternatives) = primary_and_alternatives(model, state);
-    let summary = match primary {
-        Some(index) => format!(
-            "selected: primary {} · {} alternative{}",
-            host_cell(&model.entries[index]),
-            alternatives.len(),
-            if alternatives.len() == 1 { "" } else { "s" }
-        ),
-        None => String::from("selected: none; Space checks the mirror under the cursor"),
-    };
-    out.push(clip(&summary, width));
+    out.push(Line::from(clip(
+        &format!("{} / {}-{pocket_name}", info.list_source, info.codename),
+        width,
+    )));
     out
 }
 
@@ -2211,12 +2404,7 @@ fn adopt_area(current: Rect, measured: Rect, resize: impl FnOnce(Rect) -> io::Re
 
 /// Run until the user leaves. The terminal is restored on every exit path: `q`, `Esc`, Ctrl-C, a
 /// read or draw error, and a panic (the hook restores before it chains to the previous one).
-pub fn run(
-    model: &Model<'_>,
-    list_source: &str,
-    driver: &mut dyn Driver,
-    palette: Palette,
-) -> Ended {
+pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: Palette) -> Ended {
     let mut session = match Session::start() {
         Ok(session) => session,
         Err(error) => {
@@ -2255,7 +2443,7 @@ pub fn run(
         };
         if let Err(draw_error) = session
             .terminal
-            .draw(|frame| draw(frame, &view, &state, &screen, list_source, palette))
+            .draw(|frame| draw(frame, &view, &state, &screen, info, palette))
         {
             error = Some(draw_error);
             break;
@@ -2330,11 +2518,11 @@ pub fn run(
 mod tests {
     use super::{
         Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, LiveView, Model,
-        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, Screen,
-        State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, clip, confirm_keys,
-        counted_cut, drain_queued, draw, draw_dialog, escaped, install_reprobe, key_bar_text,
-        lag_cell, letter, live_frame, plan_fits, plan_rows, primary_and_alternatives, progress_bar,
-        route, scheme_of, speed_bar, split_stage, wordmark_lines, wrapped,
+        NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed, Route, RunInfo,
+        Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of, badge_words, clip,
+        confirm_keys, counted_cut, drain_queued, draw, draw_dialog, escaped, install_reprobe,
+        key_bar_text, lag_cell, letter, live_frame, plan_fits, plan_rows, primary_and_alternatives,
+        progress_bar, route, speed_bar, split_stage, wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
     use crate::PhaseLine;
@@ -2389,22 +2577,32 @@ mod tests {
                 place: String::from("Lithuania"),
                 ip: String::from("192.0.2.7"),
                 as_label: String::from("12929 (Telia)"),
+                as_number: String::from("12929"),
+                as_name: String::from("Telia"),
                 updates_text: String::from("2026-11-12 08:29 UTC, 5m lag"),
+                updates_date: String::from("2026-11-12 08:29 UTC"),
+                updates_behind: String::from("5m"),
                 security_text: String::from("no InRelease"),
+                security_date: None,
+                security_behind: None,
                 signature_text: String::from("verified"),
                 redirect: Some(String::from("mirror.example.net")),
-                same_as: true,
             },
             DetailFacts {
                 url: String::from("https://slow.example/ubuntu/"),
                 place: String::from("Germany"),
                 ip: String::from("198.51.100.9"),
                 as_label: String::from("unknown"),
+                as_number: String::from("unknown"),
+                as_name: String::from("unknown"),
                 updates_text: String::from("2026-11-12 08:34 UTC, -1m lag"),
+                updates_date: String::from("2026-11-12 08:34 UTC"),
+                updates_behind: String::from("-1m"),
                 security_text: String::from("2026-11-12 08:30 UTC, 1m lag"),
+                security_date: Some(String::from("2026-11-12 08:30 UTC")),
+                security_behind: Some(String::from("1m")),
                 signature_text: String::from("unverified (no signature)"),
                 redirect: None,
-                same_as: false,
             },
         ]
     }
@@ -2417,17 +2615,39 @@ mod tests {
         }]
     }
 
-    const LIST: &str = "https://launchpad.net/ubuntu/+archivemirrors";
+    /// The run's chrome as the fixtures name it: a known Ubuntu LTS in Norway with one apt file.
+    fn info() -> RunInfo {
+        RunInfo {
+            list_source: String::from("Launchpad"),
+            distro: String::from("UBUNTU"),
+            release: String::from("24.04"),
+            lts: true,
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            country: Some(String::from("NO")),
+            files: Some(1),
+        }
+    }
 
     fn render(model: &Model<'_>, state: &State) -> String {
         render_at(model, state, 92, 26)
     }
 
     fn render_at(model: &Model<'_>, state: &State, width: u16, height: u16) -> String {
+        render_at_info(model, state, &info(), width, height)
+    }
+
+    fn render_at_info(
+        model: &Model<'_>,
+        state: &State,
+        info: &RunInfo,
+        width: u16,
+        height: u16,
+    ) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, state, &Screen::Table, LIST, Palette::off()))
+            .draw(|frame| draw(frame, model, state, &Screen::Table, info, Palette::off()))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -2510,13 +2730,151 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        let text = render(&model, &state);
-        assert!(text.contains("q/Esc quit"), "{text}");
-        assert!(text.contains("Space check"), "{text}");
+        let narrow = render(&model, &state);
         assert!(
-            !text.contains("read only"),
-            "a footer must not claim the run changes nothing: {text}"
+            narrow.contains(
+                "\u{2191}\u{2193} move \u{b7} Space check \u{b7} Enter plan \u{b7} r probe \u{b7} ? help \u{b7} q/Esc quit"
+            ),
+            "{narrow}"
         );
+        assert!(!narrow.contains("Tab focus"), "{narrow}");
+        assert!(!narrow.contains("\u{2190}\u{2192} pocket"), "{narrow}");
+        assert!(
+            !narrow.contains("read only"),
+            "a footer must not claim the run changes nothing: {narrow}"
+        );
+        let wide = render_at(&model, &state, 120, 40);
+        assert!(
+            wide.contains(
+                "\u{2191}\u{2193} move \u{b7} Space check \u{b7} Tab focus \u{b7} \u{2190}\u{2192} pocket \u{b7} Enter plan \u{b7} r probe \u{b7} ? help \u{b7} q/Esc quit"
+            ),
+            "{wide}"
+        );
+        assert!(
+            !key_bar_text(false, false).contains("Enter plan"),
+            "a bar named Enter while the plan cannot open"
+        );
+    }
+
+    /// The badge names the run and what it may do: `DEMO` only in the offline fixture build, and
+    /// the privilege words follow the uid (DESIGN.md, the badge; docs/spec/tui.md, TUI-10).
+    #[test]
+    fn badge_words_name_the_run_and_its_privilege() {
+        assert_eq!(badge_words(false, false), "NON-ROOT / READ ONLY");
+        assert_eq!(badge_words(true, false), "ROOT / CAN WRITE");
+        assert_eq!(badge_words(false, true), "DEMO / READ ONLY");
+        assert_eq!(badge_words(true, true), "DEMO / CAN WRITE");
+    }
+
+    /// The identity header names the distribution, release, codename, arch and country, and a
+    /// value the run does not have prints the dash instead of a guessed one. A line too wide for its
+    /// cells is ellipsized in place (DESIGN.md, the identity header).
+    #[test]
+    fn the_identity_header_names_the_release_codename_arch_and_country() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 120, 40);
+        assert!(text.contains("UBUNTU / MIRROR SCOUT"), "{text}");
+        assert!(text.contains("24.04 LTS // noble // amd64 // NO"), "{text}");
+        assert!(text.contains("NON-ROOT / READ ONLY"), "{text}");
+        assert!(text.contains("LAUNCHPAD / 3 HOSTS"), "{text}");
+
+        let missing = RunInfo {
+            distro: String::new(),
+            release: String::new(),
+            lts: false,
+            country: None,
+            ..info()
+        };
+        let text = render_at_info(&model, &state, &missing, 120, 40);
+        assert!(text.contains("unknown / MIRROR SCOUT"), "{text}");
+        assert!(
+            text.contains("unknown // noble // amd64 // unknown"),
+            "{text}"
+        );
+
+        let narrow = render_at(&model, &state, 100, 30);
+        let line = narrow
+            .lines()
+            .find(|line| line.contains("24.04 LTS //"))
+            .expect("the release line is drawn at 100 columns");
+        assert!(
+            line.contains('\u{2026}'),
+            "the release line was clipped silently: {line}"
+        );
+    }
+
+    /// The footer states the primary URL, the alternatives and the file count, and says `— FILE`
+    /// when the run cannot know the count; nothing checked keeps its own sentence (TUI-5).
+    #[test]
+    fn the_footer_names_the_primary_url_the_alternatives_and_the_file_count() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = render_at(&model, &state, 100, 44);
+        assert!(
+            text.contains("PRIMARY  http://mirror.example/ubuntu/   /   0 ALT   /   1 FILE"),
+            "{text}"
+        );
+        let no_files = RunInfo {
+            files: None,
+            ..info()
+        };
+        let text = render_at_info(&model, &state, &no_files, 100, 44);
+        assert!(text.contains("0 ALT   /   \u{2014} FILE"), "{text}");
+        let zero_files = RunInfo {
+            files: Some(0),
+            ..info()
+        };
+        let text = render_at_info(&model, &state, &zero_files, 100, 44);
+        assert!(text.contains("0 ALT   /   \u{2014} FILE"), "{text}");
+        let mut empty = State::new(&model);
+        empty.checked.clear();
+        let text = render_at(&model, &empty, 100, 44);
+        assert!(
+            text.contains("PRIMARY  none checked: Space marks a mirror"),
+            "{text}"
+        );
+    }
+
+    /// An unknown AS number reads `unknown` on its own line, and a row that is not recommended draws
+    /// no recommendation line; the suite line names the source and the pocket (TUI-3).
+    #[test]
+    fn an_unknown_as_reads_unknown_and_a_non_recommended_row_has_no_recommendation() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        state.move_by(&model, 1);
+        let text = render_at(&model, &state, 100, 44);
+        assert!(
+            text.lines().any(|line| {
+                line.trim_start_matches('\u{2502}')
+                    .trim_end_matches(['\u{2502}', ' '])
+                    == "unknown"
+            }),
+            "the unknown AS line is missing: {text}"
+        );
+        assert!(
+            !text.contains("freshest, fastest in tie"),
+            "a non-recommended row drew the recommendation: {text}"
+        );
+        assert!(text.contains("Launchpad / noble-updates"), "{text}");
     }
 
     #[test]
@@ -2542,12 +2900,6 @@ mod tests {
     }
 
     #[test]
-    fn the_scheme_comes_from_the_url() {
-        assert_eq!(scheme_of("https://a.example/ubuntu/"), "https");
-        assert_eq!(scheme_of("nonsense"), "?");
-    }
-
-    #[test]
     fn the_panel_shows_the_facts_of_the_highlighted_mirror() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
@@ -2560,23 +2912,41 @@ mod tests {
         // Taller than the minimum, so the panel is not truncating: this asserts the facts, not the
         // eight-row promise, which the truncation test covers.
         let text = render_at(&model, &state, 100, 44);
-        assert!(
-            text.contains("mirrors: https://launchpad.net/ubuntu/+archivemirrors"),
-            "{text}"
-        );
-        assert!(
-            text.contains("country: Lithuania  ip: 192.0.2.7  as: 12929 (Telia) (same as server)"),
-            "{text}"
-        );
-        assert!(text.contains("scheme: http  latency: 21 ms"), "{text}");
-        assert!(
-            text.contains("-updates: 2026-11-12 08:29 UTC, 5m lag"),
-            "{text}"
-        );
-        assert!(text.contains("-security: no InRelease"), "{text}");
-        assert!(text.contains("signature: verified"), "{text}");
-        assert!(text.contains("redirects to mirror.example.net"), "{text}");
-        assert!(text.contains("status: accepted"), "{text}");
+        assert!(text.contains("02 / INSPECTOR"), "{text}");
+        let order = [
+            "http://mirror.example/ubuntu/",
+            "Lithuania / 192.0.2.7",
+            "AS12929 / Telia",
+            "[ -updates ]   -security",
+            "Date 2026-11-12 08:29 UTC",
+            "Behind 5m / ranking input",
+            "InRelease (-updates)",
+            "\u{2713} Signature verified",
+            "Recommended / freshest, fastest in tie",
+            "Launchpad / noble-updates",
+        ];
+        let mut at = 0;
+        for needle in order {
+            let found = text[at..]
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} missing after {at}: {text}"));
+            at += found + needle.len();
+        }
+        // The mockup's field list left these to the plain report; the inspector draws none of them.
+        for gone in [
+            "scheme:",
+            "latency:",
+            "throughput:",
+            "same as server",
+            "redirects to",
+            "status: accepted",
+            "mirrors:",
+        ] {
+            assert!(
+                !text.contains(gone),
+                "{gone} is still in the inspector: {text}"
+            );
+        }
     }
 
     #[test]
@@ -2591,9 +2961,12 @@ mod tests {
         let mut state = State::new(&model);
         state.move_by(&model, 1);
         let text = render(&model, &state);
-        assert!(text.contains("country: Germany"), "{text}");
-        assert!(text.contains("signature: unverified"), "{text}");
-        assert!(!text.contains("redirects to"), "{text}");
+        assert!(text.contains("Germany / 198.51.100.9"), "{text}");
+        assert!(
+            text.contains("Signature unverified (no signature)"),
+            "{text}"
+        );
+        assert!(!text.contains("freshest, fastest in tie"), "{text}");
     }
 
     #[test]
@@ -2610,10 +2983,10 @@ mod tests {
         };
         let state = State::new(&model);
         let text = render_at(&model, &state, 60, 26);
-        assert!(text.contains("country: XXX"), "{text}");
+        assert!(text.contains("XXXX"), "{text}");
         assert!(
             text.lines()
-                .any(|line| line.contains("country:") && line.contains("…│")),
+                .any(|line| line.contains("XXXX") && line.contains("…│")),
             "the cut is not visible: {text}"
         );
     }
@@ -3221,11 +3594,16 @@ mod tests {
                 place: String::from("Lithuania"),
                 ip: String::from("192.0.2.1"),
                 as_label: String::from("unknown"),
+                as_number: String::from("unknown"),
+                as_name: String::from("unknown"),
                 updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                updates_date: String::from("2026-11-12 08:29 UTC"),
+                updates_behind: String::from("0m"),
                 security_text: String::from("no InRelease"),
+                security_date: None,
+                security_behind: None,
                 signature_text: String::from("verified"),
                 redirect: None,
-                same_as: false,
             },
             // The same escaped URL for a different row: the collision the string key could not see.
             DetailFacts {
@@ -3233,11 +3611,16 @@ mod tests {
                 place: String::from("Lithuania"),
                 ip: String::from("192.0.2.2"),
                 as_label: String::from("unknown"),
+                as_number: String::from("unknown"),
+                as_name: String::from("unknown"),
                 updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                updates_date: String::from("2026-11-12 08:29 UTC"),
+                updates_behind: String::from("0m"),
                 security_text: String::from("no InRelease"),
+                security_date: None,
+                security_behind: None,
                 signature_text: String::from("verified"),
                 redirect: None,
-                same_as: false,
             },
         ];
         let model = Model {
@@ -3375,7 +3758,7 @@ mod tests {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, state, screen, LIST, Palette::off()))
+            .draw(|frame| draw(frame, model, state, screen, &info(), Palette::off()))
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -3407,7 +3790,7 @@ mod tests {
         };
         let state = State::new(&model);
         terminal
-            .draw(|frame| draw(frame, &model, &state, &Screen::Table, LIST, palette))
+            .draw(|frame| draw(frame, &model, &state, &Screen::Table, &info(), palette))
             .expect("draw");
         let buffer = terminal.backend().buffer();
         for y in 0..buffer.area.height {
@@ -3437,7 +3820,7 @@ mod tests {
         };
         let state = State::new(&model);
         terminal
-            .draw(|frame| draw(frame, &model, &state, &Screen::Table, LIST, palette))
+            .draw(|frame| draw(frame, &model, &state, &Screen::Table, &info(), palette))
             .expect("draw");
         let buffer = terminal.backend().buffer();
         for y in 0..buffer.area.height {
@@ -3499,7 +3882,7 @@ mod tests {
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, &state, screen, LIST, palette))
+            .draw(|frame| draw(frame, model, &state, screen, &info(), palette))
             .expect("draw");
         let buffer = terminal.backend().buffer();
         let mut text = String::new();
@@ -3523,7 +3906,7 @@ mod tests {
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
-            .draw(|frame| draw(frame, model, &state, screen, LIST, palette))
+            .draw(|frame| draw(frame, model, &state, screen, &info(), palette))
             .expect("draw");
         let buffer = terminal.backend().buffer();
         for y in 0..buffer.area.height {
@@ -3566,7 +3949,16 @@ mod tests {
         };
         let state = State::new(&model);
         terminal
-            .draw(|frame| draw(frame, &model, &state, &Screen::Table, LIST, Palette::off()))
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &model,
+                    &state,
+                    &Screen::Table,
+                    &info(),
+                    Palette::off(),
+                )
+            })
             .expect("draw");
         let buffer = terminal.backend().buffer();
         for y in 0..buffer.area.height {
@@ -3969,6 +4361,23 @@ mod tests {
         for header in ["CC", "LINK", "AS", "VERIFIED", "HOST", "LATENCY"] {
             assert!(text.contains(header), "{header} is missing at 154: {text}");
         }
+        // The badge word is its own label: the last header cell is empty.
+        let header = text
+            .lines()
+            .find(|line| line.contains("VERIFIED") && line.contains("HOST"))
+            .expect("the table has a header row");
+        assert!(
+            !header.contains("REC"),
+            "the badge column still carries a header label: {header}"
+        );
+        // At 200 columns the host cell is wide enough to carry its badge whole on the row.
+        let wide = render_at(&model, &state, 200, 40);
+        assert!(
+            wide.lines().any(|line| line.starts_with('│')
+                && line.contains("mirror.example")
+                && line.contains("Recommended")),
+            "the recommended row lost its badge: {wide}"
+        );
         let bar = "██████████";
         assert!(text.contains(bar), "the bar is not ten cells: {text}");
         // 120 leaves the table 73, below the hundred the wide set needs: the compact set must be drawn,
@@ -4024,7 +4433,7 @@ mod tests {
     /// them: a marker drawn as a content row used to push the last three off the bottom here, and the
     /// fixture above was edited to accept it (review of #180, TUI-1).
     #[test]
-    fn the_narrow_panel_hides_no_mandated_fact() {
+    fn the_narrow_panel_counts_the_facts_it_cannot_fit() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -4033,6 +4442,8 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
+        // At 80x24 the panel has ten inner rows for twelve facts: it draws the first nine, then
+        // counts the rest, and the table keeps its three rows (docs/spec/tui.md, TUI-1).
         let text = render_at(&model, &state, 80, 24);
         let lines: Vec<&str> = text.lines().collect();
         let close = lines
@@ -4041,15 +4452,43 @@ mod tests {
             .expect("the panel has a bottom border");
         let last = lines[close - 1];
         assert!(
-            last.starts_with("│selected:"),
-            "the panel's last line is not the selection, so a fact was cut: {last}"
+            last.starts_with("│\u{2026} 3 more"),
+            "the panel did not count what it kept back: {last}"
         );
         for fact in [
-            "redirects to mirror.example.net",
-            "status: accepted",
-            "selected: primary mirror.example",
+            "http://mirror.example/ubuntu/",
+            "Lithuania / 192.0.2.7",
+            "AS12929 / Telia",
+            "[ -updates ]   -security",
+            "Date 2026-11-12 08:29 UTC",
+            "Behind 5m / ranking input",
+            "InRelease (-updates)",
+            "\u{2713} Signature verified",
         ] {
             assert!(text.contains(fact), "{fact} is not on the screen: {text}");
+        }
+        // With the room, every mandated fact is drawn, in the order TUI-3 states.
+        let roomy = render_at(&model, &state, 120, 30);
+        let order = [
+            "http://mirror.example/ubuntu/",
+            "Lithuania / 192.0.2.7",
+            "AS12929 / Telia",
+            "[ -updates ]   -security",
+            "Date 2026-11-12 08:29 UTC",
+            "Behind 5m / ranking input",
+            "InRelease (-updates)",
+            "\u{2713} Signature verified",
+            "Recommended / freshest, fastest in tie",
+            "Launchpad / noble-updates",
+        ];
+        let mut at = 0;
+        for fact in order {
+            let found = roomy
+                .lines()
+                .skip(at)
+                .position(|line| line.contains(fact))
+                .unwrap_or_else(|| panic!("{fact} is missing or out of order: {roomy}"));
+            at += found + 1;
         }
     }
 
@@ -4072,11 +4511,10 @@ mod tests {
         }
     }
 
-    /// The pocket marker is the panel's title, not one of its facts: a title costs no content row, and
-    /// the marker has to say which pocket is shown without displacing what the panel is for
-    /// (review of #180, TUI-1).
+    /// The inspector's title is `02 / INSPECTOR`, styled like the mirror index, and the pockets sit
+    /// on a content row of their own with the active one bracketed (docs/spec/tui.md, TUI-3).
     #[test]
-    fn the_pocket_marker_is_the_panel_title_and_not_a_fact() {
+    fn the_inspector_title_reads_02_and_the_pockets_sit_on_their_own_row() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -4088,27 +4526,22 @@ mod tests {
         let updates = render_at(&model, &state, 92, 26);
         let title = updates
             .lines()
-            .find(|line| line.contains("Detail"))
+            .find(|line| line.contains("INSPECTOR"))
             .expect("the panel has a title");
+        assert!(title.contains("02 / INSPECTOR"), "{title}");
         assert!(
-            title.contains("[ -updates ]") && title.contains("-security"),
-            "the marker is not in the title: {title}"
-        );
-        assert!(
-            !updates
+            updates
                 .lines()
-                .any(|line| line.starts_with('│') && line.contains("[ -updates ]")),
-            "the marker is still a content row: {updates}"
+                .any(|line| line.starts_with('│') && line.contains("[ -updates ]   -security")),
+            "the pocket row is not a content line: {updates}"
         );
         state.pocket = Pocket::Security;
         let security = render_at(&model, &state, 92, 26);
-        let title = security
-            .lines()
-            .find(|line| line.contains("Detail"))
-            .expect("the panel has a title");
         assert!(
-            title.contains("[ -security ]"),
-            "the title does not follow the pocket: {title}"
+            security
+                .lines()
+                .any(|line| line.starts_with('│') && line.contains("-updates   [ -security ]")),
+            "the pocket row does not follow the pocket: {security}"
         );
     }
 
@@ -4125,21 +4558,49 @@ mod tests {
             root: false,
         };
         let mut state = State::new(&model);
-        let updates = render(&model, &state);
-        assert!(
-            updates.contains("signature: verified  (InRelease -updates)"),
-            "{updates}"
-        );
+        let updates = render_at(&model, &state, 100, 44);
+        assert!(updates.contains("\u{2713} Signature verified"), "{updates}");
         state.pocket = Pocket::Security;
-        let security = render(&model, &state);
+        let security = render_at(&model, &state, 100, 44);
         assert!(
-            security.contains("signature: not measured for -security"),
+            security.contains("Signature not measured for -security"),
             "{security}"
         );
         assert!(
-            !security.contains("signature: verified"),
-            "the updates proof must not appear in the security pocket: {security}"
+            !security.contains("\u{2713}"),
+            "the security pocket must carry no tick: {security}"
         );
+        // An unverified `-updates` signature prints the reason and no tick.
+        let mut unverified = fixture().1;
+        unverified[0].signature_text = String::from("unverified (invalid signature)");
+        let model = Model {
+            entries: &entries,
+            facts: &unverified,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let text = render_at(&model, &state, 100, 44);
+        assert!(
+            text.contains("Signature unverified (invalid signature)"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("\u{2713}"),
+            "a non-verified value got a tick: {text}"
+        );
+
+        // ... and the `-security` pocket's absence line is `Date no InRelease` with no `Behind`.
+        state.pocket = Pocket::Security;
+        let text = render_at(&model, &state, 100, 44);
+        assert!(text.contains("Date no InRelease"), "{text}");
+        assert!(text.contains("InRelease (-security)"), "{text}");
+        assert!(
+            !text.contains("Behind"),
+            "a pocket with no InRelease carried a lag: {text}"
+        );
+        assert!(!text.contains("ranking input"), "{text}");
+        assert!(text.contains("Launchpad / noble-security"), "{text}");
     }
     /// The pocket is what the inspector shows, and the arrows switch it without touching the selection:
     /// `-updates` decides the ranking and `-security` is reported beside it (TUI-3).
@@ -4236,11 +4697,16 @@ mod tests {
                 place: String::from("Lithuania"),
                 ip: String::from("192.0.2.7"),
                 as_label: String::from("unknown"),
+                as_number: String::from("unknown"),
+                as_name: String::from("unknown"),
                 updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                updates_date: String::from("2026-11-12 08:29 UTC"),
+                updates_behind: String::from("0m"),
                 security_text: String::from("no InRelease"),
+                security_date: None,
+                security_behind: None,
                 signature_text: String::from("verified"),
                 redirect: None,
-                same_as: false,
             })
             .collect();
         (entries, facts)
@@ -4357,7 +4823,7 @@ mod tests {
     /// terminal without colour, and the footer names that section's keys
     /// (docs/spec/tui.md, TUI-6 and TUI-12).
     #[test]
-    fn tab_cycles_focus_and_the_footer_names_the_focused_section() {
+    fn tab_cycles_focus_and_the_footer_keeps_one_order() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -4405,19 +4871,26 @@ mod tests {
             _ => panic!("Shift+Tab must stay on the table"),
         }
 
-        // On the detail panel the marker moves to the panel's title and the footer names its keys.
+        // On the detail panel the marker moves to the inspector's title and the key bar keeps its
+        // one fixed order, so it names no section's private keys.
         state.focus = Focus::Detail;
         let detail = render_at(&model, &state, 80, 24);
-        assert!(detail.contains("\u{25b8} Detail"), "{detail}");
+        assert!(detail.contains("\u{25b8} 02 / INSPECTOR"), "{detail}");
         assert!(!detail.contains("\u{25b8} 01 / MIRROR INDEX"), "{detail}");
-        assert!(detail.contains("\u{2190}/\u{2192} pocket"), "{detail}");
+        assert!(
+            detail.contains("Space check \u{b7} Enter plan \u{b7} r probe"),
+            "{detail}"
+        );
 
-        // On the buttons the strip itself is the marked section.
+        // On the buttons the bar itself is the marked section.
         state.focus = Focus::Buttons;
         let buttons = render_at(&model, &state, 80, 24);
-        assert!(buttons.contains("\u{25b8} Enter plan"), "{buttons}");
-        assert!(buttons.contains("Esc quit"), "{buttons}");
-        assert!(!buttons.contains("\u{25b8} Detail"), "{buttons}");
+        assert!(
+            buttons.contains("\u{25b8} \u{2191}\u{2193} move"),
+            "{buttons}"
+        );
+        assert!(buttons.contains("q/Esc quit"), "{buttons}");
+        assert!(!buttons.contains("\u{25b8} 02 / INSPECTOR"), "{buttons}");
     }
 
     /// A re-probe keeps a check only where the new result still ranks that mirror: the check survives
@@ -4449,11 +4922,16 @@ mod tests {
                 place: String::from("Lithuania"),
                 ip: String::from("192.0.2.7"),
                 as_label: String::from("unknown"),
+                as_number: String::from("unknown"),
+                as_name: String::from("unknown"),
                 updates_text: String::from("2026-11-12 08:29 UTC, 0m lag"),
+                updates_date: String::from("2026-11-12 08:29 UTC"),
+                updates_behind: String::from("0m"),
                 security_text: String::from("no InRelease"),
+                security_date: None,
+                security_behind: None,
                 signature_text: String::from("verified"),
                 redirect: None,
-                same_as: false,
             })
             .collect();
         next_facts.truncate(reordered.len());
@@ -4962,11 +5440,12 @@ mod tests {
             !text.contains("Enter"),
             "a key bar named Enter while the plan does not fit: {text}"
         );
-        assert!(
-            !key_bar_text(Focus::Table, false).contains("Enter")
-                && !key_bar_text(Focus::Buttons, false).contains("Enter"),
-            "a footer names Enter while the plan does not fit"
-        );
+        for narrow in [true, false] {
+            assert!(
+                !key_bar_text(false, narrow).contains("Enter"),
+                "a footer names Enter while the plan does not fit"
+            );
+        }
 
         // The same plan on a terminal that can hold it opens, with no second build.
         match route(
@@ -5077,14 +5556,14 @@ mod tests {
             root: false,
         };
         let state = State::new(&model);
-        let total = super::panel_lines(&model, &state, LIST, 78).len();
-        // Sixteen rows leave the panel five rows above the three the table keeps: it can show four
+        let total = super::panel_lines(&model, &state, &info(), Palette::off(), 78).len();
+        // Eighteen rows leave the panel seven rows above the six the table keeps: it can show four
         // facts and has to say what it left out.
-        let text = render_at(&model, &state, 80, 16);
+        let text = render_at(&model, &state, 80, 18);
         let lines: Vec<&str> = text.lines().collect();
         let title = lines
             .iter()
-            .position(|line| line.contains("Detail"))
+            .position(|line| line.contains("INSPECTOR"))
             .expect("the panel has a title");
         let close = lines
             .iter()
@@ -5106,7 +5585,7 @@ mod tests {
         assert!(
             content[..kept]
                 .iter()
-                .any(|line| line.contains("country: X") && line.contains('\u{2026}')),
+                .any(|line| line.contains("XXXX") && line.contains('\u{2026}')),
             "a clipped fact lost its own mark, or the counted row stood in for it: {text}"
         );
     }
@@ -5115,11 +5594,13 @@ mod tests {
     /// many it left out (docs/spec/tui.md, TUI-1).
     #[test]
     fn the_counted_cut_marks_what_it_kept_back_at_a_line_boundary() {
-        let lines: Vec<String> = (0..10).map(|index| format!("fact {index}")).collect();
+        let lines: Vec<ratatui::text::Line<'static>> = (0..10)
+            .map(|index| ratatui::text::Line::from(format!("fact {index}")))
+            .collect();
         assert_eq!(counted_cut(lines.clone(), 10), lines);
         let cut = counted_cut(lines.clone(), 4);
         assert_eq!(cut.len(), 4);
-        assert_eq!(cut[3], "\u{2026} 7 more");
+        assert_eq!(cut[3], ratatui::text::Line::from("\u{2026} 7 more"));
         assert_eq!(cut[..3], lines[..3], "a cut moved the lines it kept");
         assert!(counted_cut(lines, 0).is_empty());
     }
@@ -5252,14 +5733,15 @@ mod tests {
     /// terminal clipped (docs/spec/tui.md, TUI-1).
     #[test]
     fn every_footer_fits_the_eighty_column_bar() {
-        for focus in [Focus::Table, Focus::Detail, Focus::Buttons] {
-            for allow_enter in [true, false] {
-                let text = key_bar_text(focus, allow_enter);
+        for allow_enter in [true, false] {
+            for narrow in [true, false] {
+                let text = key_bar_text(allow_enter, narrow);
                 // The bar's own padding and the two-cell focus mark are part of what has to fit.
                 let cells = text.chars().count() + 4;
+                let limit = if narrow { 80 } else { 100 };
                 assert!(
-                    cells <= 80,
-                    "{focus:?} (enter={allow_enter}) footer is {cells} cells: {text}"
+                    cells <= limit,
+                    "(enter={allow_enter}, narrow={narrow}) footer is {cells} cells: {text}"
                 );
             }
         }

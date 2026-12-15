@@ -150,10 +150,11 @@ Network answers in automated tests are otherwise injected from fixtures.
   line that reached the screen already escaped is caught. The fixture's own `\x1b[2J` country name, which the TUI
   correctly draws as text, does not match that form and MUST NOT fail.
   On the table's reconstructed screen the check MUST also read the rows above the first section line, the banner
-  the frame opens with, and fail on text left there that the frame did not write: only the wordmark mask and the
-  border glyphs, the words the frame draws on those rows (`APT SCOUT`, the identity badge, the host count) and a
-  short run of digits and marks are allowed, so a fragment of an escape sequence - a `;`, a `[`, a `\` or a
-  run of colour numbers - fails the check. A capture that draws no section line, the CLI report and the dialog
+  the frame opens with, and fail on text left there that the frame did not write: only the wordmark mask, the
+  border glyphs and the clip mark, the words the frame draws on those rows (`APT SCOUT`, the identity line, the
+  badge, the host count) and a short run of digits and marks are allowed, so a fragment of an escape sequence -
+  a `;`, a `[`, a `\` or a run of colour numbers - fails the check.
+  A capture that draws no section line, the CLI report and the dialog
   cases, has no banner rows to judge and is judged by the escape-spelling rule alone.
   The check MUST NOT add a container image or a release-gate step.
   The directory MUST hold a manifest naming the revision the binary was built from (`git rev-parse HEAD`), the branch,

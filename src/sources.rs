@@ -55,6 +55,17 @@ impl Inventory {
             .any(|e| e.rewritable.iter().any(|v| *v))
     }
 
+    /// How many readable apt source files carry at least one rewritable URI: the `M` the TUI
+    /// footer prints as `M FILE` (docs/spec/tui.md, TUI-5). A skipped file counts for none.
+    pub fn rewritable_files(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|f| {
+                f.issue.is_none() && f.entries.iter().any(|e| e.rewritable.iter().any(|v| *v))
+            })
+            .count()
+    }
+
     /// Human-readable read-only report; one line per file, source entry, and URI token.
     pub fn report(&self) -> String {
         let mut lines = Vec::new();
@@ -1841,6 +1852,41 @@ mod tests {
                 .report()
                 .contains("not an official Ubuntu archive")
         );
+    }
+
+    #[test]
+    fn rewritable_files_counts_only_files_with_a_rewritable_uri() {
+        let inv = Inventory {
+            files: vec![
+                FileReport {
+                    path: PathBuf::from("/etc/apt/sources.list"),
+                    entries: parse_legacy(
+                        "deb http://archive.ubuntu.com/ubuntu noble main\n",
+                        Path::new("sources.list"),
+                        HOSTS,
+                        false,
+                    ),
+                    issue: None,
+                },
+                FileReport {
+                    path: PathBuf::from("/etc/apt/sources.list.d/broken.list"),
+                    entries: Vec::new(),
+                    issue: Some(String::from("not valid UTF-8")),
+                },
+                FileReport {
+                    path: PathBuf::from("/etc/apt/sources.list.d/ppa.list"),
+                    entries: parse_legacy(
+                        "deb https://packages.example.org/ubuntu noble main\n",
+                        Path::new("ppa.list"),
+                        HOSTS,
+                        false,
+                    ),
+                    issue: None,
+                },
+            ],
+        };
+        assert_eq!(inv.rewritable_files(), 1);
+        assert_eq!(Inventory { files: vec![] }.rewritable_files(), 0);
     }
 
     #[test]

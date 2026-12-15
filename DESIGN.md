@@ -33,10 +33,10 @@ gets no style at all (`docs/spec/tui.md`, TUI-12).
 | `Body` | `#DFEDF2` | 255 | `White` | values, hostnames |
 | `Secondary` | `#93AEBD` | 109 | `Gray` | units, context, an unchecked box |
 | `Orange` | `#FF8548` | 209 | `Red` | APT, section numbers, the focused section |
-| `Mint` | `#54FFBF` | 86 | `Green` | SCOUT, checked, verified, the key bar |
-| `Ice` | `#61DAFA` | 81 | `Cyan` | data bars, the active pocket, a dialog frame |
+| `Mint` | `#54FFBF` | 86 | `Green` | SCOUT, checked, verified, the recommendation, the key bar |
+| `Ice` | `#61DAFA` | 81 | `Cyan` | data bars, the active pocket, a dialog frame, a read-only badge |
 | `CursorFill` | `#123B38` | 23 | `Blue` | the fill behind the cursor row |
-| `Caution` | `#FFD070` | 222 | `Yellow` | unverified, lag, a root context |
+| `Caution` | `#FFD070` | 222 | `Yellow` | unverified, lag, a root context, a can-write badge |
 | `Error` | `#FF727E` | 210 | `LightRed` | a rejection, a removal, a failure |
 
 A token is never chosen by taste and never reused for a second meaning.
@@ -49,13 +49,15 @@ second channel, never the first (`docs/spec/tui.md`, TUI-12).
 | --- | --- | --- |
 | `·` | settled, no verdict claimed | a settled progress line that reports work, not a result |
 | `█` `░` | filled and empty | a progress bar |
-| `—` | not measured | a table cell whose measurement never happened |
+| `—` | never measured | a table cell whose measurement never happened, the footer's `— FILE` |
 | `▸` | the section the keys act on | the two cells before the focused section's title |
-| `…` | the text was cut, or facts were not drawn | the end of a clipped fact, and the panel's last line when it left facts out |
+| `…` | the text was cut, or facts were not drawn | the end of a clipped fact, or the panel's last line |
+| `✓` | the fact on this line was checked and holds | the signature line, when the probe verified that `InRelease` |
 
-There is deliberately no `✓` or `✗` on a settled line: the screen holds the run's
-text, not its verdict, and a mark guessed from prose was removed in review of the live screen.
-A tick that is sometimes wrong is worse than a neutral dot.
+A `✓` stands on one line only: the signature line, and only when the probe's signature verification
+accepted that `InRelease`. It says that fact was checked, never that the mirror is recommended or fresh.
+No `✗` accompanies an unverified signature: the words `unverified (<reason>)` and the caution role
+carry it, and a tick that is sometimes wrong is worse than the word alone.
 
 A glyph never replaces a word where the word carries the meaning.
 The mark is a second channel, not the first.
@@ -76,17 +78,34 @@ The frame has five regions in a fixed order, and each one answers one question:
 | table and panel | the mirrors, and the highlighted one's facts |
 | summary and key bar | what is checked, and which keys work |
 
-Below thirty rows or a hundred columns the frame collapses: the wordmark becomes one identity line, and the
-caution line is dropped, because the badge already says whether this run can write.
+Below thirty rows or a hundred columns the frame collapses: the wordmark, the two identity lines and the
+list-source line are dropped, and the badge stays at the right of the top row; the caution line is dropped
+too, because the badge already says whether this run can write.
+
+Beside the wordmark the frame carries two identity lines: `<DISTRO> / MIRROR SCOUT` and
+`<release> // <codename> // <arch> // <country>`.
+The clipped line ends in `…` and keeps one clear cell before the badge column.
+At the right edge the badge sits above `<list source> / <N> HOSTS`, and `<N>` is the rows the table holds.
+The badge is a one-cell band: `Ice` fill when the run may not write, `Caution` fill when it may, plain text
+on a terminal that reports no colour.
+Its first word is `DEMO` only in the offline fixture build (`apt_scout_offline_demo`), else `ROOT` or
+`NON-ROOT`, and its second word is `CAN WRITE` only when the uid may write, else `READ ONLY`.
+A fact the run could not learn prints `unknown` in the quiet role, never a guessed one: a release without
+`VERSION_ID`, a country `--any` did not resolve.
 The table never loses rows to the branding.
 
 Below a hundred and twenty columns the inspector sits under the table; from a hundred and twenty up it is a
 forty-seven-cell column on the right, so the two never compete for the same cells.
 The table picks its column set from its own width, never from the screen's: beside that column a
 hundred-column terminal leaves seventy-three for the table, and the bars return at a hundred.
-The pocket marker lives in the panel's title, the active pocket in brackets and in `Ice`, and `←`/`→`
-switch the pocket: a title costs no content row, and a marker drawn as a fact costs the facts under it
-(`docs/spec/tui.md`, TUI-1 and TUI-3).
+The table's `Recommended` badge column has an empty header cell: the badge word is its own label.
+The inspector's title is `02 / INSPECTOR`, styled like `01 / MIRROR INDEX`, and the pocket row sits under
+the identity facts with the active pocket bracketed and in `Ice`; `←`/`→` switch the pocket.
+The inspector draws its URL, country and IP, AS number and name, then a `Rule` divider, the pocket row,
+the pocket's `Date`, `Behind`, `InRelease` subject and signature, then a second `Rule` divider, the
+recommendation line and the source-and-suite line (`docs/spec/tui.md`, TUI-1 and TUI-3).
+When the frame is narrower than a hundred columns, the key bar drops `Tab focus` and `←→ pocket` so the
+remaining keys fit an eighty-column bar whole.
 
 ### Hierarchy: what the eye hits first
 
@@ -127,7 +146,10 @@ the run has finished (`docs/spec/tui.md`, TUI-13).
 - Pick the colour from the role table, never from taste; if no role fits, the state is missing, not the colour.
 - Write the word that carries the meaning first, then the colour that repeats it.
 - Prefer removing a border to adding a colour.
-- When a value is unknown, print `—` in the quiet role: an absence must never look like a failure.
+- When a fact could not be learned, print `unknown` in the quiet role, the word the panel and the plain
+  report share: an absence must never look like a failure.
+- When the run does not have a value at all (a measurement a row never took), print `—` in the quiet
+  role.
 
 ## Verification
 
