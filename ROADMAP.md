@@ -671,8 +671,8 @@ A merged slice is not a completed user inspection.
   Notes filed as D114 and D115. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [x] **D106 — DONE as [#207](https://github.com/tdslot/apt-scout/pull/207) (`3c1e2b2`).** The TUI's checked
   alternatives reach the plan and the files. `APPLY-7` and the dialog half of `TUI-5` are normative now: the
-  first checked mirror in rank order is the active URI and every other checked mirror is written as a `#
-  alternative: <uri>` comment directly above the changed line, in rank order and never in row order.
+  first checked mirror in rank order is the active URI and every other checked mirror is written as a
+  commented `# alternative:` line directly above the changed line, in rank order and never in row order.
   `Authority::Mirror` carries `alternatives`, `Plan::validate` refuses a non-http(s) URI, the primary itself, a
   duplicate, more than `MAX_ALTERNATIVES` (32) and any alternative whose comment line is missing from the
   written bytes (`PlanError::AlternativeCount`, `PlanError::AlternativeUnwritten`); `rewrite_source` validates
@@ -689,10 +689,11 @@ A merged slice is not a completed user inspection.
   `the_tui_seam_shows_the_lines_the_cli_would_print`. Gates on `301498e`: fmt 0, clippy 0 in both cfgs,
   `check-docs` 0, Docker `SUITE 36 PASS` (`--write-only`, W36 included) and `SUITE 54 PASS` (26.04 filter); on
   `510fb5f` (a SPEC row and two tests, no production byte): 442 unit + 7 cli tests passed (1 ignored), `--smoke`
-  4/4, CI 6/6. Mutations: reversing the alternatives fails
-  `alternatives_go_above_every_changed_line_in_rank_order` at `src/sources.rs:1837`; dropping the
-  primary-as-alternative arm fails `validate_checks_the_alternatives_the_plan_carries` at `src/plan.rs:600`;
-  disabling the count cap fails `too_many_alternatives_are_refused_before_any_copy` at `src/sources.rs:1943`.
+  4/4, CI 6/6. Mutations: reversing the alternatives in `rewrite_source` panics
+  `alternatives_go_above_every_changed_line_in_rank_order`; dropping the primary-as-alternative arm in
+  `Plan::validate` panics `validate_checks_the_alternatives_the_plan_carries`; disabling the count cap in
+  `rewrite_source` panics `too_many_alternatives_are_refused_before_any_copy` (the first two on `c476f21`,
+  the third on `510fb5f`).
   Review: BLOCK on `c476f21` (stale SPEC rows, dialog order) and `301498e` (stale `TUI-7` clause, one long test
   line), PASS WITH NOTES on `510fb5f`; security PASS WITH NOTES on `c476f21` (plan bytes not bound) and
   `301498e` (cap untested), PASS on `510fb5f`. [SPEC: docs/spec/apply.md, docs/spec/tui.md]
