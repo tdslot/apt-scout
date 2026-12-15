@@ -2067,11 +2067,10 @@ impl TuiDriver<'_> {
         let facts: Vec<DetailFacts> = rows
             .iter()
             .map(|row| {
-                tui_facts(
+                detail_facts(
                     row,
                     self.countries.get(row.url),
-                    &self.mirror_asn,
-                    self.server_asn.as_deref(),
+                    self.mirror_asn.get(as_key(row.url)),
                 )
             })
             .collect();
@@ -2523,17 +2522,26 @@ struct DetailFacts {
     ip: String,
     /// `12929 (Telia)`, `12929`, or `unknown`: the AS number and, when it is known, its name.
     as_label: String,
+    /// The AS number alone (digits, no `AS` prefix), or `unknown`, escaped.
+    as_number: String,
+    /// The AS holder name, or `unknown` when the lookup got none, escaped.
+    as_name: String,
     /// `<date>, <N>m lag` of the deciding `-updates` `InRelease`.
     updates_text: String,
+    /// The `-updates` `InRelease` date, `YYYY-MM-DD HH:MM UTC`.
+    updates_date: String,
+    /// The `-updates` lag in minutes as `<N>m`.
+    updates_behind: String,
     /// `<date>, <N>m lag` of `-security`, informational, or `no InRelease`.
     security_text: String,
+    /// The `-security` `InRelease` date, or `None` when the pocket has none.
+    security_date: Option<String>,
+    /// The `-security` lag as `<N>m`, or `None` when the pocket has none.
+    security_behind: Option<String>,
     /// `verified` or `unverified (<reason>)`.
     signature_text: String,
     /// The host this mirror redirected to, escaped, when it is not its own host.
     redirect: Option<String>,
-    /// Whether the mirror's AS is the run's own: a fact about the pair, so only the caller that
-    /// knows the server's AS can fill it in (`tui_facts`). The plain report does not print it.
-    same_as: bool,
 }
 
 fn detail_facts(row: &Row, detail: Option<&Detail>, found: Option<&ResolvedAs>) -> DetailFacts {
@@ -2546,6 +2554,15 @@ fn detail_facts(row: &Row, detail: Option<&Detail>, found: Option<&ResolvedAs>) 
         },
         None => "unknown".to_string(),
     };
+    let (as_number, as_name) = match found {
+        Some(f) => (
+            escape::control_free(f.asn.strip_prefix("AS").unwrap_or(&f.asn)),
+            f.name
+                .as_deref()
+                .map_or_else(|| String::from("unknown"), escape::control_free),
+        ),
+        None => (String::from("unknown"), String::from("unknown")),
+    };
     let security_text = match (
         detail.and_then(|d| d.security_date),
         detail.and_then(|d| d.security_lag),
@@ -2553,41 +2570,62 @@ fn detail_facts(row: &Row, detail: Option<&Detail>, found: Option<&ResolvedAs>) 
         (Some(date), Some(lag)) => format!("{}, {}m lag", utc_stamp(date), lag / 60),
         _ => String::from("no InRelease"),
     };
+    let (security_date, security_behind) = match (
+        detail.and_then(|d| d.security_date),
+        detail.and_then(|d| d.security_lag),
+    ) {
+        (Some(date), Some(lag)) => (Some(utc_stamp(date)), Some(format!("{}m", lag / 60))),
+        _ => (None, None),
+    };
     DetailFacts {
         url: escape::control_free(row.url),
         place,
         ip,
         as_label: escape::control_free(&asn),
+        as_number,
+        as_name,
         updates_text: format!(
             "{}, {}m lag",
             utc_stamp(row.updates_date),
             row.lag_secs / 60
         ),
+        updates_date: utc_stamp(row.updates_date),
+        updates_behind: format!("{}m", row.lag_secs / 60),
         security_text,
+        security_date,
+        security_behind,
         signature_text: escape::control_free(&signature_words(row.signature)),
         redirect: detail
             .and_then(|d| d.redirected_to.as_ref())
             .map(|host| escape::control_free(host)),
-        same_as: false,
     }
 }
 
-/// The facts the TUI's panel shows: `detail_facts` plus the one fact that needs the server's own
-/// AS, which only this layer knows (`docs/spec/tui.md`, TUI-3). Kept apart so the plain report's
-/// bytes cannot move when the panel gains a line.
-fn tui_facts(
-    row: &Row,
-    detail: Option<&Detail>,
-    mirror_asn: &std::collections::HashMap<String, ResolvedAs>,
-    server_asn: Option<&str>,
-) -> DetailFacts {
-    let found = mirror_asn.get(as_key(row.url));
-    let mut facts = detail_facts(row, detail, found);
-    facts.same_as = match (found, server_asn) {
-        (Some(found), Some(server)) => found.asn == server,
-        _ => false,
-    };
-    facts
+/// The frame's chrome for this run: every header field and the file count, escaped at the one
+/// boundary that owns those strings so the renderer only draws them (docs/threat-model.md, A10;
+/// docs/spec/tui.md, TUI-3).
+fn run_info(
+    distro: &distro::Distro,
+    lts: bool,
+    codename: &str,
+    arch: &str,
+    country: Option<&str>,
+    list_source: &str,
+    files: usize,
+) -> tui::RunInfo {
+    tui::RunInfo {
+        list_source: escape::control_free(list_source),
+        distro: escape::control_free(&distro.id).to_ascii_uppercase(),
+        release: distro
+            .version_id
+            .as_deref()
+            .map_or_else(String::new, escape::control_free),
+        lts,
+        codename: escape::control_free(codename),
+        arch: escape::control_free(arch),
+        country: country.map(escape::control_free),
+        files: (files > 0).then_some(files),
+    }
 }
 
 fn detail_section(
@@ -2910,7 +2948,7 @@ fn run() -> Result<u8, (u8, String)> {
             ),
         ));
     }
-    let codename = d.codename.ok_or_else(|| {
+    let codename = d.codename.clone().ok_or_else(|| {
         (1, format!("{source} contains neither UBUNTU_CODENAME nor VERSION_CODENAME, so the Ubuntu release cannot be determined. Check that the distribution's os-release file is intact; report this error with its ID and codename fields at https://github.com/tdslot/apt-scout/issues."))
     })?;
     let arch = architecture()?;
@@ -3184,17 +3222,10 @@ fn run() -> Result<u8, (u8, String)> {
             .map(|(index, row)| tui_entry(index, row, details.get(row.url)))
             .collect();
         // The panel reads the same facts the plain report's `Detail` section prints, built from
-        // the same probe results, plus the AS match only this layer can settle.
+        // the same probe results.
         let facts: Vec<DetailFacts> = rows
             .iter()
-            .map(|row| {
-                tui_facts(
-                    row,
-                    details.get(row.url),
-                    &mirror_asn,
-                    server_asn.as_deref(),
-                )
-            })
+            .map(|row| detail_facts(row, details.get(row.url), mirror_asn.get(as_key(row.url))))
             .collect();
         // The refused mirrors join the table after the ranked ones: TUI-4 shows them dimmed
         // with the reason, and they are not checkable.
@@ -3210,6 +3241,15 @@ fn run() -> Result<u8, (u8, String)> {
             rejected: &refused,
             root,
         };
+        let info = run_info(
+            &d,
+            d.is_lts(),
+            &codename,
+            &arch,
+            country.as_deref(),
+            list_source,
+            apt_sources.rewritable_files(),
+        );
         // The driver owns what a re-probe replaces — the ranking, the facts, the refusals and the
         // write baseline — and remembers the candidate set it probes again (TUI-15).
         let mut driver = TuiDriver {
@@ -3247,7 +3287,7 @@ fn run() -> Result<u8, (u8, String)> {
                 .and_then(std::ffi::OsStr::to_str),
             !args.no_color && !no_color_from_env(),
         ));
-        let ended = tui::run(&model, list_source, &mut driver, palette);
+        let ended = tui::run(&model, &info, &mut driver, palette);
         if let Some(error) = &ended.error {
             eprintln!("apt-scout: the terminal failed: {error}");
         }
@@ -7993,7 +8033,7 @@ mod tests {
             hostile.to_string(),
             ResolvedAs {
                 ip: "192.0.2.10".parse().expect("a fixture address"),
-                asn: "AS12929".to_string(),
+                asn: "AS12\u{1b}[2J929".to_string(),
                 name: Some("EX\u{1b}[2JAMPLE".to_string()),
             },
         );
@@ -8017,25 +8057,136 @@ mod tests {
             place,
             ip,
             as_label,
+            as_number,
+            as_name,
             updates_text,
+            updates_date,
+            updates_behind,
             security_text,
+            security_date,
+            security_behind,
             signature_text,
             redirect,
-            same_as: _,
         } = &facts;
         for (field, value) in [
-            ("url", url),
-            ("place", place),
-            ("ip", ip),
-            ("as_label", as_label),
-            ("updates_text", updates_text),
-            ("security_text", security_text),
-            ("signature_text", signature_text),
-            ("redirect", redirect.as_ref().expect("a fixture redirect")),
+            ("url", url.clone()),
+            ("place", place.clone()),
+            ("ip", ip.clone()),
+            ("as_label", as_label.clone()),
+            ("as_number", as_number.clone()),
+            ("as_name", as_name.clone()),
+            ("updates_text", updates_text.clone()),
+            ("updates_date", updates_date.clone()),
+            ("updates_behind", updates_behind.clone()),
+            ("security_text", security_text.clone()),
+            ("security_date", security_date.clone().unwrap_or_default()),
+            (
+                "security_behind",
+                security_behind.clone().unwrap_or_default(),
+            ),
+            ("signature_text", signature_text.clone()),
+            ("redirect", redirect.clone().expect("a fixture redirect")),
         ] {
             assert!(
                 !value.chars().any(char::is_control),
                 "{field} carried a control character: {value}"
+            );
+        }
+    }
+
+    /// The new `DetailFacts` fields: the AS number and name, the pocket dates and lags, and the
+    /// `unknown` / `None` arms. The plain report's strings are untouched, so `detail_section` still
+    /// prints the exact lines it did before the inspector gained its fields (TUI-3).
+    #[test]
+    fn detail_facts_carries_the_inspector_fields_without_moving_the_plain_report() {
+        let ok = verify::SignatureStatus::verified_for_test();
+        let rows = [row("http://a.example/ubuntu", 300, &ok, None)];
+        let found = ResolvedAs {
+            ip: "192.0.2.10".parse().expect("a fixture address"),
+            asn: "AS64512".to_string(),
+            name: Some("Example Transit".to_string()),
+        };
+        let facts = detail_facts(&rows[0], None, Some(&found));
+        assert_eq!(facts.as_number, "64512");
+        assert_eq!(facts.as_name, "Example Transit");
+        assert_eq!(facts.updates_date, utc_stamp(rows[0].updates_date));
+        assert_eq!(facts.updates_behind, "5m");
+        assert_eq!(facts.security_date, None);
+        assert_eq!(facts.security_behind, None);
+        assert_eq!(facts.security_text, "no InRelease");
+
+        let unknown = detail_facts(&rows[0], None, None);
+        assert_eq!(unknown.as_number, "unknown");
+        assert_eq!(unknown.as_name, "unknown");
+        assert_eq!(unknown.as_label, "unknown");
+
+        let detail = Detail {
+            country: String::from("Norway"),
+            security_date: Some(600),
+            security_lag: Some(300),
+            redirected_to: None,
+        };
+        let security = detail_facts(&rows[0], Some(&detail), Some(&found));
+        assert_eq!(security.security_date, Some(utc_stamp(600)));
+        assert_eq!(security.security_behind.as_deref(), Some("5m"));
+        assert_eq!(
+            security.security_text,
+            format!("{}, 5m lag", utc_stamp(600))
+        );
+        // The plain report's line still reads the same words it did before the inspector changed.
+        let mut details = std::collections::HashMap::new();
+        details.insert("http://a.example/ubuntu".to_string(), detail);
+        let mut resolved = std::collections::HashMap::new();
+        resolved.insert("http://a.example/ubuntu".to_string(), found);
+        assert_eq!(
+            detail_section(&rows, &details, &resolved, Painter::plain()),
+            [
+                "Detail",
+                "  1  http://a.example/ubuntu",
+                "     country: Norway · ip: 192.0.2.10 · as: AS64512 (Example Transit)",
+                "     -updates: 1970-01-01 00:16 UTC, 5m lag · -security: 1970-01-01 00:10 UTC, 5m lag",
+                "     signature: verified",
+            ]
+        );
+    }
+
+    /// The frame's chrome fields are escaped at the boundary that composes them: no header value a
+    /// mirror list or os-release supplied can carry a control character to the screen (`docs/threat-model.md`,
+    /// A10).
+    #[test]
+    fn the_run_info_escapes_every_chrome_field() {
+        let d = distro::Distro {
+            id: String::from("UBU\u{1b}[31mNTU"),
+            id_like: Vec::new(),
+            codename: Some(String::from("no\u{9b}ble")),
+            version_id: Some(String::from("24.0\u{1b}[2J4")),
+            version: None,
+        };
+        let info = run_info(
+            &d,
+            d.is_lts(),
+            "no\u{9b}ble",
+            "amd\u{1b}[31m64",
+            Some("N\u{9b}O"),
+            "Launch\u{1b}[2Dpad",
+            1,
+        );
+        assert_eq!(info.distro, "UBU\\X1B[31MNTU");
+        for (field, value) in [
+            ("list_source", info.list_source.clone()),
+            ("distro", info.distro.clone()),
+            ("release", info.release.clone()),
+            ("codename", info.codename.clone()),
+            ("arch", info.arch.clone()),
+            ("country", info.country.clone().unwrap_or_default()),
+        ] {
+            assert!(
+                !value.chars().any(char::is_control),
+                "{field} carried a control character: {value}"
+            );
+            assert!(
+                value.contains('\\'),
+                "{field} lost its escape marker: {value}"
             );
         }
     }
@@ -10105,7 +10256,7 @@ mod tests {
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 42;
+    const ESCAPE_SITES: usize = 47;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
@@ -10129,6 +10280,7 @@ mod tests {
         "the_tui_rejected_rows_escape_the_host_the_kind_and_the_reason",
         "the_rejection_label_escapes_what_the_probe_composed",
         "every_detail_facts_field_is_control_free_for_a_hostile_mirror",
+        "the_run_info_escapes_every_chrome_field",
     ];
 
     #[test]

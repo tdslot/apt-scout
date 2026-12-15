@@ -12,11 +12,21 @@ pub struct Distro {
     pub codename: Option<String>,
     /// `VERSION_ID` (for example `24.04`), shown in the run's header and nothing else.
     pub version_id: Option<String>,
+    /// `VERSION` (for example `24.04.1 LTS (Noble Numbat)`), read only for the LTS word.
+    pub version: Option<String>,
 }
 
 impl Distro {
     pub fn is_ubuntu_family(&self) -> bool {
         self.id == "ubuntu" || self.id_like.iter().any(|l| l == "ubuntu")
+    }
+
+    /// Whether os-release's `VERSION` carries the word `LTS`: the release the TUI header names
+    /// `24.04 LTS` (DESIGN.md, the identity header).
+    pub fn is_lts(&self) -> bool {
+        self.version
+            .as_deref()
+            .is_some_and(|version| version.split_whitespace().any(|word| word == "LTS"))
     }
 }
 
@@ -36,6 +46,7 @@ pub fn parse(text: &str) -> Distro {
             .unwrap_or_default(),
         codename: get("UBUNTU_CODENAME").or_else(|| get("VERSION_CODENAME")),
         version_id: get("VERSION_ID"),
+        version: get("VERSION"),
     }
 }
 
@@ -109,5 +120,12 @@ mod tests {
         assert_eq!(parse("ID=ubuntu\n").codename, None);
         // A release file without VERSION_ID is shown by codename alone, never guessed.
         assert_eq!(parse("ID=ubuntu\n").version_id, None);
+    }
+
+    #[test]
+    fn lts_comes_from_the_version_word() {
+        assert!(parse("ID=ubuntu\nVERSION=\"24.04.1 LTS (Noble Numbat)\"\n").is_lts());
+        assert!(!parse("ID=ubuntu\nVERSION=\"24.10 (Oracular Oriole)\"\n").is_lts());
+        assert!(!parse("ID=ubuntu\n").is_lts());
     }
 }

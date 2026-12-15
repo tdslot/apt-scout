@@ -11,22 +11,47 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   as `… N more`.
   A fact too long for its line MUST be ellipsized in place, and a line that is not drawn at all MUST be
   counted: the two marks never replace one another.
+  The main screen's key bar MUST name its keys in this order: `↑↓ move`, `Space check`, `Tab focus`,
+  `←→ pocket`, `Enter plan`, `r probe`, `? help`, `q/Esc quit`.
+  When the frame is narrower than a hundred columns it MUST drop `Tab focus` and `←→ pocket`, so the
+  remaining items fit an eighty-column bar whole.
+  While the plan cannot open, the bar MUST omit `Enter plan` (TUI-14).
 - `TUI-2` The table MUST carry these columns: checkbox, rank, host, country, scheme, latency,
   throughput, lag (updates), AS match, signature, `Recommended` badge.
   The AS match compares the mirror's AS with the server's AS; a number alone is not a match.
+  The `Recommended` badge column MUST carry an empty header cell: the badge word is its own label.
 - `TUI-3`
-  The detail panel MUST show the full URL, country, AS number and name, resolved IP,
-  scheme, time to first byte, throughput, `Date` and lag for `-updates` (decides) and `-security`
-  (informational), AS match,
-  signature status of the `-updates` `InRelease`, mirror list source, status or rejection reason.
-  The panel and the table call the time to first byte `latency`, one word for one value.
+  The detail panel MUST show, in this order, the mirror's URL, its country and resolved IP, its AS
+  number and name, the pocket row, the pocket's `Date` and `Behind` lag, the `InRelease` subject and
+  signature, the recommendation on the recommended row, and the mirror list source with the suite.
+  The title MUST read `02 / INSPECTOR`, and the pockets MUST sit on their own row under the identity
+  facts as `[ -updates ]   -security`, with the active pocket bracketed and in `Ice`.
+  The country and IP share a line as `<country> / <ip>`, and the AS number and name share the next as
+  `AS<number> / <name>`; an unknown number or name reads `unknown`.
+  The `Date` line carries the pocket's `InRelease` date, and the `Behind` line its lag in minutes as
+  `Behind <N>m`, followed by ` / ranking input` in the `-updates` pocket only.
+  The `InRelease` line names the pocket's subject as `InRelease (-updates)` or `InRelease (-security)`.
+  A verified signature MUST read `✓ Signature verified`, any other signature MUST read
+  `Signature unverified (<reason>)`, and the `-security` pocket MUST read
+  `Signature not measured for -security`, with no tick.
+  A pocket with no `InRelease` MUST read `no InRelease` on its `Date` line and draw no `Behind` line.
+  A fact the run could not learn MUST read `unknown`; a measurement the run never took reads `—`.
+  The recommendation line MUST read `Recommended / freshest, fastest in tie` on the row that carries
+  the `Recommended` badge and MUST be absent on every other row.
+  The last line MUST name the mirror list source and the suite as `<list source> / <codename>-<pocket>`.
+  A rejected row shows its rejection reason in place of these facts.
+  The table calls the time to first byte `latency`, one word for one value.
 - `TUI-4` The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge.
   Rejected mirrors MUST be shown dimmed, with the reason, and MUST NOT be checkable.
   Rejected rows follow the ranked rows with no rank and `—` for measurements they never took.
   The panel shows the rejection reason when the row is highlighted; `Space` on that row changes nothing.
 - `TUI-5` The user MUST be able to check several mirrors.
-  The panel states the selection as `primary: <host> · N alternatives`, in rank order; the bytes that turn it
-  into a plan stay the writer's, never the TUI's.
+  The footer MUST state the selection as `PRIMARY <url> / N ALT / M FILE` in rank order, where `<url>` is
+  the primary mirror's full URL and `M` is the number of apt source files whose entries carry a rewritable
+  URI.
+  When the run cannot know `M`, the footer MUST print `— FILE`.
+  When nothing is checked the line MUST read `PRIMARY none checked: Space marks a mirror`.
+  The bytes that turn it into a plan stay the writer's, never the TUI's.
   The first checked mirror in rank order MUST be the primary (active URI); other checked mirrors MUST
   be written as commented `alternative` lines (see Apply).
 - `TUI-6` The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted).

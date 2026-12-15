@@ -616,6 +616,11 @@ A merged slice is not a completed user inspection.
   `D98` can lose a wide character's ellipsis, and `D106` leaves checked alternatives out of the plan.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
+- [ ] **D113 — READY.** The TUI mockup review pass: the header, badge, inspector, table header, footer and key bar
+  take the mockup's words and order, with no new interaction and no `m` switch; the spec delta is the
+  `docs/spec/tui.md` change and `DESIGN.md`'s glyph, badge and inspector rules. `Enter plan` and `r probe` keep their
+  names, `✓` marks only a verified signature line, and `DEMO / READ ONLY` belongs to the offline fixture build
+  alone; `D111` and `D112` stay open. [brief](docs/tasks/D113.md) [SPEC: docs/spec/tui.md, docs/spec/testing.md]
 - [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
   `APPLY-7` owns it: the first checked mirror in rank order is the active URI, and every other checked mirror is
   written as a commented `# alternative: <uri>` line above the changed line

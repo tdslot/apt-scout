@@ -427,13 +427,18 @@ banner_problem() {
   printf '%s\n' "$text" | python3 -c '
 import sys
 
-# Every cell the banner may hold: the wordmark mask and the borders the frame draws. They are taken
-# out first, because a border can stand in the space between two of the banner words.
-ALLOWED = set("\u2588\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c")
+# Every cell the banner may hold: the wordmark mask, the borders the frame draws and the \u2026 a clipped
+# line ends on. They are taken out first, because a border can stand in the space between two words.
+ALLOWED = set("\u2588\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c\u2026")
 # The words the frame writes on those rows: they are text and not residue, and a fragment of one may
 # survive where the mask leaves a gap.
 WORDS = (
     "APT SCOUT",
+    "UBUNTU / MIRROR SCOUT",
+    "24.04 LTS // noble // amd64 // \u2014",
+    "LAUNCHPAD / 10 HOSTS",
+    "DEMO / READ ONLY",
+    "DEMO / CAN WRITE",
     "NON-ROOT / READ ONLY",
     "ROOT / CAN WRITE",
     " HOSTS",
@@ -514,7 +519,9 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
   if [ -z "$why" ]; then
     case $name in
       wide)
-        why=$(missing wide "mirror.lt.example" "REC" "日本" "mirror-with-a-long" "accepted") ;;
+        why=$(missing wide "mirror.lt.example" "Recommended" "02 / INSPECTOR" \
+          "✓ Signature verified" "Launchpad / noble-updates" "DEMO / READ ONLY" \
+          "LAUNCHPAD / 10 HOSTS" "PRIMARY  https://" "日本" "mirror-with-a-long") ;;
       medium)
         why=$(missing medium "rejected" "reason" "check") ;;
       compact)
@@ -522,7 +529,7 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
       undersized)
         why=$(missing undersized "the plan needs" -- "Apply changes?") ;;
       monochrome)
-        why=$(missing monochrome "mirror.lt.example" "REC")
+        why=$(missing monochrome "mirror.lt.example" "Recommended")
         [ -n "$why" ] || why=$(colour_problem monochrome) ;;
       nonroot-confirm)
         why=$(missing nonroot-confirm "Before you confirm" "Apply changes?" "y print sudo line" \
