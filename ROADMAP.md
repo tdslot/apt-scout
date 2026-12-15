@@ -669,20 +669,34 @@ A merged slice is not a completed user inspection.
   `rewritable_files`, `run_info` escaping). Review: BLOCK on `ad67ff7` (P1 `—` vs `unknown`, P1 80x24 panel
   MUST, P1 mutation proof), fixed in `1bb7e72`, PASS WITH NOTES on that head; security PASS on both heads.
   Notes filed as D114 and D115. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
-- [ ] **D106 — READY.** The TUI's checked alternatives reach the plan and the files.
-  `APPLY-7` owns it: the first checked mirror in rank order is the active URI, and every other checked mirror is
-  written as a commented `# alternative: <uri>` line above the changed line
-  ([ADR-0006](docs/decisions/0006-what-the-writer-refuses.md)), in rank order and never in row order.
-  The confirmation dialog lists the alternatives the plan carries, so the plan the user reads is the plan the
-  writer receives, and `TUI-5`'s selection stops being wider than what the writer is given.
-  The human ruled on 2026-12-15 that it is implemented now, not after `D16`; its spec delta lands in
-  its own pull request, before the code.
-  The design is settled by `docs/spec/apply.md` `APPLY-7` and `docs/spec/tui.md` `TUI-5` with `TUI-7`'s
-  confirmation dialog, ADR-0006 (alternatives are comments, not config) and `docs/threat-model.md` B4 and
-  A10 (the plan comes from the same process, every byte is digest-bound, a keystroke carries no data);
-  no ruling moves.
-  [brief](docs/tasks/D106.md), and what it does not do: no second write path, no non-interactive alternatives.
-  [SPEC: docs/spec/apply.md, docs/spec/tui.md]
+- [x] **D106 — DONE as [#207](https://github.com/tdslot/apt-scout/pull/207) (`3c1e2b2`).** The TUI's checked
+  alternatives reach the plan and the files. `APPLY-7` and the dialog half of `TUI-5` are normative now: the
+  first checked mirror in rank order is the active URI and every other checked mirror is written as a `#
+  alternative: <uri>` comment directly above the changed line, in rank order and never in row order.
+  `Authority::Mirror` carries `alternatives`, `Plan::validate` refuses a non-http(s) URI, the primary itself, a
+  duplicate, more than `MAX_ALTERNATIVES` (32) and any alternative whose comment line is missing from the
+  written bytes (`PlanError::AlternativeCount`, `PlanError::AlternativeUnwritten`); `rewrite_source` validates
+  every URI and the count before copying anything, gives a legacy line with two replaced tokens the block once,
+  and writes the block above each changed URI line in deb822 files; a one-mirror plan stays byte-identical to
+  the pre-D106 rewrite and non-interactive runs keep the single recommended mirror. The confirmation dialog
+  prints the alternatives above the mirror they accompany, so the plan read is the plan written. Container case
+  `W36` and harness case `tui-alternatives` prove the dialog line, the written line, the primary as the active
+  URI and that `apt-get indextargets` parses the file; a primary-only write fails the harness. Tests:
+  `alternatives_go_above_every_changed_line_in_rank_order`,
+  `deb822_alternatives_go_above_each_changed_uri_line`, `a_line_with_two_replaced_tokens_gets_the_block_once`,
+  `an_invalid_alternative_is_refused_before_any_planning`, `too_many_alternatives_are_refused_before_any_copy`,
+  `validate_checks_the_alternatives_the_plan_carries`, and the dialog assertions in
+  `the_tui_seam_shows_the_lines_the_cli_would_print`. Gates on `301498e`: fmt 0, clippy 0 in both cfgs,
+  `check-docs` 0, Docker `SUITE 36 PASS` (`--write-only`, W36 included) and `SUITE 54 PASS` (26.04 filter); on
+  `510fb5f` (a SPEC row and two tests, no production byte): 442 unit + 7 cli tests passed (1 ignored), `--smoke`
+  4/4, CI 6/6. Mutations: reversing the alternatives fails
+  `alternatives_go_above_every_changed_line_in_rank_order` at `src/sources.rs:1837`; dropping the
+  primary-as-alternative arm fails `validate_checks_the_alternatives_the_plan_carries` at `src/plan.rs:600`;
+  disabling the count cap fails `too_many_alternatives_are_refused_before_any_copy` at `src/sources.rs:1943`.
+  Review: BLOCK on `c476f21` (stale SPEC rows, dialog order) and `301498e` (stale `TUI-7` clause, one long test
+  line), PASS WITH NOTES on `510fb5f`; security PASS WITH NOTES on `c476f21` (plan bytes not bound) and
+  `301498e` (cap untested), PASS on `510fb5f`. [SPEC: docs/spec/apply.md, docs/spec/tui.md]
+
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
 
 ## Milestone 4 — TUI custom mirror operations
