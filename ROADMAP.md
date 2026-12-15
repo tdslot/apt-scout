@@ -604,16 +604,33 @@ A merged slice is not a completed user inspection.
   inner height is zero (`src/tui.rs:1826-1828`), so the `… N more` count TUI-1 requires disappears with
   it, and two test doc comments still describe the old rule (`src/tui.rs:2769-2771` says the dash,
   `:4432-4434` says the 80x24 panel has room for every fact). Raised by the review of #202. [SPEC: docs/spec/tui.md]
-- [ ] **D116 — READY.** The TUI visual pass from the user's `D16` inspection.
-  The five rulings are settled in `docs/spec/tui.md`, `docs/spec/testing.md` and `DESIGN.md`: dialogs are a
-  centred bordered box over the frame, dimmed with `Modifier::DIM` over the existing tokens and no new
-  colour; `02 / INSPECTOR` has a fourteen-cell label column and a value column with one fact per row;
-  80x24 draws every fact with no `… N more`, folds the pocket into the title, drops the dividers and
-  shows four table rows; the palette takes `#E95420` orange as the accent and `#C88AF0`/`#77216F` purple
-  as the secondary, with `Mint` only on the recommended row and the verified signature; a control
-  character in foreign text stays escaped and is drawn as `␛` in the TUI. No write path changes.
-  [brief](docs/tasks/D116.md); the coder's plan is `plans/D116-plan.md`.
-  [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [x] **D116 — DONE as [#205](https://github.com/tdslot/apt-scout/pull/205) (`43b405e`).** The TUI visual pass
+  from the user's `D16` inspection, with no write path touched. Dialogs are a centred bordered box over the
+  frame (`box_width`, `box_inner`, keys inside the border) with the frame behind dimmed by `Modifier::DIM` over
+  the existing tokens and no new colour; `02 / INSPECTOR` carries a fourteen-cell label column
+  (`INSPECTOR_LABEL`, `fact_line`, `INSPECTOR_WIDTH` 49) and a value column, one fact per row; at 80x24 the
+  pocket folds into the title, both `Rule` dividers are dropped and all nine facts are drawn with no `… N more`
+  beside four table rows (1 badge + 1 rule + 1 section + 1 table top + 1 header + 4 rows + 1 table bottom + 1
+  inspector top + 9 facts + 1 inspector bottom + 1 rule + 1 summary + 1 key bar = 24); the palette takes
+  `Orange` `#E95420` as the accent, `Purple` `#C88AF0` as the secondary (replacing `Ice`) and `CursorFill`
+  `#77216F`; `Mint` only on the recommended row and the verified signature; and `visible()` draws a control
+  character as `␛` (the escaped `\xNN` spelling and a raw control byte alike) while `escape::control_free` and
+  `ESCAPE_SITES` (47) stay untouched. The demo scene's control-character country keeps its bytes and draws
+  `␛`; the unit test's `Lit<ESC>[2Jhuania` draws `Lit␛[2Jhuania`. Seven
+  tests were added (`a_control_character_is_drawn_as_the_placeholder`,
+  `an_unknown_value_is_drawn_in_the_quiet_role`, `a_refused_row_names_its_own_four_rows`,
+  `mint_marks_only_the_recommended_row_and_the_verified_signature`, `the_table_keeps_four_ranked_rows_at_80x24`,
+  `every_dialog_draws_a_centred_box`, `the_frame_behind_a_dialog_is_dimmed_and_a_monochrome_one_is_not`) and
+  `tests/fixtures/tui/table-80x24.txt` was regenerated. Gates on `9178523` (code head): fmt 0, clippy 0 in both
+  cfgs, 436 unit + 7 cli tests passed (1 ignored), `--smoke` 4/4, `--capture-all` 10 checks 10 PASS in
+  `/tmp/apt-scout-captures/9178523`; `check-docs` 0 on `390b41f` (the DESIGN.md wrap only). Docker on
+  `390b41f`: `SUITE 35 PASS` (`--write-only`) and `SUITE 53 PASS` (26.04 filter); a full run on `9178523` was cut
+  by the 7-minute bound at 51 PASS and is not counted. Evidence comment on #205. Mutation: dropping the
+  `is_control` branch in `visible()` panics `a_control_character_is_drawn_as_the_placeholder` at
+  `src/tui.rs:3226`. Review: PASS WITH NOTES on
+  `67f122a` and `9178523`, PASS on `390b41f`; security PASS WITH NOTES on `67f122a` (P2 raw control byte, fixed
+  on `9178523`), PASS on `9178523` and `390b41f`. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
@@ -658,8 +675,8 @@ A merged slice is not a completed user inspection.
   ([ADR-0006](docs/decisions/0006-what-the-writer-refuses.md)), in rank order and never in row order.
   The confirmation dialog lists the alternatives the plan carries, so the plan the user reads is the plan the
   writer receives, and `TUI-5`'s selection stops being wider than what the writer is given.
-  The human ruled on 2026-12-15 that it is implemented now, not after `D16`; it is the next task's own
-  pull request, so no spec delta for `D106` is in this docs PR.
+  The human ruled on 2026-12-15 that it is implemented now, not after `D16`; its spec delta lands in
+  its own pull request, before the code.
   [brief](docs/tasks/D106.md), and what it does not do: no second write path, no non-interactive alternatives.
   [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
