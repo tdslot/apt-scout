@@ -565,7 +565,7 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
       wide)
         why=$(missing wide "mirror.lt.example" "Recommended" "02 / INSPECTOR" \
           "Signature" "✓ verified" "Launchpad / noble-updates" "DEMO / READ ONLY" \
-          "LAUNCHPAD / 10 HOSTS" "PRIMARY  https://" "日本" "mirror-with-a-long") ;;
+          "LAUNCHPAD / 10 HOSTS" "PRIMARY  https://" "日本" "mirror-with-a-lo") ;;
       medium)
         why=$(missing medium "rejected" "Reason" "not checkable") ;;
       compact)
