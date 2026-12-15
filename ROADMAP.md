@@ -596,6 +596,14 @@ A merged slice is not a completed user inspection.
   any-length run of digits pass, so a stray letter or a bare `208` would not fail it. Understated rather than
   wrong, and fragment matching exists because the border mask can interrupt a word, so closing it needs a rule
   that keeps real captures green. Raised as P2 by the review of #199. [SPEC: docs/spec/testing.md]
+- [ ] **D114 — PENDING.** The D113 review P2: the header release line interpolates `info.codename` and
+  `info.arch` raw (`src/tui.rs:1595-1601`), so an empty value would print empty where every other unknown
+  header field prints `unknown`; the test’s `missing` struct keeps `info()`’s codename and arch
+  (`src/tui.rs:2786-2792`), so the empty case is untested. Raised by the review of #202. [SPEC: docs/spec/tui.md]
+- [ ] **D115 — PENDING.** Two small defects the D113 review found: the panel draws nothing at all when its
+  inner height is zero (`src/tui.rs:1826-1828`), so the `… N more` count TUI-1 requires disappears with
+  it, and two test doc comments still describe the old rule (`src/tui.rs:2769-2771` says the dash,
+  `:4432-4434` says the 80x24 panel has room for every fact). Raised by the review of #202. [SPEC: docs/spec/tui.md]
 - [x] **D14 — DONE as [#166](https://github.com/tdslot/apt-scout/pull/166).** The 80x24 frame is pinned to
   `tests/fixtures/tui/table-80x24.txt` and compared whole, so a layout change is a diff; the mutation that edits the
   fixture prints `the frame at 80x24 changed`. Pinning it found two defects no assertion watched: the footer still
@@ -616,11 +624,23 @@ A merged slice is not a completed user inspection.
   `D98` can lose a wide character's ellipsis, and `D106` leaves checked alternatives out of the plan.
   Capture feedback and fix accepted issues.
   Do not claim visual acceptance until user confirms.
-- [ ] **D113 — READY.** The TUI mockup review pass: the header, badge, inspector, table header, footer and key bar
-  take the mockup's words and order, with no new interaction and no `m` switch; the spec delta is the
-  `docs/spec/tui.md` change and `DESIGN.md`'s glyph, badge and inspector rules. `Enter plan` and `r probe` keep their
-  names, `✓` marks only a verified signature line, and `DEMO / READ ONLY` belongs to the offline fixture build
-  alone; `D111` and `D112` stay open. [brief](docs/tasks/D113.md) [SPEC: docs/spec/tui.md, docs/spec/testing.md]
+- [x] **D113 — DONE as [#202](https://github.com/tdslot/apt-scout/pull/202).** The frame takes the user’s
+  TUI mockup: the header identity lines `<DISTRO> / MIRROR SCOUT` and `<release> [LTS] // <codename> //
+  <arch> // <country>`, `LAUNCHPAD / N HOSTS` and the fixture-only `DEMO / READ ONLY` badge, the
+  `02 / INSPECTOR` panel with its pocket row and field list, the empty `Recommended` header cell, the
+  footer `PRIMARY <url> / N ALT / M FILE` and the mockup’s key-bar order; `Enter plan` and `r probe`
+  keep their names, no interaction was added, and `DESIGN.md` gains `✓` (one line, a verified
+  signature) and states the header, badge and inspector rules. Data: `Distro.version`/`is_lts()`,
+  `Inventory::rewritable_files()`, new `DetailFacts` fields and `RunInfo` (every chrome field escaped,
+  `ESCAPE_SITES` 42→47 with its pinning test). Gates on `1bb7e72`: fmt 0, clippy 0 in both cfgs, 429
+  unit + 7 cli tests passed (1 ignored), `check-docs` 0, `--smoke` 4/4, `--capture-all` 10/10 in
+  `/tmp/apt-scout-captures/1bb7e72`; Docker `SUITE 53 PASS` (26.04 filter, all 35 write cases included)
+  and `SUITE 35 PASS` (`--write-only`), the 20.04/22.04/24.04 live and man-page cases in a log the
+  7-minute bound cut at 22 PASS. Six hand-break mutations each failed their named test (`REC` header,
+  header `unknown`, `Tab focus`, `is_lts`, `rewritable_files`, `run_info` escaping). Review: BLOCK on
+  `ad67ff7` (P1 `—` vs `unknown`, P1 80x24 panel MUST, P1 mutation proof), fixed in `1bb7e72`, PASS WITH
+  NOTES on that head; security PASS on both heads. Notes filed as D114 and D115. [SPEC: docs/spec/tui.md,
+  docs/spec/testing.md]
 - [ ] **D106 — BLOCKED by D16.** The TUI's checked alternatives reach the plan and the files.
   `APPLY-7` owns it: the first checked mirror in rank order is the active URI, and every other checked mirror is
   written as a commented `# alternative: <uri>` line above the changed line
