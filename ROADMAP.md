@@ -612,18 +612,20 @@ A merged slice is not a completed user inspection.
   pocket folds into the title, both `Rule` dividers are dropped and all nine facts are drawn with no `… N more`
   beside four table rows (1 badge + 1 rule + 1 section + 1 table top + 1 header + 4 rows + 1 table bottom + 1
   inspector top + 9 facts + 1 inspector bottom + 1 rule + 1 summary + 1 key bar = 24); the palette takes
-  `Orange` `#E95420` as the accent and `Purple` `#C88AF0`/`#77216F` as the secondary (replacing `Ice`), with
-  `Mint` only on the recommended row and the verified signature; and `visible()` draws a control character as
-  `␛` (the escaped `\xNN` spelling and a raw control byte alike) while `escape::control_free` and `ESCAPE_SITES`
-  (47) stay untouched. The fixture heading keeps its `Lit<ESC>[2Jhuania` bytes and draws `Lit␛[2Jhuania`. Seven
+  `Orange` `#E95420` as the accent, `Purple` `#C88AF0` as the secondary (replacing `Ice`) and `CursorFill`
+  `#77216F`; `Mint` only on the recommended row and the verified signature; and `visible()` draws a control
+  character as `␛` (the escaped `\xNN` spelling and a raw control byte alike) while `escape::control_free` and
+  `ESCAPE_SITES` (47) stay untouched. The demo scene's control-character country keeps its bytes and draws
+  `␛`; the unit test's `Lit<ESC>[2Jhuania` draws `Lit␛[2Jhuania`. Seven
   tests were added (`a_control_character_is_drawn_as_the_placeholder`,
   `an_unknown_value_is_drawn_in_the_quiet_role`, `a_refused_row_names_its_own_four_rows`,
   `mint_marks_only_the_recommended_row_and_the_verified_signature`, `the_table_keeps_four_ranked_rows_at_80x24`,
   `every_dialog_draws_a_centred_box`, `the_frame_behind_a_dialog_is_dimmed_and_a_monochrome_one_is_not`) and
-  `tests/fixtures/tui/table-80x24.txt` was regenerated. Gates on `390b41f`: fmt 0, clippy 0 in both cfgs, 436
-  unit + 7 cli tests passed (1 ignored), `check-docs` 0, `--smoke` 4/4, `--capture-all` 10 checks 10 PASS in
-  `/tmp/apt-scout-captures/9178523`; Docker `SUITE 35 PASS` (`--write-only`) and `SUITE 53 PASS` (26.04 filter),
-  after a full run the 7-minute bound cut at 51 PASS. Mutation: dropping the `is_control` branch in `visible()`
+  `tests/fixtures/tui/table-80x24.txt` was regenerated. Gates on `9178523` (code head): fmt 0, clippy 0 in both
+  cfgs, 436 unit + 7 cli tests passed (1 ignored), `--smoke` 4/4, `--capture-all` 10 checks 10 PASS in
+  `/tmp/apt-scout-captures/9178523`; `check-docs` 0 on `390b41f` (the DESIGN.md wrap only). Docker on
+  `390b41f`: `SUITE 35 PASS` (`--write-only`) and `SUITE 53 PASS` (26.04 filter); a full run on `9178523` was cut
+  by the 7-minute bound at 51 PASS and is not counted. Evidence comment on #205. Mutation: dropping the `is_control` branch in `visible()`
   panics `a_control_character_is_drawn_as_the_placeholder` at `src/tui.rs:3226`. Review: PASS WITH NOTES on
   `67f122a` and `9178523`, PASS on `390b41f`; security PASS WITH NOTES on `67f122a` (P2 raw control byte, fixed
   on `9178523`), PASS on `9178523` and `390b41f`. [SPEC: docs/spec/tui.md, docs/spec/testing.md]
