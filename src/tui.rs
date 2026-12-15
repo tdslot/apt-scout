@@ -1984,9 +1984,10 @@ fn fact_line(
     )
 }
 
-/// A string as the TUI draws it: every `\xNN` spelling of a control character becomes the `␛`
+/// A string as the TUI draws it: a `\xNN` spelling of a control character becomes the `␛`
 /// placeholder, because the run escaped foreign text at the boundary and the backslash-hex form is
-/// not a fact the person should read as text (DESIGN.md, the glyph alphabet; TUI-3 and TEST-11).
+/// not a fact the person should read as text; a raw control character becomes the same placeholder,
+/// so nothing can carry one to the terminal (DESIGN.md, the glyph alphabet; TUI-3 and TEST-11).
 /// Printable characters, `[2J` included, are left exactly as they are.
 fn visible(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -2006,7 +2007,11 @@ fn visible(text: &str) -> String {
         let Some(ch) = text[index..].chars().next() else {
             break;
         };
-        out.push(ch);
+        if ch.is_control() {
+            out.push('\u{241b}');
+        } else {
+            out.push(ch);
+        }
         index += ch.len_utf8();
     }
     out
@@ -3219,6 +3224,13 @@ mod tests {
         assert!(
             !drawn.contains("\\x"),
             "the backslash-hex spelling survived"
+        );
+        // A raw control character is replaced as well, so nothing hands one to the terminal.
+        let raw = visible("Lit\u{1b}[2Jhuania");
+        assert_eq!(raw, "Lit\u{241b}[2Jhuania");
+        assert!(
+            !raw.chars().any(char::is_control),
+            "a raw control byte survived"
         );
         // Text with nothing escaped is unchanged, a literal `[2J` and a printable `\x41` included.
         assert_eq!(visible("[2J"), "[2J");
