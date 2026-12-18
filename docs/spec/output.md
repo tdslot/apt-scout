@@ -145,3 +145,6 @@
   `\\x1b` and the reader can see what the mirror tried.
   The run's own escapes stay: the colour and the progress line are the run's, and this rule is about the bytes that
   come from outside it.
+  A line the run composes from text it did not author, such as a report line, a warning, a dialog
+  line or an error, MUST escape that text where the line is composed, before it is printed or
+  handed to a renderer, so a test can call the composer and see the replacement.

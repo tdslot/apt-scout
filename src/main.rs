@@ -2175,7 +2175,7 @@ impl tui::Driver for TuiDriver<'_> {
                 exit: 0,
             },
             Err((code, message)) => tui::Prepared::Refused {
-                lines: vec![message],
+                lines: vec![escape::control_free(&message)],
                 exit: code,
             },
         }
@@ -2214,7 +2214,7 @@ impl tui::Driver for TuiDriver<'_> {
                 tui::Committed::Written { lines }
             }
             Err(error) => tui::Committed::Refused {
-                lines: vec![error.to_string()],
+                lines: vec![write_result_line(&error.to_string())],
                 exit: error.exit_code(),
             },
         }
@@ -2729,6 +2729,18 @@ fn nothing_to_change_line(url: &str) -> String {
     )
 }
 
+/// The refusal line a `--list` run prints instead of a plan: the refusal names paths on disk, so it
+/// is escaped where the line is composed (docs/spec/output.md, OUT-12).
+fn refused_write_line(why: &str) -> String {
+    format!("  a write would be refused: {}", escape::control_free(why))
+}
+
+/// The single line a failed write hands to the result dialog: `ApplyError` quotes a URI and a path
+/// the run did not author, so the line is escaped where it is composed (docs/spec/output.md, OUT-12).
+fn write_result_line(message: &str) -> String {
+    escape::control_free(message)
+}
+
 /// The geolocation note, with the source's answer escaped at the boundary that owns the string.
 fn geolocation_note(text: &str) -> String {
     format!("note: geolocation: {}", escape::control_free(text))
@@ -2837,6 +2849,12 @@ fn removed_line(text: &str, ink: Painter) -> String {
     ink.red(&format!("    - {}", escape::control_free(text)))
 }
 
+/// The target name on a planned-change row, escaped where the row is composed so every row that
+/// names a target reads the same escaped name (docs/spec/output.md, OUT-12).
+fn planned_target_name(relative: &str) -> String {
+    escape::control_free(relative)
+}
+
 /// The change a write would make, per target: the old URI and the new one. URI pairs rather than
 /// file lines, because the one thing that changes is the URI, and a long `sources.list` diff buries
 /// it (docs/spec/apply.md: the old URI and the new one, the files it will change).
@@ -2848,7 +2866,7 @@ fn plan_changes(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for write in plan.writes() {
-        let relative = write.target.relative().display().to_string();
+        let relative = planned_target_name(&write.target.relative().display().to_string());
         if write.effect == plan::Effect::Create {
             out.push(format!("  {relative}  (new file, mode 0600)"));
             for line in String::from_utf8_lossy(&write.new_bytes).lines() {
@@ -3434,7 +3452,7 @@ fn run() -> Result<u8, (u8, String)> {
             // A refused plan names the entries it refused, so there is nothing left to list; a
             // `--list` run reports it and still exits 0 (docs/spec/cli.md table).
             Err((code, why)) => match mode {
-                Mode::List => planned.push(format!("  a write would be refused: {why}")),
+                Mode::List => planned.push(refused_write_line(&why)),
                 _ => return Err((code, why)),
             },
         }
@@ -10366,7 +10384,7 @@ mod tests {
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 47;
+    const ESCAPE_SITES: usize = 51;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
@@ -10391,6 +10409,10 @@ mod tests {
         "the_rejection_label_escapes_what_the_probe_composed",
         "every_detail_facts_field_is_control_free_for_a_hostile_mirror",
         "the_run_info_escapes_every_chrome_field",
+        "the_planned_target_name_escapes_a_control_character",
+        "the_refused_plan_escapes_the_error_build_plan_handed_over",
+        "the_list_refusal_line_escapes_the_why_it_quotes",
+        "the_commit_result_line_escapes_the_error_it_shows",
     ];
 
     #[test]
@@ -10495,6 +10517,15 @@ mod tests {
         assert!(old.starts_with("    - "), "{old}");
     }
 
+    /// The planned-change rows name their target through one function, and it escapes the name
+    /// before the rows interpolate it (docs/spec/output.md, OUT-12).
+    #[test]
+    fn the_planned_target_name_escapes_a_control_character() {
+        let name = planned_target_name("sources.list.d/evil\u{1b}[2J.list");
+        assert_no_control(std::slice::from_ref(&name));
+        assert!(name.contains("\\x1b"), "{name}");
+    }
+
     #[test]
     fn the_as_lookup_note_reference_warning_and_nothing_to_change_line_escape() {
         let note = as_lookup_note("cannot resolve m.example\u{1b}[2J");
@@ -10534,5 +10565,68 @@ mod tests {
             "one line: a reflowed literal would print two ({})",
             note
         );
+    }
+
+    /// The refusal line a `--list` run prints carries no raw control character from the refusal it
+    /// quotes (docs/spec/output.md, OUT-12).
+    #[test]
+    fn the_list_refusal_line_escapes_the_why_it_quotes() {
+        let line = refused_write_line("cannot read /etc/apt/sources.list.d/evil\u{1b}[2J.list");
+        assert_no_control(std::slice::from_ref(&line));
+        assert!(line.contains("\\x1b"), "{line}");
+    }
+
+    /// A failed write reaches the result dialog as one line made from `ApplyError`'s text, which
+    /// quotes a URI and a path, so the line is escaped where it is composed (docs/spec/output.md,
+    /// OUT-12).
+    #[test]
+    fn the_commit_result_line_escapes_the_error_it_shows() {
+        let line = write_result_line("cannot replace /etc/apt/sources.list.d/evil\u{1b}[2J.list");
+        assert_no_control(std::slice::from_ref(&line));
+        assert!(line.contains("\\x1b"), "{line}");
+    }
+
+    /// A refused plan reaches the result dialog as the lines it was handed, so the `build_plan`
+    /// error text is escaped where the dialog's lines are composed (docs/spec/output.md, OUT-12).
+    #[test]
+    fn the_refused_plan_escapes_the_error_build_plan_handed_over() {
+        let apt = TempApt::new("refused-escape");
+        let hostile = "sources.list.d/evil\u{1b}[2J.list";
+        apt.write(hostile, "deb http://archive.ubuntu.com/ubuntu noble main\n");
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(&apt.0, &hosts, false);
+        std::fs::remove_file(apt.0.join(hostile)).expect("remove the hostile source");
+        let mut driver = TuiDriver {
+            root: true,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: vec![probed(MIRROR, verify::SignatureStatus::verified_for_test())],
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
+            run_country: None,
+            apt_dir: &apt.0,
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            pending: None,
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
+        };
+        match driver.prepare(&[0]) {
+            tui::Prepared::Refused { lines, .. } => {
+                assert_no_control(&lines);
+                assert!(
+                    lines.iter().any(|line| line.contains("\\x1b")),
+                    "the refused line lost its escape: {lines:?}"
+                );
+            }
+            _ => panic!("a source removed after the inventory must refuse the plan"),
+        }
     }
 }

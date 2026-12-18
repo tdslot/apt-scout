@@ -512,12 +512,16 @@ A merged slice is not a completed user inspection.
   for the inspection, and `D108` is the human `chore:` this item makes stale in the root `AGENTS.md`.
   Captures are what the user inspects: `D16` is the acceptance and nothing here claims it.
   [SPEC: docs/spec/testing.md, docs/spec/tui.md, GLOSSARY.md]
-- [ ] **D96 — PENDING.** The last unescaped dialog lines. The security pass on #167 (PASS WITH NOTES) found two composition
-  sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes` interpolates a
-  `relative` path (the `(new file, mode 0600)` and `{relative}:{line}` lines), and the `Refused` branch forwards
-  `build_plan` error text. Both sit on root-owned paths, so severity is low, but the rule is D93's: escape at the
-  boundary that composes the string. Fix both, move `ESCAPE_SITES`, register the pinning tests, and quote a mutation
-  for each. [SPEC: docs/spec/output.md, docs/spec/apply.md]
+- [ ] **D96 — IN PROGRESS.** The last unescaped dialog lines. The security pass on #167 (PASS WITH NOTES) found two
+  composition sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes`
+  interpolates a `relative` path (the `(new file, mode 0600)`, `{relative}:{line}` and `rewritten` lines), and the
+  `Refused` branch forwards `build_plan` error text. Two more of the same class joined them: the `Mode::List` arm
+  prints that same `why` on a report line, and `TuiDriver::commit` hands `ApplyError`'s text to the result dialog
+  raw. All four sit on root-owned paths, so severity is low, but the rule is D93's: escape at the boundary that
+  composes the string. Fix all four, move `ESCAPE_SITES` from 47 to 51, register the pinning tests, and quote a
+  mutation for each. [SPEC: docs/spec/output.md, docs/spec/apply.md]
+  Design settled by `OUT-12`, which now names the composition boundary, and `TEST-9`, which pins every escaping
+  call site; no ruling moves. — [brief](docs/tasks/D96.md)
 - [ ] **D97 — PENDING.** The table on a narrow terminal. The security pass on #166 found that `Constraint::Fill(1)` on the host column
   takes only what the fixed columns leave, so below roughly 48 columns the host cell collapses to nothing while the
   selection is still a row index: at that width the checked row does not name its mirror. Display only — the confirmation
