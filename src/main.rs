@@ -2214,7 +2214,7 @@ impl tui::Driver for TuiDriver<'_> {
                 tui::Committed::Written { lines }
             }
             Err(error) => tui::Committed::Refused {
-                lines: vec![error.to_string()],
+                lines: vec![write_result_line(&error.to_string())],
                 exit: error.exit_code(),
             },
         }
@@ -2733,6 +2733,12 @@ fn nothing_to_change_line(url: &str) -> String {
 /// is escaped where the line is composed (docs/spec/output.md, OUT-12).
 fn refused_write_line(why: &str) -> String {
     format!("  a write would be refused: {}", escape::control_free(why))
+}
+
+/// The single line a failed write hands to the result dialog: `ApplyError` quotes a URI and a path
+/// the run did not author, so the line is escaped where it is composed (docs/spec/output.md, OUT-12).
+fn write_result_line(message: &str) -> String {
+    escape::control_free(message)
 }
 
 /// The geolocation note, with the source's answer escaped at the boundary that owns the string.
@@ -10378,7 +10384,7 @@ mod tests {
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 50;
+    const ESCAPE_SITES: usize = 51;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
@@ -10406,6 +10412,7 @@ mod tests {
         "the_planned_target_name_escapes_a_control_character",
         "the_refused_plan_escapes_the_error_build_plan_handed_over",
         "the_list_refusal_line_escapes_the_why_it_quotes",
+        "the_commit_result_line_escapes_the_error_it_shows",
     ];
 
     #[test]
@@ -10565,6 +10572,16 @@ mod tests {
     #[test]
     fn the_list_refusal_line_escapes_the_why_it_quotes() {
         let line = refused_write_line("cannot read /etc/apt/sources.list.d/evil\u{1b}[2J.list");
+        assert_no_control(std::slice::from_ref(&line));
+        assert!(line.contains("\\x1b"), "{line}");
+    }
+
+    /// A failed write reaches the result dialog as one line made from `ApplyError`'s text, which
+    /// quotes a URI and a path, so the line is escaped where it is composed (docs/spec/output.md,
+    /// OUT-12).
+    #[test]
+    fn the_commit_result_line_escapes_the_error_it_shows() {
+        let line = write_result_line("cannot replace /etc/apt/sources.list.d/evil\u{1b}[2J.list");
         assert_no_control(std::slice::from_ref(&line));
         assert!(line.contains("\\x1b"), "{line}");
     }
