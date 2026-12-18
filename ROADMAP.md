@@ -512,16 +512,23 @@ A merged slice is not a completed user inspection.
   for the inspection, and `D108` is the human `chore:` this item makes stale in the root `AGENTS.md`.
   Captures are what the user inspects: `D16` is the acceptance and nothing here claims it.
   [SPEC: docs/spec/testing.md, docs/spec/tui.md, GLOSSARY.md]
-- [ ] **D96 — IN PROGRESS.** The last unescaped dialog lines. The security pass on #167 (PASS WITH NOTES) found two
-  composition sites that put foreign text into a dialog line without `escape::control_free`: `plan_changes`
-  interpolates a `relative` path (the `(new file, mode 0600)`, `{relative}:{line}` and `rewritten` lines), and the
-  `Refused` branch forwards `build_plan` error text. Two more of the same class joined them: the `Mode::List` arm
-  prints that same `why` on a report line, and `TuiDriver::commit` hands `ApplyError`'s text to the result dialog
-  raw. All four sit on root-owned paths, so severity is low, but the rule is D93's: escape at the boundary that
-  composes the string. Fix all four, move `ESCAPE_SITES` from 47 to 51, register the pinning tests, and quote a
-  mutation for each. [SPEC: docs/spec/output.md, docs/spec/apply.md]
-  Design settled by `OUT-12`, which now names the composition boundary, and `TEST-9`, which pins every escaping
-  call site; no ruling moves. — [brief](docs/tasks/D96.md)
+- [x] **D96 — DONE as [#211](https://github.com/tdslot/apt-scout/pull/211) (`e67de12`).** The last unescaped
+  dialog and report lines: the four composition sites that put text the run did not author into a line without
+  `escape::control_free` are closed at the boundary that composes them. `planned_target_name` escapes the target
+  name once for the three `plan_changes` rows; the `TuiDriver::prepare` `Refused` arm wraps `build_plan`'s error
+  text; `refused_write_line` escapes the `why` the `Mode::List` arm prints; `write_result_line` escapes
+  `ApplyError`'s text on the `TuiDriver::commit` result line (found by the security pass on #211, and the
+  `Mode::List` line by the architect's D96 brief). `ESCAPE_SITES` 47 to 51, four pinning tests registered
+  (`the_planned_target_name_escapes_a_control_character`,
+  `the_refused_plan_escapes_the_error_build_plan_handed_over`,
+  `the_list_refusal_line_escapes_the_why_it_quotes`,
+  `the_commit_result_line_escapes_the_error_it_shows`). Gates on `68c4118`: fmt 0, clippy 0 in both cfgs, 446 unit
+  + 7 cli tests passed (1 ignored), `check-docs` 0, `--smoke` 4/4; Docker on the same head: `SUITE 36 PASS`
+  (`--write-only`) and `SUITE 54 PASS` (26.04 filter). Mutations: each escape reverted turns its own pinning test
+  red on a raw control character. Review PASS WITH NOTES (P3 only) and security PASS on `68c4118`; security
+  PASS WITH NOTES on `69a3b6e` (P3 `commit()` result line, fixed on `68c4118`), both first-pass verdicts archived in a
+  comment on #211. [SPEC: docs/spec/output.md,
+  docs/spec/apply.md]
 - [ ] **D97 — PENDING.** The table on a narrow terminal. The security pass on #166 found that `Constraint::Fill(1)` on the host column
   takes only what the fixed columns leave, so below roughly 48 columns the host cell collapses to nothing while the
   selection is still a row index: at that width the checked row does not name its mirror. Display only — the confirmation
