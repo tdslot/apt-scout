@@ -103,9 +103,10 @@ When the user requests a durable behavior change, record it here or in the relev
   inspect that capture itself for design (palette, hierarchy, spacing), component layout, UI/UX comfort of
   use and whether the flow reads logically; the capture is evidence to judge, never an illustration to
   attach. A code change MUST run the tests that prove the task's requirements, confirm the result meets the
-  stated goal, and say why the implementation is optimal (simplicity, cost, no speculative structure) and
-  safe (trust boundary, error paths, no new risk). For a milestone gate the user's own visual acceptance is
-  still the user's; the agent's capture review is its self-check before claiming anything.
+  stated goal, and state what makes it the simplest sufficient implementation (no speculative structure, no
+  extra cost) and what keeps it safe (trust boundary, error paths, no new risk). For a milestone gate the
+  user's own visual acceptance is still the user's; the agent's capture review is its self-check before
+  claiming anything.
 - Quality over speed: do not batch unrelated roadmap tasks into one PR to save wall time, and do not trim a gate (full Docker matrix, review, security audit, Gate 2) for speed. One task, one coherent PR. Speed comes only from removing fixed cost — shared build cache, parallel read-only reviews, no wall-clock polling — never from weaker verification. Gate 2 is the standing merge authority above, not a second approval: when the human has asked for unattended work and `SPEC.md` plus `docs/threat-model.md` already settle the design, the lead merges on the condition step 10 of its own file lists — green required checks, the local gate set on that head (the Docker matrix included when `.rs` or build files change), and a review verdict plus a security verdict naming that head — and records in `ROADMAP.md` what settled the design, instead of stopping to ask. A design the documents do not settle is still a human decision.
 
 ## Project
