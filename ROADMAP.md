@@ -526,7 +526,8 @@ A merged slice is not a completed user inspection.
   + 7 cli tests passed (1 ignored), `check-docs` 0, `--smoke` 4/4; Docker on the same head: `SUITE 36 PASS`
   (`--write-only`) and `SUITE 54 PASS` (26.04 filter). Mutations: each escape reverted turns its own pinning test
   red on a raw control character. Review PASS WITH NOTES (P3 only) and security PASS on `68c4118`; security
-  PASS WITH NOTES on `69a3b6e` (P3 `commit()` result line, fixed on `68c4118`). [SPEC: docs/spec/output.md,
+  PASS WITH NOTES on `69a3b6e` (P3 `commit()` result line, fixed on `68c4118`), both first-pass verdicts archived in a
+  comment on #211. [SPEC: docs/spec/output.md,
   docs/spec/apply.md]
 - [ ] **D97 — PENDING.** The table on a narrow terminal. The security pass on #166 found that `Constraint::Fill(1)` on the host column
   takes only what the fixed columns leave, so below roughly 48 columns the host cell collapses to nothing while the
