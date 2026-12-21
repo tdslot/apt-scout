@@ -91,9 +91,9 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
     single `sudo` line and writes nothing.
   - `Esc`: cancel the current action or close a dialog; on the main screen, quit without changes
     (asks to confirm if the selection was changed).
-  - `Insert` (implemented in the last milestone): add an entry: opens an input dialog for a
+  - `Insert`: add an entry: opens an input dialog for a
     custom mirror URL (validated, then probed like any candidate and added to the table).
-  - `Delete`/`Del` (last milestone): remove the highlighted entry from the list (asks to
+  - `Delete`/`Del`: remove the highlighted entry from the list (asks to
     confirm; only affects the current run, never apt files).
   - `r`: re-probe, with the effect the re-probe rule below defines.
   - `?`: open the help dialog, which shows this key map and nothing the map does not name, carries its

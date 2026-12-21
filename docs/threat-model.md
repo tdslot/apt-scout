@@ -123,7 +123,7 @@ One child does not read the environment, and it does not inherit it either: `/us
 9. **The root TUI path spawns one process after its write, and the ruling below gives it.** `tui::run` returns to
    the run at `src/main.rs:3359`, which prints the terminal error if any (`:3360–3362`), takes the exit code
    through `tui_exit` (`:3363`), and then reads the five facts `should_refresh` gates the refresh on
-   (`:3365–3371`, `src/main.rs:3815`): the spawn at `:3372` or the skipped-refresh line at `:3373–3381`.
+   (`:3365–3371`, `src/main.rs:3815`): the refresh call at `:3372` or the skipped-refresh line at `:3373–3381`.
    `Ended` carries those facts — `landed`, `result_shown`, `result_exited` and `restored`
    (`src/tui.rs:2580–2592`) — and `restore` attempts all three cleanup steps, answering `Confirmed` only when each
    succeeded (`src/tui.rs:2294`, `:2317`).
