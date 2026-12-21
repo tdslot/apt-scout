@@ -65,15 +65,19 @@ keys_delay=4
 
 # The seven captures, in the order `--capture-all` takes them: name|rows|cols|uid|extra args|keys|exit.
 # The keys are printf escapes and reach the run through the pty, which is the only thing the run
-# reads (a pipe on standard input would not be the terminal it draws on).
+# reads (a pipe on standard input would not be the terminal it draws on). A case's keys are a
+# comma-separated token list: `feed_keys` writes one token, sleeps `key_gap` seconds, and writes the
+# next, because a key that arrives while the confirmation frame is being drawn, or is still queued
+# when the arming drain runs, is discarded (TEST-11; TUI-10). `\x1b[B` stays one token, so an arrow
+# is never split across a sleep.
 cases='
 wide|50|160|1000||\x1b|0
-medium|40|120|1000||\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b|0
+medium|40|120|1000||\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b|0
 compact|24|80|1000||\x1b|0
-undersized|8|30|1000||\r\r\x1b\x1b|0
+undersized|8|30|1000||\r,\r,\x1b,\x1b|0
 monochrome|30|100|1000|--no-color|\x1b|0
-nonroot-confirm|40|120|1000||\x1b[B\r\ryy\r|3
-root-write|40|120|0||\r\ryy\r|0
+nonroot-confirm|40|120|1000||\x1b[B,\r,\r,\r,\r|3
+root-write|40|120|0||\r,\r,\r,\r|0
 '
 # What each capture's key script means, for the manifest a reader sees beside the picture.
 key_legend() {
@@ -81,10 +85,14 @@ key_legend() {
     wide|compact|monochrome) echo 'Esc (quit, no changes)' ;;
     medium) echo 'Down x6 then Esc (panel on the first refused row)' ;;
     undersized) echo 'Enter x2 then Esc x2 (the plan does not fit, so no dialog)' ;;
-    nonroot-confirm) echo 'Down, Enter, Enter, y, y, Enter (warning, dialog, sudo line, quit)' ;;
-    root-write) echo 'Enter, Enter, y, y, Enter (warning, dialog, write, quit)' ;;
+    nonroot-confirm) echo 'Down, Enter, Enter, Enter, Enter (warning, dialog, sudo line, quit)' ;;
+    root-write) echo 'Enter, Enter, Enter, Enter (warning, dialog, write, quit)' ;;
   esac
 }
+
+# Seconds between two key tokens: enough for a dialog that a token opened to be drawn, drained and
+# armed before the confirming token arrives (TUI-10).
+key_gap=0.5
 
 if [ "$check_only" = yes ]; then
   cat <<EOF
@@ -102,7 +110,7 @@ EOF
   # Read from the table that drives the run, never from a copy of it. The copy this block used to carry
   # named three sizes and three key scripts the run no longer took: undersized as 40x14, where the plan
   # fits and no refusal line is drawn, and both confirmation cases at a size where the plan does not fit
-  # and y is inert. A checklist a person reads before a visual inspection is the last place to keep a
+  # and Enter is inert. A checklist a person reads before a visual inspection is the last place to keep a
   # second copy of the run's parameters (review of #196).
   printf '  %-17s %-8s %-6s %s\n' name size uid 'keys'
   while IFS='|' read -r cname crows ccols cuid cextra _; do
@@ -119,7 +127,9 @@ Visual checklist:
   [ ] the table names each mirror with rank, country, latency, throughput and lag
   [ ] Space checks a row and the Detail panel follows the cursor
   [ ] Enter shows the plan, and its warning step when a mirror earns one
-  [ ] y on that dialog prints the sudo line; Enter there does nothing
+  [ ] a second Enter prints the sudo line (non-root) or writes the plan (root)
+  [ ] the root dialog names the refresh before consent, and the Result names --restore
+  [ ] leaving the TUI after a root write runs /usr/bin/apt-get update and prints its report
   [ ] q and Esc both leave the terminal as it was
 EOF
   exit 0
@@ -261,7 +271,21 @@ exit 0'
 # A closed pipe after a lone `Esc` delivers `Esc` and that 0x00 in one read, which crossterm parses
 # as Alt+Space, so the keystroke that was meant to quit ticks a checkbox instead and the capture
 # hangs. The writer sleeps instead of closing, and the pipe ends after the run has already read its
-# keys.
+# keys. Each key token is its own write, `key_gap` seconds apart (see the `cases` table).
+feed_keys() {
+  local tokens=$1 token first=yes
+  local IFS=','
+  for token in $tokens; do
+    if [ "$first" = yes ]; then
+      first=no
+    else
+      sleep "$key_gap"
+    fi
+    printf '%b' "$token" || true
+  done
+  sleep 30
+}
+
 capture() {
   local name=$1 rows=$2 cols=$3 run_uid=$4 extra=$5 keys=$6 want=$7
   local file="$dir/$name.ansi"
@@ -300,14 +324,14 @@ PTY
       -v "$PWD/$fixture":/fixture:ro -v "$PWD/$binary":/apt-scout:ro \
       -e TERM=xterm-256color -e COLORTERM=truecolor -e LANG=C.UTF-8 \
       --entrypoint sh "$image" -c "$outer" sh "$encoded" > "$file" 2>&1 \
-      < <(sleep "$keys_delay"; printf '%b' "$keys" || true; sleep 30) || rc=$?
+      < <(sleep "$keys_delay"; feed_keys "$keys") || rc=$?
   else
     timeout -s KILL 120 docker run --rm -i --name "$container" \
       --network none --platform "$platform" \
       -v "$PWD/$fixture":/etc/apt:ro -v "$PWD/$binary":/apt-scout:ro -u 1000:1000 \
       -e TERM=xterm-256color -e COLORTERM=truecolor -e LANG=C.UTF-8 \
       --entrypoint sh "$image" -c "$outer" sh "$encoded" > "$file" 2>&1 \
-      < <(sleep "$keys_delay"; printf '%b' "$keys" || true; sleep 30) || rc=$?
+      < <(sleep "$keys_delay"; feed_keys "$keys") || rc=$?
   fi
   # `timeout` kills the client, not the container, and a plain SIGTERM would not stop it either:
   # the Docker client forwards the signal into the container and keeps waiting, so the bound is a
@@ -366,6 +390,40 @@ drawn() {
 # have read. Written beside the capture so the manifest is readable without a terminal.
 screen() {
   python3 "$here/tui-capture-text.py" "$1"
+}
+
+# The refresh report is printed on the normal screen after the alternate screen exits: the stream
+# past the last `?1049l` switch is where a reader sees it, and only the report's shape is asserted
+# there, never apt-get's exit code: with `--network none` APT can report fetch warnings and exit 0 or
+# non-zero, and the run's own exit stays 0 either way (TEST-11; APPLY-15).
+refresh_report_problem() {
+  local file="$dir/$1.ansi" report esc=$'\033'
+  report=$(LC_ALL=C sed -e "s/.*${esc}\[?1049l//" "$file" 2>/dev/null \
+    | LC_ALL=C tr -d '\r' \
+    | LC_ALL=C awk '{ gsub(/\033\[[0-9;?]*[a-zA-Z]/, ""); print }' || true)
+  if [ -z "$report" ]; then
+    printf '%s' "the capture has no stream past the alternate screen exit"
+    return 0
+  fi
+  if ! grep -a -q -F -- 'refresh: /usr/bin/apt-get update' <<<"$report"; then
+    printf '%s' "the post-exit stream carries no refresh report"
+    return 0
+  fi
+  if ! grep -a -q -E -- 'refresh: /usr/bin/apt-get update — (exit status: [0-9]+|signal: [0-9]+|timed out after 120 s|could not start|could not be waited for)' <<<"$report"; then
+    printf '%s' "the refresh report names no outcome"
+    return 0
+  fi
+  # The captured output, one line per fragment, is indented under the outcome line; a report that
+  # names the command and its outcome and prints nothing it read has dropped what the reader needs.
+  if ! awk '
+    /^refresh: \/usr\/bin\/apt-get update/ { seen = 1; next }
+    seen && /^  ./ { found = 1 }
+    END { exit !found }
+  ' <<<"$report"; then
+    printf '%s' "the refresh report prints no captured output"
+    return 0
+  fi
+  return 0
 }
 
 # The first expected pattern the capture does not show, or the first forbidden one it does. Every
@@ -576,13 +634,15 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
         why=$(missing monochrome "mirror.lt.example" "Recommended")
         [ -n "$why" ] || why=$(colour_problem monochrome) ;;
       nonroot-confirm)
-        why=$(missing nonroot-confirm "Before you confirm" "Apply changes?" "y print sudo line" \
-          "sudo apt-scout --any" "@@EXIT 3")
+        why=$(missing nonroot-confirm "Before you confirm" "Apply changes?" "Enter print sudo line" \
+          "sudo apt-scout --any" "@@EXIT 3" -- "refresh:")
         [ -n "$why" ] || why=$(box_problem nonroot-confirm) ;;
       root-write)
-        why=$(missing root-write "Before you confirm" "Apply changes?" "y write" "@@BACKUP" \
-          "files 1" "mirror.lt.example")
-        [ -n "$why" ] || why=$(box_problem root-write) ;;
+        why=$(missing root-write "Before you confirm" "Apply changes?" "Enter write" \
+          "/usr/bin/apt-get update" "@@BACKUP" "files 1" "mirror.lt.example" \
+          "undo: sudo apt-scout --restore" "@@EXIT 0")
+        [ -n "$why" ] || why=$(box_problem root-write)
+        [ -n "$why" ] || why=$(refresh_report_problem root-write) ;;
     esac
   fi
   if [ -z "$why" ]; then
