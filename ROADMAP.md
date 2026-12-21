@@ -896,14 +896,34 @@ A merged slice is not a completed user inspection.
   --check` (`/tmp/d118-g2-misc.log`, `7b961f310b81bca1`), and `timeout 420 bash scripts/tui-demo.sh --capture-all`
   0 — `TUI-DEMO 16 checks, 16 PASS, 0 FAIL, 13 captures` in `/tmp/apt-scout-captures/f647eb0-dirty`, manifest
   revision `f647eb0` (`/tmp/d118-demo-final.log`, `5bc91c5031e55945`).
-  Docker matrix: `src/`, the tests, the fixtures and `scripts/docker-test.sh` are byte-identical between
-  `5144d3a` and `f647eb0`, so the matrix ran on `5144d3a`. `timeout 420 bash scripts/docker-test.sh` on `5144d3a`
-  reached W24 and was cut by the 420-second bound at 51 PASS, 0 FAIL (`/tmp/d118-docker4.log`, `60c10abee01ee1c5`):
-  this host (Docker 27.5.1, a 2-vCPU VM running the amd64 image emulated) needs about eight minutes for the
-  63-check suite, and the bound was not raised. `timeout 420 bash scripts/docker-test.sh --write-only` on
-  `5144d3a` printed `SUITE 36 PASS, 0 FAIL, 0 SKIP`, exit 0 (`/tmp/d118-docker-w.log`, `98528711198afd75`);
-  together the two bounded runs cover every check (all read-only cases and W1–W24 in the cut run, W1–W36 in the
-  write-only run) with no FAIL.
+  Docker matrix, pre-merge gate breach: the full matrix was NOT green on the tested head `f647eb0` before #215
+  merged, and the pairing recorded when the task closed did not satisfy the gate. `src/`, the tests, the fixtures
+  and `scripts/docker-test.sh` are byte-identical between `5144d3a` and `f647eb0`, so the matrix ran on
+  `5144d3a`. `timeout 420 bash scripts/docker-test.sh` on `5144d3a` reached W24 and was cut by the 420-second
+  bound at 51 PASS, 0 FAIL (`/tmp/d118-docker4.log`, `60c10abee01ee1c5`): this host (Docker 27.5.1, a 2-vCPU VM
+  running the amd64 image emulated) needs about eight minutes for the 63-check suite, and the bound was not
+  raised. `timeout 420 bash scripts/docker-test.sh --write-only` on `5144d3a` printed
+  `SUITE 36 PASS, 0 FAIL, 0 SKIP`, exit 0 (`/tmp/d118-docker-w.log`, `98528711198afd75`). A `--write-only` run
+  is focused evidence only and no substitute for the full matrix (`.pi/agents/apt-scout-lead.md:156-157`: the
+  full `timeout 420 bash scripts/docker-test.sh` on the final head before PR; a write-only run is focused
+  evidence only), so recording a cut run plus a write-only run as the Docker gate breached that policy. #215
+  merged without a green full matrix on its tested head; that gate was skipped, and this paragraph corrects
+  the record.
+  Docker matrix, post-merge and complete: after #215 and #216 merged, `bash scripts/docker-test.sh` was run to
+  completion in the primary checkout at `bf88b9d`, reported as a detached, unbounded job, and its log ends
+  with `SUITE 63 PASS, 0 FAIL, 0 SKIP` — every check of the matrix, no FAIL and no SKIP
+  (`/tmp/d118-docker-final.log`, 73 lines, 63 PASS lines, SHA-256
+  `cc9ad9f6b3e7ea86bdeb7f1f264da9b25b2f6ec82410d27529f5b518fd52561a`). The log carries no revision, no command
+  and no start time — itself a deviation from `.pi/agents/apt-scout-lead.md:159`, which requires a gate log
+  to name the candidate SHA and the command — so the checkout, the job mode and the tested revision are the
+  producing run's report, not proven by the log; what the artefacts themselves show is that content and the
+  file times 20:16:42 to 20:25:48 +0100 on 2026-12-21, about 9 min 6 s (`stat -f '%SB %Sm'`), past the
+  420-second ceiling. Corroborating the report: the primary checkout's reflog reads `bf88b9d
+  HEAD@{2026-12-21 20:16:26 +0100}: pull --ff-only`, 16 seconds before the log was created, with no later
+  movement and HEAD still `bf88b9d`; and `bf88b9d`'s tree `24852a3` is the merged `da242d2` plus `ROADMAP.md`
+  alone (`git diff --name-only da242d2 bf88b9d` names that one path), so the code, tests, fixtures and script
+  bytes the matrix tested would be `da242d2`'s. D118's code is unchanged by this correction; only this ledger
+  paragraph changed.
   CI on #215: `changes`, `check`, `deny`, `docs-and-conventions`, `musl-build` and `pr-title` all pass.
   Verdicts naming `f647eb0`, model `deepseek/deepseek-flash` (no `model:` passed; the reviewer override in the
   machine's settings did not take effect in this runtime, as for D117): review OK WITH NOTES on the delta and
