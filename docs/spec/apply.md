@@ -178,16 +178,31 @@
   installed is not served by it, and telling the two apart would mean deciding a hint from the
   environment, which this spec does not allow as a decision input.
   The refresh runs in that one path and nowhere else: only as root, only after a write that landed,
-  and only once the TUI has returned the terminal, so no keystroke can reach it and a plan that was
-  refused or never confirmed runs nothing.
+  only after the Result screen was drawn and exited, and only once the terminal restoration was
+  confirmed; a terminal failure after a landed write MUST report the refresh as skipped with its
+  reason and MUST keep the exit status of the landed write.
   The run MUST invoke the fixed absolute path `/usr/bin/apt-get` with the single argument `update`, a
   cleared environment carrying only `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and
   `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as its working directory, and standard input from
   `/dev/null`, with no shell and no lookup through `PATH`.
-  The refresh MUST be bounded: a 120-second timeout and a 64 KiB cap on the output the run captures,
-  and a run that hit either MUST say so rather than report what it read as the whole of it.
+  apt-scout invokes no shell for it and performs no `PATH` lookup; that describes apt-scout's own
+  spawn and not the helpers and methods the APT child runs.
+  The refresh receives no apt-scout plan or caller-controlled arguments.
+  It runs after the source writer returns and may update APT-managed state, contact every enabled
+  repository and execute helpers or hooks configured by the administrator.
+  Those operations are outside apt-scout's source writer and its rule that the write makes no
+  network request of its own (Apply, bullet 1).
+  The refresh MUST run in its own process group so a 120-second limit reaches the child and every
+  descendant it leaves, and the run MUST NOT wait on a pipe reader without a bound after that group
+  is ended, so a descendant holding a pipe cannot hold the run open.
+  The 64 KiB capture budget MUST be one budget shared across standard output and standard error
+  together, not a separate limit per pipe; the run MUST keep draining the child or end it so it
+  cannot block on a full pipe, and MUST say when the output was cut.
+  Output captured before the limit expires or before a failure MUST still be reported, with the
+  reason the run stopped.
   The run MUST report what the refresh did, as a block printed after the TUI has exited: the command
   it ran, the exit status, and the output with every control character replaced (Output).
   A refresh that fails, is killed or cannot be started MUST be reported with its reason and MUST NOT
   change the exit code of the run: the write already landed, so that run still exits 0.
-  A non-TUI run, a non-root TUI run and `--restore` keep the suggestion and run nothing.
+  The plain root run that wrote prints the `sudo apt update` suggestion and runs nothing; a non-root
+  run prints no update suggestion, and `--restore` runs no refresh and prints no update hint.

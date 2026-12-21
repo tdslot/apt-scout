@@ -122,9 +122,13 @@ One child does not read the environment, and it does not inherit it either: `/us
    D25 closed that before D11a wired the writer in (PR #43).
 9. **The root TUI path spawns nothing after its write, and the ruling below changes that.** `tui::run` returns to the
    run at `src/main.rs:3344`, which prints the terminal error if any and leaves through `tui_exit`
-   (`src/main.rs:3347–3348`); no `std::process::Command` runs on that path. The `/usr/bin/apt-get update` spawn
-   `APPLY-15` now requires does not exist yet: `ROADMAP.md` D117 builds it, and no code starts before the Oracle
-   audit that ruling change names.
+   (`src/main.rs:3347–3348`); no `std::process::Command` runs on that path.
+   `Ended` carries `landed` and nothing about the Result screen or the restoration (`src/tui.rs:2541–2546`), and
+   `restore` discards every terminal error (`src/tui.rs:2286–2294`, `:2352–2358`), so the gate `APPLY-15` states
+   has neither fact to read yet.
+   The `/usr/bin/apt-get update` spawn `APPLY-15` now requires does not exist yet: `ROADMAP.md` D117 builds it, and
+   no code starts before the Oracle ruling-change audit that task records returns an approval on the revised
+   design.
 
 ## 1. Assets and what root would touch
 
@@ -152,14 +156,19 @@ One child does not read the environment, and it does not inherit it either: `/us
   command or a path through the environment executes attacker-chosen code | Must be cleared to a fixed minimum |
   Three reads, none of them a decision: `TMPDIR` (`src/verify.rs:133`), `NO_COLOR` (`src/main.rs:862`) and
   `COLORTERM` (`:872`); `PATH`/`HOME` never read. **Cleared for the one child too**: `/usr/bin/dpkg
-  --print-architecture` runs with the environment cleared (`src/main.rs:2741`), so `LD_PRELOAD`/`LD_AUDIT` reach
-  nothing |
+  --print-architecture` runs with the environment cleared (`src/main.rs:2741`), and the refresh child takes a
+  constructed three-variable environment (`APPLY-15`), so `LD_PRELOAD`/`LD_AUDIT` reach none of the three
+  children |
 | The user's own apt sources being *read* as root | Whatever root reads becomes what root writes back; a local
   user who can write a file under `/etc/apt` chooses its content | Re-read and compare against the plan | Read by
   name with `std::fs::read` (`src/sources.rs:663`) |
 | `/var/cache`/`~/.cache/apt-scout/mirrors.json`, `/usr/bin/gpgv`, the keyring | Cache and verifier inputs decide
   ranking and verification | Root must not read or write any of them | No cache exists (D81 ruled it out of v1);
   `gpgv` runs as the invoking uid today (`src/probe.rs:99`) |
+| APT-managed state, `/etc/apt/apt.conf.d`, the administrator's APT hooks | The refresh runs apt's own update as
+  root: it writes APT state, reads the site's APT configuration, contacts every enabled repository and runs the
+  configured helpers and hooks | A root TUI run after a landed write: the refresh (`APPLY-15`) | Not built yet
+  (`ROADMAP.md` D117); the operation is APT's, outside the source writer and outside S14 (section 5) |
 
 ## 2. Attack surface of the write
 
@@ -204,10 +213,11 @@ Every value below reaches the one process that writes as root, because discovery
   Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
   is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
   `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`, and `Enter` on the
-  confirmation is the one key that authorizes a write, its repeats from the press that opened that dialog being
-  drained before it can act (B7; the flow is `ROADMAP.md` D117, not built yet). Its panel
-  and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection kind and
-  reason — so mirror-controlled text
+  confirmation is the one key that authorizes a write: the events queued when that dialog opens are drained
+  before it can act, and a repeat arriving afterwards counts as the confirming press (B7; the flow is `ROADMAP.md`
+  D117, not built yet).
+  Its panel and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection
+  kind and reason — so mirror-controlled text
   reaches the terminal with no control character |
 | A11 | A hostile local user writing where the program reads | `TMPDIR` (`src/verify.rs:133`), pre-created
   `/var/backups/apt-scout`, pre-created `system-security.sources` | Any local user | Yes |
@@ -254,7 +264,8 @@ Existing:
 - Architecture and country are validated in preflight before geolocation or HTTP (`src/main.rs:618–633`).
 - Unknown options are hard errors (`src/main.rs:135`).
 - `gpgv` runs with `env_clear()` plus `LC_ALL=C` (`src/verify.rs:235–237`), and so does `dpkg --print-architecture`
-  (`src/main.rs:2740`), so A2 cannot reach either child.
+  (`src/main.rs:2740`), and the refresh child's environment is cleared the same way (`APPLY-15`), so A2 cannot
+  reach any of the three children.
 
 Missing:
 - No `geteuid` check and no exit-3 path, so nothing today distinguishes a privileged run.
@@ -263,7 +274,8 @@ Missing:
   docs/spec/non-functional.md claims "a private 0700 temporary directory"; the directory is private, the parent is
   untrusted.
   Already recorded as a D6f P2.
-- Nothing clears the environment for the *program*, only for the two children it starts.
+- Nothing clears the environment for the *program*, only for the two children it starts, and the refresh child
+  `APPLY-15` adds must take a constructed environment too.
   A root run must build its own minimal environment rather than inherit one, with three exceptions that change no
   decision: the display-only `NO_COLOR` read, the `COLORTERM` read that picks the accent fallback, both made once at
   startup before any apt file is opened (docs/spec/output.md, Appendix A item 14), and the display-only locale read of
@@ -426,14 +438,15 @@ The plan handed from one process to a root process, which this entry used to des
 Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crate imports are `src/tui.rs:28-30`
 and, in the test module, `:2312` — and it reaches the
 writer only through `trait Driver` (`src/tui.rs:164-168`), which `src/main.rs` implements, and `commit()`
-takes no arguments, so a key has nothing to pass it. The key match is `fn route` (`src/tui.rs:1933`):
-`q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r`, `?` and a resize,
-everything else ignored, `y` among the ignored keys; `Enter` in the confirmation dialog is the only key that
-reaches `commit()`. TUI-10 now makes that `Enter` the confirming key and drops `y` from the dialog, and
-drains the queued terminal events when the dialog opens so its own press cannot confirm it; that flow does
-not exist yet (`ROADMAP.md` D117). The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed
-80x24 fallback, so building the terminal calls no `backend.size()` and therefore never resolves `tput`
-through `PATH`.
+takes no arguments, so a key has nothing to pass it.
+The key match is `fn route` (`src/tui.rs:1933`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
+`Space`, `Enter`, `r`, `?` and a resize, everything else ignored, `y` among the ignored keys.
+`Enter` in the confirmation dialog is the only key that reaches `commit()`.
+TUI-10 now makes that `Enter` the confirming key and drops `y` from the dialog, and drains the terminal events
+already queued when the dialog opens, so the repeats of a held `Enter` the terminal had already delivered cannot
+confirm it; that flow does not exist yet (`ROADMAP.md` D117).
+The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed 80x24 fallback, so building the
+terminal calls no `backend.size()` and therefore never resolves `tput` through `PATH`.
 
 What the design imposes now so D13 does not have to revisit it:
 - A keystroke is authorization for exactly one thing: the confirm step. It never carries data.
@@ -450,10 +463,18 @@ What the design imposes now so D13 does not have to revisit it:
   minted from anything the screen holds: the plan takes the probed entry that identity resolves to.
 - TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the
   confirmation, so `Enter` on the dialog writes a plan that already exists and is already on screen.
-  The press that opens the dialog is still never the press that confirms it, and the mechanism is a drain:
-  opening that dialog must discard the terminal events that were already queued, so the repeats of a held
-  `Enter` are dropped and the confirming press is one that arrived after the dialog was drawn (TUI-10,
-  ADR-0016); the drain and the `Enter` confirmation do not exist yet (`ROADMAP.md` D117).
+  Confirmation must not accept the event that opened the dialog or input queued before the confirmation was
+  drawn.
+  A queue drain alone cannot distinguish subsequent terminal autorepeats from a new physical press (TUI-10).
+  The mechanism is a drain and only a drain: opening that dialog discards the terminal events already queued, so
+  the repeats a busy terminal had delivered are dropped and the confirming press is one that arrived after the
+  dialog was drawn (TUI-10, ADR-0016).
+  What the drain cannot do is stated as the accepted residual: on a terminal that reports no key release, a
+  repeat of a held `Enter` that arrives after the dialog was drawn is indistinguishable from a new press and
+  counts as the confirming press.
+  The human accepted that residual on 2026-12-21, and Appendix B records it; the plan written is still the plan
+  the dialog printed and the writer validated, and the key carries no data.
+  The drain and the `Enter` confirmation do not exist yet (`ROADMAP.md` D117).
   The keystroke still carries no data — `Enter` confirms, it passes nothing — and the bytes the writer
   receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
@@ -663,10 +684,13 @@ Mechanism 3 is the ruling (7.1); mechanisms 1 and 2 are the rejected forms analy
 
 ### 4.2 The ruling — no self-reexec: refuse and print the exact command
 
-The program never execs anything privileged.
+The program never re-execs itself privileged, never invokes `sudo`, and is never installed setuid.
   A non-root run writes nothing, prints the `sudo` line and exits 3.
   The write is one code path in the same process (section 5): it builds a plan, validates it against the closed target
   enumeration and the on-disk digests, verifies the selected mirror's `InRelease`, and only then writes.
+  One child runs after a landed TUI write (section 5, `APPLY-15`), and it does not make the program an executor of
+  privilege: apt-scout invokes no shell and performs no `PATH` lookup for it, and what the APT child itself runs is
+  the administrator's APT configuration, not apt-scout's (section 5, Appendix B).
   In a root run the networked discovery therefore happens in the root process as well; `SPEC.md` Privilege boundary
   states that cost and names a two-process split as future work, not as a supported flag.
 
@@ -758,8 +782,8 @@ Two forms, and only one is compatible with the ruling:
   flags are removed from the product (7.2) because the feature is one action, and the plan is internal (section 5).
   Amended 2026-12-20 by the user with the TUI confirmation ruling: a root TUI run that landed a write runs
   `/usr/bin/apt-get update` itself once the user has left the TUI, by fixed absolute path, with a cleared
-  environment and a bound (section 5, `APPLY-15`); the write itself still spawns nothing, and the plain run and
-  `--restore` keep the suggestion only.
+  environment and a bound (section 5, `APPLY-15`); the write itself still spawns nothing, the plain run that wrote
+  keeps the suggestion, and a non-root run and `--restore` neither suggest nor refresh.
   The option choice itself — no self-reexec, one binary — is unchanged.
 
 Reasoning, in order of weight:
@@ -864,21 +888,34 @@ What the write validates before its first byte, and why each check exists:
   docs/spec/non-functional.md).
 - **A root TUI run spawns one process after the write has returned, and it is not part of the write.**
   `docs/spec/apply.md`, `APPLY-15`, as ruled on 2026-12-20, requires a root TUI run that landed a write to run
-  `/usr/bin/apt-get update` itself once the user has left the TUI; it must run only as root, only after a write that
-  landed, and only once the TUI has returned the terminal, and the spawn does not exist yet (`ROADMAP.md` D117
-  builds it after the Oracle ruling-change audit that task records).
+  `/usr/bin/apt-get update` itself once the user has left the TUI.
+  It must run only as root, only after a write that landed, only after the Result screen was drawn and exited, and
+  only once the terminal restoration has been confirmed; a terminal failure after a landed write must report the
+  skipped refresh and keep the landed write's exit code (0).
+  The spawn does not exist yet: `ROADMAP.md` D117 builds it, and no code starts before the Oracle ruling-change
+  audit that task records returns an approval on the revised design.
   It must be invoked the way `gpgv` and `dpkg` are: the fixed absolute path `/usr/bin/apt-get` with the single
-  argument `update`, no shell and no lookup through `PATH`, a cleared environment carrying only `LC_ALL=C`,
-  `DEBIAN_FRONTEND=noninteractive` and `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as the working directory, and
-  standard input from `/dev/null`.
-  It must be bounded — a 120-second timeout and a 64 KiB cap on the output the run captures — and every control
-  character of that output must be replaced before it reaches the terminal, because the command quotes mirror
-  hosts and prints them as root (B7, docs/spec/output.md `OUT-12`).
+  argument `update`, a cleared environment carrying only `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and
+  `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as the working directory, and standard input from `/dev/null`.
+  apt-scout invokes no shell for it and performs no `PATH` lookup; that describes apt-scout's own spawn and says
+  nothing about the helpers and methods the APT child runs.
+  The refresh receives no apt-scout plan or caller-controlled arguments.
+  It runs after the source writer returns and may update APT-managed state, contact every enabled repository and
+  execute helpers or hooks configured by the administrator.
+  Those operations are outside apt-scout's source writer and its S14 assertion.
+  The build must run the child in its own process group so a 120-second limit reaches the child and every
+  descendant it leaves, and must not wait on a pipe reader without a bound after that group is ended, so a
+  descendant holding a pipe cannot hold the run open.
+  The 64 KiB capture budget must be one budget shared across standard output and standard error together rather
+  than held per pipe, the child must keep being drained or be ended so it cannot block on a full pipe, and the
+  report must say when the output was cut.
+  Output captured before a timeout or a failure must still be reported with the reason the run stopped, and every
+  control character of it must be replaced before it reaches the terminal, because the command quotes mirror hosts
+  and prints them as root (B7, docs/spec/output.md `OUT-12`).
   A refresh that fails, is killed or cannot start must be reported with its reason and must not change the exit
   code of the run: the write already landed, so that run still exits 0 (docs/spec/non-functional.md `NFR-4`).
-  What keeps it outside this section's validation is what it cannot do: it writes no apt file, it holds no plan, it
-  validates nothing, and it runs after `apply::apply` has returned, so S14 stays the assertion about the write path
-  and the grep proof above is unchanged.
+  Running after `apply::apply` has returned is what keeps S14 the assertion about the write path: the grep proof
+  above is unchanged, and a child the write path never spawns is outside its four files.
   The seam is `src/main.rs:3344`: the spawn belongs after `tui::run` returns, never inside `Driver::commit`, which
   runs while the alternate screen is still live.
 
@@ -1459,18 +1496,20 @@ State of every delta the rulings in sections 7 and 8 require.
     The ruling change of 2026-12-20, recorded as
     [ADR-0018](decisions/0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) and carried by `ROADMAP.md`
     D117: the TUI confirms on a second `Enter` with `y` dropped from the dialog, and a root TUI run that landed a
-    write runs `/usr/bin/apt-get update` itself once the user has left the TUI, while the plain run, a non-root
-    TUI run and `--restore` keep the suggestion.
-    `TUI-10` states how one physical press cannot open and confirm: opening the confirmation dialog drains the
-    terminal events already queued, so the repeats of a held `Enter` are discarded and the confirming press is one
-    that arrived after the dialog was on screen.
+    write runs `/usr/bin/apt-get update` itself once the user has left the TUI, while the plain run that wrote
+    keeps the suggestion and a non-root run and `--restore` neither suggest nor refresh.
+    `TUI-10` states the limit on what one physical press can do: confirmation must not accept the event that
+    opened the dialog or input queued before the confirmation was drawn, a queue drain alone cannot distinguish
+    subsequent terminal autorepeats from a new physical press, and a repeat arriving after the dialog was drawn
+    counts as the confirming press — the residual the human accepted on 2026-12-21 and Appendix B records.
     `APPLY-15` carries the invocation this record's section 5 owns: the fixed absolute path, the single argument
     `update`, a cleared environment with the three named variables, `/` as working directory, standard input from
-    `/dev/null`, no shell and no `PATH` lookup, a 120-second timeout, a 64 KiB output cap, every control character
+    `/dev/null`, no shell and no `PATH` lookup, a 120-second limit over the child's own process group, one 64 KiB
+    capture budget shared across both pipes, output preserved on timeout and failure, every control character
     replaced in what it prints, and an exit code a failed refresh cannot move.
     The record's own description moved in the same change: 4.5's ruling and section 5's opening line now name the
-    one child, section 5 carries the boundary and its bound, B7 and A10 carry `Enter` as the confirming key and the
-    drain, and section 0 records that the spawn does not exist yet.
+    one child, section 5 carries the boundary, its trust assumptions and its bound, B7 and A10 carry `Enter` as the
+    confirming key, the drain and its limit, and section 0 records that the spawn does not exist yet.
     No S1–S17 assertion is weakened: S14 stays the assertion about `apply::apply`, and the refresh runs after that
     function has returned.
 
@@ -1501,3 +1540,23 @@ Recorded so nothing here is dropped silently; none of these is an open decision.
   The decision — pin the image by digest and `taiki-e/install-action` by commit SHA, or record why each float
   stays acceptable, before the next release — is the `ROADMAP.md` D104 obligation.
   Owner: D104, with no SPEC delta.
+- **A repeat of a held `Enter` that arrives after the confirmation dialog was drawn counts as the confirming press
+  (B7, TUI-10).**
+  A queue drain discards only what the terminal had already queued when the dialog opened, and a terminal that
+  reports no key release gives the run no way to tell a late autorepeat from a new physical press.
+  Accepted by the human on 2026-12-21 as Option A: the plan written is the plan the dialog printed and the writer
+  validated, the bytes come from the plan builder and not from the key, and A10 holds for them.
+  The tests that keep this honest are the queued-repeat discard, the drain's flood and error bounds, and a delayed
+  repeat arriving after the drain that commits once, which documents the residual rather than hiding it.
+  Owner: D117, with the `TUI-10` and `TUI-7` text and ADR-0018.
+- **The refresh runs APT's own operations as root, outside apt-scout's source writer (section 5, `APPLY-15`).**
+  `/usr/bin/apt-get update` writes APT-managed state, reads the administrator's APT configuration, contacts every
+  configured repository including third-party sources the run never touched, spawns APT's own helpers and methods,
+  and executes the hooks the administrator configured.
+  apt-scout invokes no shell and performs no `PATH` lookup for it; that describes apt-scout's spawn and not what
+  the child or APT's helpers do, and the cleared environment does not disable system APT configuration or hooks.
+  The trust assumption is the administrator's own APT configuration and the repositories it enables, the same
+  trust any `apt update` places in them; the human ruling of 2026-12-20 is what puts the child in this path.
+  The fixed path, the cleared environment, the aggregate capture budget, the process-group bound and the escaped
+  report are the controls on what reaches the terminal; none of them extends S14 to the child.
+  Owner: `APPLY-15` in docs/spec, and D117 builds the code.

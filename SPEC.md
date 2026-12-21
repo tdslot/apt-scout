@@ -183,17 +183,26 @@ where the two disagree, `ROADMAP.md` wins.
   `InRelease` verifies and the internal plan validates against the on-disk state.
   A two-process split that keeps the network phase out of root is future work and is not a supported
   flag in v1.
-- The write path must use fixed executables/paths and a minimal controlled environment; it must
+- The write must use fixed executables/paths and a minimal controlled environment; it must
   not invoke a shell and must not resolve a command through `PATH`, and after verification it spawns
   no external process.
   One child is spawned after a write has landed, and it is not the write: the refresh a root TUI run
-  performs once the TUI has exited (`docs/spec/apply.md`, `APPLY-15`), invoked by its fixed absolute
-  path with a cleared environment, no shell, no `PATH` lookup and a bound.
+  performs once the TUI has exited and the terminal restoration is confirmed (`docs/spec/apply.md`,
+  `APPLY-15`), invoked by its fixed absolute path with a cleared environment, no shell, no `PATH`
+  lookup and a bound.
+  apt-scout invokes no shell and performs no `PATH` lookup for it; that describes apt-scout's own
+  spawn and not the helpers and methods APT itself runs.
+  The refresh receives no apt-scout plan or caller-controlled arguments.
+  It runs after the source writer returns and may update APT-managed state, contact every enabled
+  repository and execute helpers or hooks configured by the administrator.
+  Those operations are outside apt-scout's source writer and its S14 assertion
+  (`docs/threat-model.md` section 5, Appendix B).
   Validate file type, ownership/mode policy, path containment, and symlink/TOCTOU behavior at the
   point of use; fail closed on any mismatch.
 - The program never re-execs itself privileged, never invokes `sudo`, and is never installed setuid.
   Privilege is obtained only by the user running the program as root.
-  A root run is the same binary with the same code; the only thing that changes is that it may write.
+  A root run is the same binary with the same code; the difference is that it may write, and that a
+  root TUI run refreshes the package lists after a landed write (`APPLY-15`).
   Security review reduces risk but is not a guarantee of absolute immunity.
 - What a write is bound to: the bytes it writes are the bytes its own validation passed, over a
   disk state that still matches the digests it computed.

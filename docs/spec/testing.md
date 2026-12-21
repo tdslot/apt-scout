@@ -129,8 +129,14 @@ Network answers in automated tests are otherwise injected from fixtures.
   100x30 with `--no-color`, `undersized` at 30x8, which MUST show the line TUI-14 requires instead of the dialog,
   `nonroot-confirm` at 120x40, where `Enter` on the confirmation prints the `sudo` line and the run exits 3, and
   `root-write` at 120x40, where `Enter` writes, the capture shows the backup directory the write created, and the
-  report of the `/usr/bin/apt-get update` the run performed once the TUI had exited, which fails under
-  `--network none` and still leaves the run exiting 0 (Apply).
+  refresh report block — the command, its status and its output — appears after the alternate screen has exited,
+  with the run still exiting 0 (Apply).
+  The `nonroot-confirm` capture MUST carry no refresh report, because a non-root run never refreshes.
+  The `root-write` capture MUST NOT assume that `apt-get` exits non-zero under `--network none`, because APT can
+  report fetch warnings and exit 0; it asserts the report block's shape and its position after the alternate
+  screen exits.
+  The failure policy of a failed refresh MUST be proven by unit tests with a synthetic outcome and a harmless
+  failing fixed-path program, never by a live `apt-get`.
   The confirm captures MUST be taken on a terminal tall enough for the whole plan, because a plan the frame cannot
   hold is exactly what makes `Enter` inert (TUI-14); the size of that frame is a property of the scene, so the check
   MUST fail rather than pass when the plan stops fitting it.

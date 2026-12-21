@@ -101,9 +101,12 @@ freshness is not checked. The one exception is Pop!_OS, where the
 \fI\-security\fR suite moves to a new file on the original mirror. After a
 write, run \fBsudo apt update\fR yourself; apt\-scout never runs it, except in
 \fB\-\-tui\fR, where a root run that landed a write runs
-\fB/usr/bin/apt\-get update\fR itself once you have left the TUI and prints
-what it did. A refresh that fails is reported and leaves the exit status at 0,
-because the write already landed. The
+\fB/usr/bin/apt\-get update\fR itself once the TUI has exited and the
+terminal is restored, and prints what it did. A refresh that fails, is skipped because the
+terminal failed, or cannot start is reported and leaves the exit status at 0,
+because the write already landed. A non-root run and \fB\-\-restore\fR neither
+suggest nor run an update: no package list refresh runs after a restore, and a
+restore prints no update hint. The
 hint carries its own \fBsudo\fR because the run that wrote has exited and
 left the reader in their own unprivileged shell.
 .SH OPTIONS
@@ -176,7 +179,8 @@ backup is opened. \fB\-\-yes\fR skips the one confirmation, and
 \fB\-\-verbose\fR and \fB\-\-no\-color\fR are display only. A finished
 restore prints its own block under a \fBRestore\fR heading rather than the
 mirror report: the backup it put back, each file it wrote, each file it
-removed, and the backup it created for what it replaced.
+removed, and the backup it created for what it replaced. A restore runs no
+package list refresh and prints no update hint.
 .TP
 .B \-\-no\-color
 Print no colour whatever the terminal is. It is one of the two implemented
@@ -189,9 +193,16 @@ highlighted mirror, with a footer naming the keys. \fBSpace\fR checks the mirror
 under the cursor; a refused row is dimmed, carries the reason in the panel and
 cannot be checked. \fBEnter\fR builds the plan a write would perform and shows
 it: the files, the old URI and the new one, and the backup path the write will
-create. As root, \fBEnter\fR on that dialog writes the plan it displayed;
-the press that opened the dialog cannot confirm it, because opening it drops
-the keys already queued, so a held \fBEnter\fR writes nothing. As any other uid,
+create. The dialog also names, as root, that leaving the Result screen after
+the write runs \fB/usr/bin/apt\-get update\fR, so the consequence is read
+before you confirm. As root, \fBEnter\fR on that dialog writes the plan it
+displayed; the keys already queued when the dialog opens are dropped, so a
+held \fBEnter\fR that repeats while the dialog is being drawn writes nothing,
+while a repeat arriving after the dialog was drawn counts as the second press
+on a terminal that reports no key release, and the plan written is the plan
+the dialog showed. The Result screen names how to undo the write with
+\fBsudo apt\-scout \-\-restore\fR and the refresh that runs when you leave it.
+As any other uid,
 \fBEnter\fR on that dialog prints the \fBsudo apt-scout \-\-tui\fR
 line, writes nothing and exits 3. It
 needs a terminal on standard output, and a run without one fails as a usage
@@ -402,8 +413,10 @@ writer already holds for every target.
 .TP
 .B 0
 Success, including a \fB\-\-list\fR run that would write, a restore the
-confirmation cancelled (nothing was written), and a root run whose sources
-already point at the chosen mirror.
+confirmation cancelled (nothing was written), a root run whose sources
+already point at the chosen mirror, and a root \fB\-\-tui\fR run whose write
+landed even when the refresh after it fails or is skipped because the terminal
+failed.
 .TP
 .B 1
 A refusal or a failure after the run started: no usable or no fresh mirror; no
@@ -590,9 +603,15 @@ network request of its own, and reads no environment variable. One child runs
 after a write in the TUI flow and is not part of the write: \fI/usr/bin/apt\-get
 update\fR, by its fixed path, with a cleared environment carrying only
 \fBLC_ALL=C\fR, \fBDEBIAN_FRONTEND=noninteractive\fR and a fixed \fBPATH\fR,
-from \fI/\fR, with no standard input inherited, a 120-second limit and a 64 KiB
-cap on its output, whose control characters are replaced before it is
-printed. The program
+from \fI/\fR, with no standard input inherited, run in its own process group
+under a 120-second limit, with one shared 64 KiB output budget across its two
+pipes, and what it printed before a timeout or a failure is still reported;
+its control characters are replaced before it is printed.
+Apt\-scout invokes no shell and performs no \fBPATH\fR lookup for that child,
+which says nothing about the helpers and methods APT itself runs; the refresh
+may update APT\-managed state, contact every enabled repository and run the
+helpers and hooks the administrator configured, and it receives no apt\-scout
+plan and no argument from the caller. The program
 never re-executes itself privileged, never invokes \fBsudo\fR and is never
 installed setuid: privilege comes only from the user running it as root.
 .PP

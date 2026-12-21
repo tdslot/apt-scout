@@ -709,34 +709,55 @@ A merged slice is not a completed user inspection.
   line), PASS WITH NOTES on `510fb5f`; security PASS WITH NOTES on `c476f21` (plan bytes not bound) and
   `301498e` (cap untested), PASS on `510fb5f`. [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 
-- [ ] **D117 — BLOCKED by the Oracle ruling-change audit below.** The TUI confirms with a second `Enter`, and a
-  root TUI run that landed a write refreshes the package lists itself after the user leaves the TUI. The human
-  settled both on 2026-12-20; this branch carries the docs delta before any code, and
+- [ ] **D117 — BLOCKED by the Oracle re-audit of the revised design (pending line below).** The TUI confirms with a
+  second `Enter`, and a root TUI run that landed a write refreshes the package lists itself after the user leaves
+  the TUI. The human settled both on 2026-12-20; this branch carries the docs delta before any code, and
   [ADR-0018](docs/decisions/0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) records why.
   The rulings, as the interview settled them: the TUI screen as built is the approved mockup and only the
   confirmation flow and the post-exit refresh move; the confirmation dialog takes `Enter` and drops `y`, so
   `Enter` on the table builds the plan and opens the dialog and a second `Enter` inside it commits the write,
   which is what `TUI-6`, `TUI-7`, `TUI-9`, `TUI-10` and `TUI-14` now say while `TUI-15`'s identity-keyed
-  selection and ADR-0014's no-argument `commit()` stay as they are; a root TUI run that landed a write runs
-  `/usr/bin/apt-get update` itself once the user has left the TUI, by fixed absolute path with a cleared
-  environment carrying only `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and `PATH=/usr/sbin:/usr/bin:/sbin:/bin`,
-  `/` as working directory, standard input from `/dev/null`, no shell, no `PATH` lookup, a 120-second timeout and
-  a 64 KiB output cap, its output printed with every control character replaced (`APPLY-15`); a refresh that
-  fails or cannot start is reported and leaves the exit code at 0 (`NFR-4`); there is no `--no-update` flag; the
-  plain run, a non-root TUI run and `--restore` keep the suggestion and run nothing.
-  The two-`Enter` flow keeps one physical press from opening and confirming by draining the terminal events already
-  queued when the confirmation dialog opens, the way a re-probe drains them, so the repeats of a held `Enter` are
-  dropped and the confirming press is one that arrived after the dialog was on screen (`TUI-10`).
+  selection and ADR-0014's no-argument `commit()` stay as they are.
+  The refresh runs only when the run is root, a write landed, the Result screen was drawn and exited, and the
+  terminal restoration is confirmed; a terminal failure after a landed write reports the skipped refresh and
+  keeps the exit code at 0.
+  It runs `/usr/bin/apt-get update` by its fixed absolute path with a cleared environment carrying only
+  `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as working
+  directory, standard input from `/dev/null`, no shell and no `PATH` lookup, in its own process group under a
+  120-second limit that reaches the child and its descendants with a bounded wait on the pipe readers, one
+  64 KiB capture budget shared across standard output and standard error, output preserved on timeout and
+  failure and printed with every control character replaced (`APPLY-15`); a refresh that fails or cannot start
+  is reported and leaves the exit code at 0 (`NFR-4`); there is no `--no-update` flag; the plain root run that
+  wrote keeps the `sudo apt update` suggestion, and a non-root run and `--restore` neither suggest nor refresh.
+  The refresh receives no apt-scout plan or caller-controlled arguments and runs after the source writer
+  returns; it may update APT-managed state, contact every enabled repository and execute helpers or hooks the
+  administrator configured, operations outside apt-scout's source writer and its S14 assertion (threat-model
+  section 5, Appendix B); apt-scout invokes no shell and performs no `PATH` lookup for it, which does not
+  describe what APT's own helpers do.
+  The two-`Enter` flow keeps the event that opened the dialog and the input queued before the dialog was drawn
+  from confirming it by draining the terminal events already queued when the dialog opens, the way a re-probe
+  drains them (`TUI-10`).
+  The human accepted the residual on 2026-12-21 (interview answer, via supervisor; Option A): only queued events
+  are discarded, and on a terminal that reports no key release a repeat of a held `Enter` arriving after the
+  dialog was drawn counts as the second press; the plan written is still the validated plan the dialog printed,
+  the key carries no data, and A10 holds for the bytes. `docs/threat-model.md` Appendix B records the accepted
+  risk and the tests that keep it honest (queued-repeat discard, drain flood bound, delayed repeat).
   The docs delta: `docs/spec/tui.md` (`TUI-6`, `TUI-7`, `TUI-9`, `TUI-10`, `TUI-14`), `docs/spec/apply.md`
   (`APPLY-15`), `docs/spec/output.md` (`OUT-12`), `docs/spec/non-functional.md` (`NFR-4`), `docs/spec/testing.md`
-  (`TEST-11` and the `nonroot-confirm`/`root-write` captures), `SPEC.md` (those rows, the privilege-boundary bullet
-  and the out-of-scope line), `GLOSSARY.md`, `README.md`, `man/apt-scout.1`, `docs/threat-model.md` (section 0
-  fact 9, 4.5, section 5, B7, A10 and Appendix A item 23) and ADR-0018; `DESIGN.md` needs no change because no
-  appearance rule or glyph moves, and `AGENTS.md` needs none either, because its `src/apply.rs` bullet stays true
-  and its `--tui` bullets claim no more than they did.
-  Oracle ruling-change audit: pending — decision recorded here after the audit, quoted verbatim with the verdict and
-  the SHA it judged; the docs commit on `feat/tui-confirm-apt-update` is the head it reads, and no code starts
-  before it.
+  (`TEST-11` and the `nonroot-confirm`/`root-write` captures), `SPEC.md` (those rows, the privilege-boundary
+  bullets on the write and on root, and the out-of-scope line), `GLOSSARY.md`, `README.md`, `man/apt-scout.1`,
+  `docs/threat-model.md` (section 0 fact 9, the section 1 asset table, A10, 4.2, 4.5, section 5, B7,
+  Appendix A item 23 and Appendix B) and ADR-0018; `DESIGN.md` needs no change because no appearance rule or
+  glyph moves, and `AGENTS.md` needs none either, because its `src/apply.rs` bullet stays true and its `--tui`
+  bullets claim no more than they did.
+  Oracle ruling-change audit on `4e1b36b`: **CHANGES REQUIRED** — “the human-approved two-Enter interaction and
+  root-only post-exit refresh are accepted in principle, but implementation is not authorized until held-key
+  protection, confirmed terminal restoration, APT trust and bounded subprocess handling are resolved and the
+  revised design is audited.” The changed design answers with Option A, the confirmed-restoration gate, the APT
+  boundary text, the process-group bound and one shared capture budget, and the reviewed wording of `TUI-7`,
+  `TUI-10`, `APPLY-15`, `NFR-4`, `TEST-11`, ADR-0018 and the man page and README.
+  Oracle re-audit approval: pending — the approval is to be pasted here verbatim after the re-audit of the
+  revised head, and no code starts before it.
   What it does not do: no visual acceptance (`D16` stays the human's, and the fresh captures serve that inspection),
   and `D97`, `D98`, `D99`, `D107`, `D115` and `D16` are untouched.
   [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,

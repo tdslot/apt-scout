@@ -31,6 +31,8 @@
   states; `--list` MUST exit 0 whatever the uid and a non-root run MUST exit 3.
   A refresh that fails, is killed or cannot be started after a landed TUI write MUST be reported and
   MUST NOT change the exit code of the run: the write already landed, so that run still exits 0.
+  A refresh the run skipped because the terminal failed after a landed write MUST be reported as
+  skipped and MUST NOT change that exit code either.
 - `NFR-5` The delivery sequence MUST live in `ROADMAP.md` alone: the task order, task states,
   dependencies, merged pull requests and milestone audit gates are the ledger's, and this chapter
   states requirements only.

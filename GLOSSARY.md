@@ -60,7 +60,7 @@
 
 **Alternative mirror**: In the TUI, a checked mirror other than the primary, written above the changed line as a `# alternative:` comment. apt does not use it, and a non-interactive run has none: it writes the one mirror it recommends.
 
-**Package list refresh**: Running `apt-get update` so apt rereads the sources the run rewrote. A root TUI run does it itself once the user has left the TUI and a write landed; every other run only suggests it.
+**Package list refresh**: Running `apt-get update` so apt rereads the sources the run rewrote. A root TUI run does it itself once the user has left the TUI and a write landed; a plain root run that wrote only suggests it with `sudo apt update`, and a non-root run and `--restore` neither suggest nor refresh it.
 
 **TUI**: The interactive terminal interface for reviewing mirrors and choosing which to use.
 

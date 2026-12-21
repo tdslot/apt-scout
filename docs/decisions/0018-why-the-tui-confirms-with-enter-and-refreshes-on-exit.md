@@ -36,29 +36,43 @@ This record says why both, what they rule out, and what they cost.
 - **The press that opens the dialog never confirms it, because opening it drains the queue.** Entering the
   confirmation dialog discards the terminal events already queued, the way a re-probe drains them before it rebuilds
   the table (`docs/spec/tui.md` TUI-15), and the same fixed bound applies.
-  A held `Enter` therefore opens the dialog, loses its repeats, and confirms only on a press that arrives after the
-  dialog was drawn.
-  TUI-10 states the drain as the rule, and `docs/threat-model.md` B7 states what it buys.
+  What the drain discards is the queued input only: it cannot tell a terminal autorepeat that arrives after the
+  dialog has been drawn from a new physical press, because crossterm 0.29 as configured here reports no key
+  release, and the keyboard enhancement that reports one is not enabled on this path.
+  TUI-10 states the rule and that boundary, `docs/threat-model.md` B7 states what the drain buys, and Appendix B
+  records the residual the human accepted on 2026-12-21.
 - **A root TUI run that landed a write runs `/usr/bin/apt-get update` itself, once the user has left the TUI.**
   Not inside `Driver::commit`: that runs while the alternate screen and raw mode are still live, so a child's output
   would land on a screen the TUI is about to redraw over, and the child would compete with the frame for the
   terminal.
-  The seam is where `tui::run` returns and the terminal is restored, gated on the uid being root and on a write
-  having landed.
+  The seam is where `tui::run` returns and the terminal is restored, gated on the uid being root, on a write
+  having landed, on the Result screen having been drawn and exited, and on the restoration having been confirmed.
+  A terminal failure after a landed write reports the skipped refresh and keeps the exit code at 0.
 - **The invocation is the one the boundary already uses for `gpgv` and `dpkg`.** The fixed absolute path
   `/usr/bin/apt-get` with the single argument `update`, a cleared environment carrying only `LC_ALL=C`,
   `DEBIAN_FRONTEND=noninteractive` and `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as the working directory, standard
-  input from `/dev/null`, no shell, no lookup through `PATH`, a 120-second timeout and a 64 KiB output cap.
+  input from `/dev/null`, no shell, no lookup through `PATH`, a 120-second limit over the child's process group so
+  the limit reaches its descendants, one 64 KiB capture budget shared across both pipes, and output preserved on
+  timeout and failure.
   A fixed minimal `PATH` stays because the command is invoked by absolute path: `apt-get` itself spawns its own
   helpers (`dpkg`, `gpgv`), and an empty `PATH` would fail the refresh for a reason that has nothing to do with the
   boundary.
+- **The refresh is apt's own operation, not apt-scout's.** The refresh receives no apt-scout plan or
+  caller-controlled arguments.
+  It runs after the source writer returns and may update APT-managed state, contact every enabled repository
+  and execute helpers or hooks configured by the administrator.
+  Those operations are outside apt-scout's source writer and its S14 assertion (`docs/threat-model.md` section
+  5, Appendix B).
+  apt-scout invokes no shell and performs no `PATH` lookup for it; that says nothing about what APT's own
+  helpers run.
 - **Its output is foreign text on a root terminal.** The report names the command, its exit status and its output
   with every control character replaced, because `apt-get` quotes mirror hosts and an archive URI is written by
   whoever answered the mirror list.
 - **A failed refresh leaves the exit code alone.** The write landed, so the run exits 0 and prints why the refresh
   failed; a non-zero code there would tell a wrapper that nothing was written, and re-running a landed write is the
   one wrong answer (`docs/threat-model.md` B7, `docs/spec/non-functional.md` NFR-4).
-- **The plain run and `--restore` keep the suggestion only.** No flag turns the refresh on elsewhere.
+- **The plain root run that wrote keeps the suggestion only; a non-root run and `--restore` neither suggest nor
+  refresh.** No flag turns the refresh on elsewhere.
 
 ## What this rules out
 
@@ -66,8 +80,12 @@ This record says why both, what they rule out, and what they cost.
   same step is what this change removes.
 - Confirming on a `Repeat` key event instead of on a drained press: the loop already gates on a press, and the
   distinction does not exist on every terminal.
-- Arming the dialog with the `Enter` that opened it and disabling it for a fixed time: a wall-clock rule on a
-  terminal key is a race in one direction and an annoyance in the other, and the queue drain is exact.
+- Arming the dialog with the `Enter` that opened it and disabling it for a fixed time: a fixed delay is not proof
+  of release, so it is a race in one direction and an annoyance in the other; the queue drain is what the ruling
+  takes, and the late repeat is the residual it leaves.
+- Waiting for a key-release event before rearming the dialog: crossterm 0.29 as configured here reports no key
+  release, and the keyboard enhancement that would is not enabled on this path, so release evidence is not
+  available here.
 - Running the refresh inside `Driver::commit`, before the TUI has left the alternate screen.
 - Resolving `apt-get` through `PATH`, invoking a shell, inheriting the environment, or reading the user's own
   `http_proxy` and `APT_CONFIG` settings: a root child takes the fixed set above and nothing the calling shell set.
@@ -76,6 +94,12 @@ This record says why both, what they rule out, and what they cost.
   one more thing the boundary has to reason about.
 
 ## What it costs
+
+- **A repeat of a held `Enter` that arrives after the dialog was drawn confirms the plan.** That is the residual
+  the human accepted on 2026-12-21: a terminal that reports no key release gives the run no way to tell the repeat
+  from a new press, the plan written is the plan the dialog printed and the writer validated, the bytes come from
+  the plan builder, and the key carries no data (A10).
+  `docs/threat-model.md` Appendix B records it.
 
 TUI-6, TUI-7, TUI-9, TUI-10 and TUI-14 say `Enter` where they said `y`, and `GLOSSARY.md`'s zero-effort flow reads
 `Enter` then `Enter`.
