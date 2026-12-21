@@ -709,7 +709,7 @@ A merged slice is not a completed user inspection.
   line), PASS WITH NOTES on `510fb5f`; security PASS WITH NOTES on `c476f21` (plan bytes not bound) and
   `301498e` (cap untested), PASS on `510fb5f`. [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 
-- [ ] **D117 — BLOCKED by the Oracle re-audit of the revised design (pending line below).** The TUI confirms with a
+- [ ] **D117 — READY; the Oracle fifth-round re-audit approved this head (ruling below).** The TUI confirms with a
   second `Enter`, and a root TUI run that landed a write refreshes the package lists itself after the user leaves
   the TUI. The human settled both on 2026-12-20; this branch carries the docs delta before any code, and
   [ADR-0018](docs/decisions/0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) records why.
@@ -790,8 +790,19 @@ A merged slice is not a completed user inspection.
   consumed a Resize event rather than from drained != *area, so a queued resize to the current area also
   redraws before the dialog arms and TUI-10's rule holds literally; no human decision is needed.” No human
   decision is needed and the one finding is plan-only; the fifth pass closes it in the plan.
-  Oracle re-audit approval: pending — the approval is to be pasted here verbatim after the re-audit of the
-  corrected plan and head, and no code starts before it.
+  Oracle D117 ruling-change re-audit (fifth round) — **APPROVED** on 4f0a3cbae7536e13d25c441969f4511751bf07d3 against
+  888d449227a5af53c26135a25b2308274014f6f9 (plan SHA-256
+  9b745bceba819b64b6abd815bc39836cbae3f087f76b02b8deac9f26e1f5b199): the committed spec, threat-model, ADR, man-page
+  and roadmap delta (4e1b36b, bdd2aab, 2978778, 20fea09, 4f0a3cb) is accepted and the plan closes every prior finding
+  — the arming drain reads whether it consumed an `Event::Resize` and redraws before arming on a same-size, accepted
+  or refused queued resize, all three terminal cleanup steps are attempted independently and injectable, the
+  process-group wait never reaps its leader before cleanup and ends an early leader exit under a pipe-holding
+  descendant as a timeout, every post-spawn outcome keeps its bytes and cut flag and reporting cannot panic on a
+  failed stream — with the human rulings of 2026-12-20 and 2026-12-21 (including the Option A post-draw-and-armed
+  repeat residual) unchanged; implementation per this plan on this head is authorized. No additional human decision
+  is needed; the remaining notes are non-blocking (plan header's head reference predates the ROADMAP commit, one
+  pre-existing sentence-wrap style instance in `docs/spec/tui.md:88`, and keeping the unarmed redraw ordering on
+  Bound/Failed drains). The approval is recorded here before any code starts.
   What it does not do: no visual acceptance (`D16` stays the human's, and the fresh captures serve that inspection),
   and `D97`, `D98`, `D99`, `D107`, `D115` and `D16` are untouched.
   [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,
