@@ -85,9 +85,10 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
     (e.g. the `-updates` and `-security` detail tabs) or collapse/expand details.
   - `Tab`/`Shift+Tab`: cycle focus between sections (mirror table, detail panel, buttons).
   - `Space`: toggle checkbox on the highlighted mirror.
-  - `Enter`: confirm the current step or dialog (accept, yes). On the mirror table it builds the plan
-    and opens the confirmation dialog, and in that dialog it confirms the plan it shows and writes it;
-    in a non-root run the dialog's `Enter` prints the run's single `sudo` line and writes nothing.
+  - `Enter`: confirm the current step or dialog (accept, yes).
+    On the mirror table it builds the plan and opens the confirmation dialog, and in that dialog it
+    confirms the plan it shows and writes it; in a non-root run the dialog's `Enter` prints the run's
+    single `sudo` line and writes nothing.
   - `Esc`: cancel the current action or close a dialog; on the main screen, quit without changes
     (asks to confirm if the selection was changed).
   - `Insert` (implemented in the last milestone): add an entry: opens an input dialog for a
