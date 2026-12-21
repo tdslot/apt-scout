@@ -22,7 +22,7 @@ use ratatui::crossterm::terminal::{WindowSize, window_size};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Block, Cell, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
 
 use crate::DetailFacts;
@@ -255,6 +255,24 @@ pub enum Screen {
         landed: bool,
     },
 }
+/// The dialog's focused button: the one `Enter` activates, marked with `▸` (docs/spec/tui.md,
+/// TUI-9 and TUI-16). A two-button dialog draws `[ OK ]` and `[ Cancel ]`; a single-button one draws
+/// `[ Close ]` for [`DialogButton::Ok`], because its action button is the one focused when it opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DialogButton {
+    #[default]
+    Ok,
+    Cancel,
+}
+
+/// The button row a dialog draws: a decision with `[ OK ]` and `[ Cancel ]`, one of them focused, or
+/// the single `[ Close ]` of a dialog with one way to leave (docs/spec/tui.md, TUI-9).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Buttons {
+    Decision(DialogButton),
+    Close,
+}
+
 /// What the keys have changed so far: where the cursor is, and which mirrors are checked.
 /// Which pocket of the highlighted mirror the inspector is showing: the `-updates` suite that decided
 /// the ranking, or the `-security` suite that is reported but does not decide it (TUI-3).
@@ -310,6 +328,9 @@ pub struct State {
     pub checked: BTreeSet<MirrorId>,
     /// The plan that was too tall to open, while it is still too tall (TUI-14).
     pub too_small: Option<TooSmall>,
+    /// The button a dialog has focused: its action button whenever a dialog opens, reset on every
+    /// entry into a dialog and on every close (docs/spec/tui.md, TUI-9).
+    pub dialog_button: DialogButton,
 }
 
 impl State {
@@ -329,6 +350,7 @@ impl State {
             focus: Focus::Table,
             checked,
             too_small: None,
+            dialog_button: DialogButton::Ok,
         }
     }
 
@@ -369,6 +391,7 @@ impl State {
         self.cursor = if next.len() == 0 { None } else { Some(0) };
         self.checked.retain(|id| next.row_of(id).is_some());
         self.too_small = None;
+        self.dialog_button = DialogButton::Ok;
     }
 
     fn move_by(&mut self, model: &Model<'_>, delta: isize) {
@@ -1162,14 +1185,17 @@ pub fn draw(
             &help_lines(),
             HELP_KEYS,
             Tone::Plain,
+            Buttons::Close,
+            Wrap::KeyMap,
             palette,
         ),
         // The warning screen's `Enter` is gated by the same fit rule the table's is, so its footer
         // names the two numbers rather than a key that does nothing there (docs/spec/tui.md, TUI-14).
+        // The too-small footer replaces its bar whichever button is focused (TUI-9).
         Screen::Warnings { lines, warnings } => {
             let area = frame.area();
             let footer = if plan_fits(lines, area) {
-                WARNINGS_KEYS.to_string()
+                warnings_keys(state.dialog_button).to_string()
             } else {
                 too_small_footer(plan_rows(lines, area.width), area.height)
             };
@@ -1179,41 +1205,53 @@ pub fn draw(
                 warnings,
                 &footer,
                 Tone::Warn,
+                Buttons::Decision(state.dialog_button),
+                Wrap::Flush,
                 palette,
             )
         }
         Screen::Confirm { lines } => {
             // A confirmation is a decision screen, so it opens only where it can be read whole; the
-            // key footer says the two numbers instead of offering `y` (docs/spec/tui.md,
-            // TUI-14; ADR-0016).
+            // key footer says the two numbers instead of offering a key that does nothing
+            // (docs/spec/tui.md, TUI-14; ADR-0016). The too-small footer wins whichever button is
+            // focused (TUI-9).
             let area = frame.area();
-            if plan_fits(lines, area) {
-                draw_dialog(
-                    frame,
-                    " Apply changes? ",
-                    lines,
-                    confirm_keys(model.root),
-                    Tone::Plan,
-                    palette,
-                );
+            let footer = if plan_fits(lines, area) {
+                confirm_keys(model.root, state.dialog_button).to_string()
             } else {
-                let footer = too_small_footer(plan_rows(lines, area.width), area.height);
-                draw_dialog(
-                    frame,
-                    " Apply changes? ",
-                    lines,
-                    &footer,
-                    Tone::Plan,
-                    palette,
-                );
-            }
+                too_small_footer(plan_rows(lines, area.width), area.height)
+            };
+            draw_dialog(
+                frame,
+                " Apply changes? ",
+                lines,
+                &footer,
+                Tone::Plan,
+                Buttons::Decision(state.dialog_button),
+                Wrap::Flush,
+                palette,
+            )
         }
-        Screen::Quit { lines } => {
-            draw_dialog(frame, " Quit? ", lines, QUIT_KEYS, Tone::Plain, palette)
-        }
-        Screen::Result { lines, .. } => {
-            draw_dialog(frame, " Result ", lines, RESULT_KEYS, Tone::Plan, palette)
-        }
+        Screen::Quit { lines } => draw_dialog(
+            frame,
+            " Quit? ",
+            lines,
+            quit_keys(state.dialog_button),
+            Tone::Plain,
+            Buttons::Decision(state.dialog_button),
+            Wrap::Flush,
+            palette,
+        ),
+        Screen::Result { lines, .. } => draw_dialog(
+            frame,
+            " Result ",
+            lines,
+            RESULT_KEYS,
+            Tone::Plan,
+            Buttons::Close,
+            Wrap::Flush,
+            palette,
+        ),
     }
 }
 
@@ -1227,22 +1265,42 @@ enum Tone {
     Plain,
 }
 
-/// The confirmation's footer: `Enter`, the one key that writes, or — in a run that may not write —
-/// the one key that prints the `sudo` line, and `Esc`. It names no write in a non-root run, and no
-/// `y` anywhere: `y` does nothing on any screen (docs/spec/tui.md, TUI-6, TUI-9 and TUI-10).
-fn confirm_keys(root: bool) -> &'static str {
-    if root {
-        "Enter write  ·  Esc back"
-    } else {
-        "Enter print sudo line  ·  Esc back"
+/// The confirmation's footer: the focused button's action, and `Esc`. With `[ OK ]` focused as root
+/// it names `Enter write`, as a non-root run the one key that prints the `sudo` line; with
+/// `[ Cancel ]` focused it names `Enter cancel`. It names no write in a non-root run, and no `y`
+/// anywhere: `y` does nothing on any screen (docs/spec/tui.md, TUI-6, TUI-9 and TUI-10).
+fn confirm_keys(root: bool, button: DialogButton) -> &'static str {
+    match button {
+        DialogButton::Cancel => CANCEL_KEYS,
+        DialogButton::Ok if root => "←→/Tab focus · Enter write · Esc back",
+        DialogButton::Ok => "←→/Tab focus · Enter print sudo line · Esc back",
     }
 }
 
-/// The dialog footers: every key a dialog has, and nothing else (docs/spec/tui.md, TUI-9).
-const RESULT_KEYS: &str = "Enter quit";
-const WARNINGS_KEYS: &str = "Enter continue  ·  Esc back";
-const QUIT_KEYS: &str = "Enter quit  ·  Esc back";
-const HELP_KEYS: &str = "Esc/? close  ·  Ctrl-C quit";
+/// The one footer of a two-button dialog whose `[ Cancel ]` is focused: `Enter` closes it without
+/// doing its action, whichever dialog it is (docs/spec/tui.md, TUI-9).
+const CANCEL_KEYS: &str = "←→/Tab focus · Enter cancel · Esc back";
+
+/// The warnings dialog's footer: `Enter continue` with `[ OK ]` focused (docs/spec/tui.md, TUI-9).
+fn warnings_keys(button: DialogButton) -> &'static str {
+    match button {
+        DialogButton::Cancel => CANCEL_KEYS,
+        DialogButton::Ok => "←→/Tab focus · Enter continue · Esc back",
+    }
+}
+
+/// The quit question's footer: `Enter quit` with `[ OK ]` focused (docs/spec/tui.md, TUI-9).
+fn quit_keys(button: DialogButton) -> &'static str {
+    match button {
+        DialogButton::Cancel => CANCEL_KEYS,
+        DialogButton::Ok => "←→/Tab focus · Enter quit · Esc back",
+    }
+}
+
+/// The dialog footers of the dialogs with one button: every key it has, and nothing else
+/// (docs/spec/tui.md, TUI-9).
+const RESULT_KEYS: &str = "Enter close · Esc/q quit · Ctrl-C quit";
+const HELP_KEYS: &str = "Enter close · Esc/? close · Ctrl-C quit";
 
 /// The key map TUI-6 states, and nothing the map does not name: the help changes nothing — no
 /// cursor, no check, no plan — and Insert and Delete are shown where the map puts them, with the
@@ -1250,10 +1308,10 @@ const HELP_KEYS: &str = "Esc/? close  ·  Ctrl-C quit";
 fn help_lines() -> Vec<String> {
     [
         "Up / Down        move in the focused section",
-        "Left / Right     switch the -updates / -security pocket",
-        "Tab / Shift+Tab  focus: mirror table, detail panel, buttons",
+        "Left / Right     switch pocket, or move between dialog buttons",
+        "Tab / Shift+Tab  focus sections, or dialog buttons",
         "Space            check the mirror under the cursor",
-        "Enter            confirm the step or dialog, and write the plan in its dialog",
+        "Enter            activate the focused button; open the plan",
         "Esc              close a dialog, or quit (asks after a change)",
         "r                re-probe the same candidates",
         "?                this help",
@@ -1282,7 +1340,7 @@ fn quit_lines(model: &Model<'_>, state: &State) -> Vec<String> {
     vec![
         String::from("the selection changed; nothing has been written"),
         checked,
-        String::from("Enter quits, Esc keeps the selection"),
+        String::from("OK quits, Cancel keeps the selection"),
     ]
 }
 
@@ -1316,37 +1374,97 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// The width of a dialog box: at most eighty cells and at most the frame's width less two, so the
-/// frame stays visible on either side of it (docs/spec/tui.md, TUI-16).
-fn box_width(width: u16) -> u16 {
-    width.saturating_sub(2).min(80)
+/// The key map's label column: every label field is seventeen cells wide.
+const KEYMAP_LABEL_COL: usize = 17;
+
+/// A key-map row as the rows it takes: continuation rows start under the row's body column, and a
+/// content width too narrow to hold the label column plus one body cell wraps flush like prose
+/// (docs/spec/tui.md, TUI-16).
+fn wrapped_keymap(text: &str, width: usize) -> Vec<String> {
+    if width <= KEYMAP_LABEL_COL {
+        return wrapped(text, width);
+    }
+    let hanging = " ".repeat(KEYMAP_LABEL_COL);
+    let mut out = Vec::new();
+    let mut rest = text.to_string();
+    let mut first = true;
+    loop {
+        let limit = if first {
+            width
+        } else {
+            width - KEYMAP_LABEL_COL
+        };
+        if rest.chars().count() <= limit {
+            if first {
+                out.push(rest);
+            } else {
+                out.push(format!("{hanging}{rest}"));
+            }
+            break;
+        }
+        let head: String = rest.chars().take(limit).collect();
+        let split = match head.rfind(' ') {
+            Some(space) if space > 0 => space,
+            _ => head.len(),
+        };
+        let row = &rest[..split];
+        if first {
+            out.push(row.to_string());
+        } else {
+            out.push(format!("{hanging}{row}"));
+        }
+        first = false;
+        rest = rest[split..].trim_start_matches(' ').to_string();
+    }
+    out
 }
 
-/// The inner width of a dialog box, where its lines wrap: the box's width less its two border cells.
-fn box_inner(width: u16) -> u16 {
-    box_width(width).saturating_sub(2)
+/// How a dialog wraps its rows: flush at the content's left edge, or the key map's hanging column
+/// (docs/spec/tui.md, TUI-16).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrap {
+    Flush,
+    KeyMap,
+}
+
+/// The width of a dialog box: seventy percent of the frame rounded down, at least sixty cells and at
+/// most the frame's width less two, so the frame stays visible on either side of it
+/// (docs/spec/tui.md, TUI-16).
+fn box_width(width: u16) -> u16 {
+    let seventy = (u32::from(width) * 70 / 100) as u16;
+    60.max(seventy).min(width.saturating_sub(2))
+}
+
+/// The content column of a dialog box: the box's width less its two border cells and the two cells
+/// of inner padding on each side, so every content row, the button row and the footer share it
+/// (docs/spec/tui.md, TUI-16).
+fn box_content(width: u16) -> u16 {
+    box_width(width).saturating_sub(6)
 }
 
 /// How many rows a dialog needs for these lines at this width: every plan line wrapped to the box's
-/// inner width, the box's two border rows and the one row of its key footer (docs/spec/tui.md,
-/// TUI-14 and TUI-16).
+/// content column as the box draws it, the box's two border rows, the one blank spacer row, the one
+/// button row and the one row of its key footer (docs/spec/tui.md, TUI-14 and TUI-16).
 pub(crate) fn plan_rows(lines: &[String], width: u16) -> u16 {
-    let inner = usize::from(box_inner(width)).max(1);
-    let body: usize = lines.iter().map(|line| wrapped(line, inner).len()).sum();
-    u16::try_from(body.saturating_add(3)).unwrap_or(u16::MAX)
+    let content = usize::from(box_content(width)).max(1);
+    let body: usize = lines
+        .iter()
+        .map(|line| wrapped(&visible(line), content).len())
+        .sum();
+    u16::try_from(body.saturating_add(5)).unwrap_or(u16::MAX)
 }
 
-/// Whether the terminal can draw every line of this plan, wrapped, with the dialog's frame and its
-/// footer: the question TUI-14 makes the confirmation open on.
+/// Whether the terminal can draw every line of this plan, wrapped, with the dialog's frame, spacer,
+/// button row and footer: the question TUI-14 makes the confirmation open on.
 pub(crate) fn plan_fits(lines: &[String], area: Rect) -> bool {
     plan_rows(lines, area.width) <= area.height
 }
 
 /// The one gate between a built plan and the screen that can write it, which every route into the
 /// confirmation passes through: the table's `Enter` and the warning screen's alike. Where the
-/// terminal can draw every line of the plan, wrapped, with the dialog's frame and footer, the plan
-/// opens and the notice is cleared; below that line nothing opens, the caller stays where it was, and
-/// the table says the two numbers (docs/spec/tui.md, TUI-14; ADR-0016).
+/// terminal can draw every line of the plan, wrapped, with the dialog's frame, button row and
+/// footer, the plan opens and the notice is cleared; below that line nothing opens, the caller stays
+/// where it was, and the table says the two numbers (docs/spec/tui.md, TUI-14; ADR-0016).
 fn plan_opens(lines: &[String], area: Rect, state: &mut State) -> bool {
     if plan_fits(lines, area) {
         state.too_small = None;
@@ -1358,34 +1476,91 @@ fn plan_opens(lines: &[String], area: Rect, state: &mut State) -> bool {
     false
 }
 
-/// A dialog: a centred bordered box of already-composed lines over the dimmed table frame, whose
-/// content wraps rather than cuts and whose key footer sits inside its border
+/// One button as its mark slot and its label: `"▸ [ OK ]"` focused or `"  [ Cancel ]"` not, so the
+/// two-cell mark slot precedes every label and focusing moves no label
+/// (docs/spec/tui.md, TUI-12 and TUI-16).
+fn button_token(label: &str, focused: bool) -> String {
+    if focused {
+        format!("\u{25b8} {label}")
+    } else {
+        format!("  {label}")
+    }
+}
+
+/// The button row of a dialog: the focused button's `▸` mark and label in `Orange`, the unfocused
+/// label in `Body`, and the unfocused mark slot in blank cells on `Canvas`; with no colour depth
+/// every span resolves to no style and the glyphs alone say which button `Enter` activates
+/// (docs/spec/tui.md, TUI-12 and TUI-16).
+fn button_line(buttons: Buttons, palette: Palette) -> Line<'static> {
+    let labels: Vec<&str> = match buttons {
+        Buttons::Decision(_) => vec!["[ OK ]", "[ Cancel ]"],
+        Buttons::Close => vec!["[ Close ]"],
+    };
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (index, label) in labels.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled("  ", palette.canvas()));
+        }
+        let is_focused = match buttons {
+            Buttons::Decision(focused) => {
+                (index == 0 && focused == DialogButton::Ok)
+                    || (index == 1 && focused == DialogButton::Cancel)
+            }
+            Buttons::Close => true,
+        };
+        let token = button_token(label, is_focused);
+        let mut chars = token.chars();
+        let mark: String = chars.by_ref().take(2).collect();
+        let rest: String = chars.collect();
+        if is_focused {
+            let accent = palette.accent().patch(palette.canvas());
+            spans.push(Span::styled(mark, accent));
+            spans.push(Span::styled(rest, accent));
+        } else {
+            spans.push(Span::styled(mark, palette.canvas()));
+            spans.push(Span::styled(rest, palette.body().patch(palette.canvas())));
+        }
+    }
+    Line::from(spans)
+}
+
+/// A dialog: a centred bordered box of already-composed lines over the dimmed table frame, with two
+/// cells of inner padding on each side, whose content wraps rather than cuts, and whose rows inside
+/// the border run content, one blank spacer, the button row and the key footer as the last row
 /// (docs/spec/tui.md, TUI-16).
+#[allow(clippy::too_many_arguments)]
 fn draw_dialog(
     frame: &mut Frame,
     title: &str,
     lines: &[String],
     keys: &str,
     tone: Tone,
+    buttons: Buttons,
+    wrap: Wrap,
     palette: Palette,
 ) {
     let area = frame.area();
     let width = box_width(area.width);
-    let inner = usize::from(box_inner(area.width)).max(1);
+    let content = usize::from(box_content(area.width)).max(1);
     let mut body: Vec<Line> = Vec::new();
     for line in lines {
         // The style is the source line's, so a wrapped continuation keeps the colour of the line it
         // continues: a `+` line stays green over both rows (TUI-12).
         let text = visible(line);
         let style = dialog_style(&text, tone, palette);
-        for row in wrapped(&text, inner) {
+        let rows = match wrap {
+            Wrap::KeyMap => wrapped_keymap(&text, content),
+            Wrap::Flush => wrapped(&text, content),
+        };
+        for row in rows {
             body.push(Line::styled(row, style));
         }
     }
     let rows = u16::try_from(body.len()).unwrap_or(u16::MAX);
-    // A box taller than the frame is clipped at the frame's edge, the confirmation never reaching
-    // this point with one because its own fit rule keeps it from opening (TUI-14).
-    let height = rows.saturating_add(3).min(area.height);
+    // The box's height is the rows the layout needs — the wrapped content, the spacer, the button
+    // row, the key footer and the two border rows — capped at the frame's height (docs/spec/tui.md,
+    // TUI-16).
+    let height = rows.saturating_add(5).min(area.height);
     let x = area.x + area.width.saturating_sub(width) / 2;
     let y = area.y + area.height.saturating_sub(height) / 2;
     let box_area = Rect::new(x, y, width.min(area.width), height);
@@ -1394,7 +1569,8 @@ fn draw_dialog(
         .title(Span::styled(
             title.to_string(),
             palette.purple().patch(palette.bold()),
-        ));
+        ))
+        .padding(Padding::horizontal(2));
     let inside = block.inner(box_area);
     // The box is opaque: what it covers is cleared to the canvas, so the frame behind it stays outside
     // its border, dimmed, and neither its glyphs nor the dim show through the decision
@@ -1408,25 +1584,46 @@ fn draw_dialog(
             }
         }
     }
-    frame.render_widget(
-        Paragraph::new(body).style(palette.canvas()).block(block),
-        box_area,
-    );
-    let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inside);
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            visible(keys),
-            palette.quiet().patch(palette.canvas()),
-        )),
-        areas[1],
-    );
+    frame.render_widget(block, box_area);
+    // Inside the border: content first, then one blank spacer row, then the button row, then the
+    // key footer as the last row; a shorter frame drops content first, then the spacer, then the
+    // buttons, and never the footer while any row inside the border is left (docs/spec/tui.md,
+    // TUI-16).
+    let inner_h = inside.height;
+    let footer_h = inner_h.min(1);
+    let buttons_h = inner_h.saturating_sub(footer_h).min(1);
+    let spacer_h = inner_h.saturating_sub(footer_h + buttons_h).min(1);
+    let content_h = inner_h.saturating_sub(footer_h + buttons_h + spacer_h);
+    let rows = Layout::vertical([
+        Constraint::Length(content_h),
+        Constraint::Length(spacer_h),
+        Constraint::Length(buttons_h),
+        Constraint::Length(footer_h),
+    ])
+    .split(inside);
+    if content_h > 0 {
+        frame.render_widget(Paragraph::new(body).style(palette.canvas()), rows[0]);
+    }
+    if buttons_h > 0 {
+        frame.render_widget(Paragraph::new(button_line(buttons, palette)), rows[2]);
+    }
+    if footer_h > 0 {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                visible(keys),
+                palette.quiet().patch(palette.canvas()),
+            )),
+            rows[3],
+        );
+    }
 }
 
-/// A line's colour: a warning is yellow whatever it says, a plan's added and removed lines are green
-/// and red, and every other line keeps the terminal's own colour.
+/// A line's colour: a warning is yellow whatever it says, a plan's added line is `Body` and its
+/// removed line red, and every other line is `Body`, never the terminal's own default colour
+/// (docs/spec/tui.md, TUI-16).
 fn dialog_style(line: &str, tone: Tone, palette: Palette) -> Style {
     match tone {
-        Tone::Plain => Style::new(),
+        Tone::Plain => palette.body(),
         Tone::Warn => palette.warn(),
         Tone::Plan => {
             if line.starts_with('+') {
@@ -1436,7 +1633,7 @@ fn dialog_style(line: &str, tone: Tone, palette: Palette) -> Style {
             } else if line.contains("nothing was written") {
                 palette.warn()
             } else {
-                Style::new()
+                palette.body()
             }
         }
     }
@@ -2429,6 +2626,7 @@ fn route(
             // (docs/spec/tui.md, TUI-6).
             KeyCode::Char('q') | KeyCode::Esc => {
                 if state.selection_changed(model) {
+                    state.dialog_button = DialogButton::Ok;
                     Route::Stay(Screen::Quit {
                         lines: quit_lines(model, state),
                     })
@@ -2466,16 +2664,26 @@ fn route(
                 state.focus = state.focus.cycle(true);
                 Route::Stay(Screen::Table)
             }
-            KeyCode::Char('?') => Route::Stay(Screen::Help),
+            KeyCode::Char('?') => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Help)
+            }
             KeyCode::Char('r') => Route::Reprobe,
             KeyCode::Enter => open_plan(model, state, driver, area),
             _ => Route::Stay(Screen::Table),
         },
-        // The help changes nothing: no cursor, no check, no plan. It closes on `Esc` or `?`, the two
-        // keys its footer names, and `r`, `Space` and `Enter` do nothing here (docs/spec/tui.md,
-        // TUI-6).
+        // The help changes nothing: no cursor, no check, no plan. It closes on `Enter` (`[ Close ]`),
+        // `Esc` or `?`, the keys its footer names, and `r`, `Space` and `y` do nothing here
+        // (docs/spec/tui.md, TUI-6 and TUI-9).
         Screen::Help => match key {
-            KeyCode::Esc | KeyCode::Char('?') => Route::Stay(Screen::Table),
+            KeyCode::Enter if !ctrl => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Esc | KeyCode::Char('?') => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(Screen::Help),
         },
@@ -2483,25 +2691,52 @@ fn route(
         // cannot go stale between the screen and the write (docs/spec/tui.md, TUI-7). It is not a
         // second way round the fit rule either: its `Enter` passes the same gate the table's does, so
         // a view that cannot draw the plan whole cannot walk into the confirmation through it
-        // (docs/spec/tui.md, TUI-14).
+        // (docs/spec/tui.md, TUI-14). `Enter` activates the focused button: `[ OK ]` continues, and
+        // `[ Cancel ]` closes the dialog without continuing (TUI-9).
         Screen::Warnings { lines, .. } => match key {
-            KeyCode::Enter if !plan_opens(lines, area, state) => Route::Stay(screen.clone()),
-            KeyCode::Enter => Route::Stay(Screen::Confirm {
-                lines: lines.clone(),
-            }),
-            KeyCode::Esc => Route::Stay(Screen::Table),
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab if !ctrl => {
+                state.dialog_button = toggle(state.dialog_button);
+                Route::Stay(screen.clone())
+            }
+            KeyCode::Enter if !ctrl && state.dialog_button == DialogButton::Cancel => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Enter if !ctrl && !plan_opens(lines, area, state) => {
+                Route::Stay(screen.clone())
+            }
+            KeyCode::Enter if !ctrl => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Confirm {
+                    lines: lines.clone(),
+                })
+            }
+            KeyCode::Esc => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
-        // `Enter` is the one key that authorizes a write, and only on the dialog that already shows
-        // the plan it writes: the key that opened the dialog is consumed by `unarmed_enter` until
-        // the dialog has armed (docs/spec/tui.md, TUI-10). Any other key, `y` included, leaves the
-        // screen as it is.
+        // `Enter` is the one key that authorizes a write, and only while `[ OK ]` is the focused
+        // button of the dialog that already shows the plan it writes: the key that opened the dialog
+        // is consumed by `unarmed_enter` until the dialog has armed (docs/spec/tui.md, TUI-10).
+        // `Enter` on `[ Cancel ]` closes the dialog with no driver call, so it never commits and
+        // never asks for the sudo line (TUI-9). Any other key, `y` included, leaves the screen as it
+        // is.
         Screen::Confirm { lines } => match key {
             // A view too small to show the whole plan cannot confirm it: the footer says why and
-            // `Enter` does nothing. Growing the terminal back restores this same plan with no second
-            // build (docs/spec/tui.md, TUI-14; ADR-0016).
-            KeyCode::Enter if !ctrl && !plan_fits(lines, area) => Route::Stay(screen.clone()),
+            // `Enter` on `[ OK ]` does nothing. Growing the terminal back restores this same plan
+            // with no second build (docs/spec/tui.md, TUI-14; ADR-0016).
+            KeyCode::Enter
+                if !ctrl && state.dialog_button == DialogButton::Ok && !plan_fits(lines, area) =>
+            {
+                Route::Stay(screen.clone())
+            }
+            KeyCode::Enter if !ctrl && state.dialog_button == DialogButton::Cancel => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
             KeyCode::Enter if !ctrl => {
                 let committed = if driver.root() {
                     driver.commit()
@@ -2517,19 +2752,38 @@ fn route(
                     // the process leaves with the same code (docs/spec/tui.md, TUI-7 step 2).
                     Committed::NotRoot { line } => (vec![line], 3, false),
                 };
+                state.dialog_button = DialogButton::Ok;
                 Route::Stay(Screen::Result {
                     lines,
                     exit,
                     landed,
                 })
             }
-            KeyCode::Esc => Route::Stay(Screen::Table),
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab if !ctrl => {
+                state.dialog_button = toggle(state.dialog_button);
+                Route::Stay(screen.clone())
+            }
+            KeyCode::Esc => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
         Screen::Quit { .. } => match key {
-            KeyCode::Enter => Route::Quit,
-            KeyCode::Esc => Route::Stay(Screen::Table),
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab if !ctrl => {
+                state.dialog_button = toggle(state.dialog_button);
+                Route::Stay(screen.clone())
+            }
+            KeyCode::Enter if !ctrl && state.dialog_button == DialogButton::Cancel => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
+            KeyCode::Enter if !ctrl => Route::Quit,
+            KeyCode::Esc => {
+                state.dialog_button = DialogButton::Ok;
+                Route::Stay(Screen::Table)
+            }
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
@@ -2541,10 +2795,22 @@ fn route(
     }
 }
 
+/// The button focus `Left`, `Right`, `Tab` and `Shift+Tab` move between on a two-button dialog
+/// (docs/spec/tui.md, TUI-9).
+fn toggle(button: DialogButton) -> DialogButton {
+    match button {
+        DialogButton::Ok => DialogButton::Cancel,
+        DialogButton::Cancel => DialogButton::Ok,
+    }
+}
+
 /// `Enter` on the table: build the plan, and open the confirmation only where the terminal can draw
 /// every line of it. Below that the run stays on the table and says the two numbers, and the bar stops
 /// naming the key that would open it until one of them changes (docs/spec/tui.md, TUI-14; ADR-0016).
 fn open_plan(model: &Model<'_>, state: &mut State, driver: &mut dyn Driver, area: Rect) -> Route {
+    // Every dialog `Enter` can open starts with `[ OK ]` focused, whichever dialog was left before
+    // (docs/spec/tui.md, TUI-9).
+    state.dialog_button = DialogButton::Ok;
     let (primary, alternatives) = primary_and_alternatives(model, state);
     let mut chosen: Vec<usize> = Vec::new();
     if let Some(primary) = primary {
@@ -2939,15 +3205,17 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
 #[cfg(test)]
 mod tests {
     use super::{
-        Committed, DRAIN_LIMIT, Depth, Drain, Driver, Entry, FALLBACK_AREA, Focus, INSPECTOR_WIDTH,
-        LiveView, Model, NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed,
-        Restored, Route, RunInfo, Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area,
-        area_of, badge_words, clip, combine, confirm_keys, counted_cut, drain_queued, draw,
-        draw_dialog, escaped, fact_line, install_reprobe, key_bar_text, lag_cell, letter,
-        live_frame, opens_confirmation, plan_fits, plan_rows, post_draw_confirm,
-        primary_and_alternatives, progress_bar, records_result_exited, records_result_shown,
-        restore_once, restore_with, route, speed_bar, split_stage, unarmed_enter, visible,
-        wordmark_lines, wrapped,
+        Buttons, Committed, DRAIN_LIMIT, Depth, DialogButton, Drain, Driver, Entry, FALLBACK_AREA,
+        Focus, HELP_KEYS, INSPECTOR_WIDTH, LiveView, Model, NEAR_LAG_SECS, Palette, Pocket,
+        Prepared, RESULT_KEYS, RejectedRow, Reporter, Reprobed, Restored, Route, RunInfo, Screen,
+        State, Token, Tone, TooSmall, WORDMARK, Wrap, adopt_area, area_of, badge_words,
+        box_content, box_width, clip, combine, confirm_keys, counted_cut, drain_queued, draw,
+        draw_dialog, escaped, fact_line, help_lines, install_reprobe, key_bar_text, lag_cell,
+        letter, live_frame, opens_confirmation, plan_fits, plan_opens, plan_rows,
+        post_draw_confirm, primary_and_alternatives, progress_bar, quit_keys, quit_lines,
+        records_result_exited, records_result_shown, restore_once, restore_with, route, speed_bar,
+        split_stage, too_small_footer, unarmed_enter, visible, warnings_keys, wordmark_lines,
+        wrapped, wrapped_keymap,
     };
     use crate::DetailFacts;
     use crate::PhaseLine;
@@ -3129,10 +3397,69 @@ mod tests {
         rows
     }
 
+    /// The dialog's interior rows with the two cells of left padding stripped: the content column
+    /// every row, the button row and the footer share (docs/spec/tui.md, TUI-16).
+    fn content_rows(text: &str, title: &str) -> Vec<String> {
+        dialog_rows(text, title)
+            .into_iter()
+            .map(|row| row.strip_prefix("  ").unwrap_or(&row).to_string())
+            .collect()
+    }
+
     /// One inspector row as the panel draws it: the label in a fourteen-cell column, one space, then
     /// the value (docs/spec/tui.md, TUI-3).
     fn fact_row(label: &str, value: &str) -> String {
         format!("{label:<14} {value}")
+    }
+
+    /// The dialog's interior rows as raw cells from the left border to the right border exclusive,
+    /// including the two-cell padding on each side (docs/spec/tui.md, TUI-16).
+    fn interior_chars(text: &str, title: &str) -> Vec<Vec<char>> {
+        let (top, left, right) = dialog_box(text, title);
+        let lines: Vec<Vec<char>> = text.lines().map(|line| line.chars().collect()).collect();
+        let mut rows = Vec::new();
+        for line in &lines[top + 1..] {
+            if line.get(left) == Some(&'\u{2514}') {
+                break;
+            }
+            rows.push(line[left + 1..right].to_vec());
+        }
+        rows
+    }
+
+    /// The dialog's footer row (its last interior row, padding stripped).
+    fn footer_of(text: &str, title: &str) -> String {
+        content_rows(text, title)
+            .pop()
+            .expect("the dialog has a footer")
+    }
+
+    /// The dialog's button row (the interior row above the footer, padding stripped).
+    fn buttons_of(text: &str, title: &str) -> String {
+        let rows = content_rows(text, title);
+        rows.get(rows.len().saturating_sub(2))
+            .cloned()
+            .expect("the dialog has a button row")
+    }
+
+    /// Every row of a buffer as a string of its cells.
+    fn buffer_rows(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The character column of `needle` in `row`, or `None`.
+    fn char_cols(row: &str, needle: &str) -> Option<usize> {
+        let chars: Vec<char> = row.chars().collect();
+        let target: Vec<char> = needle.chars().collect();
+        chars
+            .windows(target.len())
+            .position(|w| w == target.as_slice())
     }
 
     /// A model with four ranked mirrors and one refused, for the rule that the table keeps four
@@ -3681,6 +4008,7 @@ mod tests {
         prepared_with: Vec<usize>,
         prepares: usize,
         commits: usize,
+        sudo_calls: Cell<usize>,
         plan: Vec<String>,
         warnings: Vec<String>,
         /// What a `commit` refuses with, when the test is about a failed write.
@@ -3718,6 +4046,7 @@ mod tests {
         }
 
         fn sudo_line(&self) -> String {
+            self.sudo_calls.set(self.sudo_calls.get() + 1);
             String::from("sudo apt-scout --tui")
         }
 
@@ -3745,6 +4074,7 @@ mod tests {
             prepared_with: Vec::new(),
             prepares: 0,
             commits: 0,
+            sudo_calls: Cell::new(0),
             plan: vec![String::from(
                 "  sources.list  http://a.example  ->  http://b.example",
             )],
@@ -4248,8 +4578,10 @@ mod tests {
                     frame,
                     " Apply changes? ",
                     &[String::from("a plan")],
-                    confirm_keys(true),
+                    confirm_keys(true, DialogButton::Ok),
                     Tone::Plan,
+                    Buttons::Decision(DialogButton::Ok),
+                    Wrap::Flush,
                     Palette::off(),
                 )
             })
@@ -4262,6 +4594,8 @@ mod tests {
             }
         }
         assert!(text.contains("Apply changes?"), "{text}");
+        assert!(text.contains("[ OK ]"), "{text}");
+        assert!(text.contains("[ Cancel ]"), "{text}");
         assert!(text.contains("Enter write"), "{text}");
         assert!(text.contains("Esc back"), "{text}");
         assert!(
@@ -4274,28 +4608,43 @@ mod tests {
     /// only the keys that act (docs/spec/tui.md, TUI-9 and TUI-10).
     #[test]
     fn the_confirmation_bar_names_enter_and_no_y() {
-        let bar = confirm_keys(true);
-        assert_eq!(bar, "Enter write  \u{b7}  Esc back");
-        assert!(!bar.contains('y'), "{bar}");
+        let ok_root = confirm_keys(true, DialogButton::Ok);
         assert_eq!(
-            confirm_keys(false),
-            "Enter print sudo line  \u{b7}  Esc back"
+            ok_root,
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter write \u{b7} Esc back"
         );
+        assert!(!ok_root.contains('y'), "{ok_root}");
+        let ok_non_root = confirm_keys(false, DialogButton::Ok);
+        assert_eq!(
+            ok_non_root,
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter print sudo line \u{b7} Esc back"
+        );
+        for root in [true, false] {
+            let cancel = confirm_keys(root, DialogButton::Cancel);
+            assert_eq!(
+                cancel,
+                "\u{2190}\u{2192}/Tab focus \u{b7} Enter cancel \u{b7} Esc back"
+            );
+            assert!(!cancel.contains('y'), "{cancel}");
+        }
     }
 
     /// A non-root run's confirmation promises no write, because `Enter` there prints the `sudo` line
     /// and writes nothing (docs/spec/tui.md, TUI-9 and TUI-10).
     #[test]
     fn the_non_root_confirmation_bar_promises_no_write() {
-        let bar = confirm_keys(false);
-        assert!(bar.contains("Enter"), "{bar}");
+        for button in [DialogButton::Ok, DialogButton::Cancel] {
+            let bar = confirm_keys(false, button);
+            assert!(bar.contains("Enter"), "{bar}");
+            assert!(bar.contains("Esc back"), "{bar}");
+            assert!(
+                !bar.contains("write"),
+                "a non-root bar promised a write: {bar}"
+            );
+            assert!(!bar.contains('y'), "{bar}");
+        }
+        let bar = confirm_keys(false, DialogButton::Ok);
         assert!(bar.contains("sudo"), "{bar}");
-        assert!(bar.contains("Esc back"), "{bar}");
-        assert!(
-            !bar.contains("write"),
-            "a non-root bar promised a write: {bar}"
-        );
-        assert!(!bar.contains('y'), "{bar}");
     }
 
     /// Two mirrors whose escaped display URLs collide must stay two rows: checking one prepares its
@@ -4801,12 +5150,91 @@ mod tests {
                     ratatui::style::Color::Reset,
                     "a cell was painted with the palette off at {x},{y}"
                 );
+                assert_eq!(
+                    cell.bg,
+                    ratatui::style::Color::Reset,
+                    "a cell was filled with the palette off at {x},{y}"
+                );
                 let allowed = ratatui::style::Modifier::REVERSED;
                 let extra = cell.modifier.difference(allowed);
                 assert!(
                     extra.is_empty(),
                     "a modifier survived the palette off at {x},{y}: {extra:?}"
                 );
+            }
+        }
+
+        // Every dialog with the palette off: no colour and no modifier but `REVERSED` anywhere,
+        // and the focus mark stays in the glyphs (docs/spec/tui.md, TUI-12 and TUI-16).
+        let plan = vec![String::from("a plan")];
+        let dialogs = [
+            (" Help ", Screen::Help),
+            (
+                " Apply changes? ",
+                Screen::Confirm {
+                    lines: plan.clone(),
+                },
+            ),
+            (
+                " Before you confirm ",
+                Screen::Warnings {
+                    lines: plan.clone(),
+                    warnings: vec![String::from("http only")],
+                },
+            ),
+            (
+                " Quit? ",
+                Screen::Quit {
+                    lines: vec![String::from(
+                        "the selection changed; nothing has been written",
+                    )],
+                },
+            ),
+            (
+                " Result ",
+                Screen::Result {
+                    lines: vec![String::from("nothing was written")],
+                    exit: 1,
+                    landed: false,
+                },
+            ),
+        ];
+        for (title, screen) in &dialogs {
+            for button in [DialogButton::Ok, DialogButton::Cancel] {
+                let mut dialog_state = State::new(&model);
+                dialog_state.dialog_button = button;
+                let buffer = buffer_of(100, 40, screen, &model, &dialog_state, Palette::off());
+                let text = frame_text(100, 40, screen, &model, &dialog_state);
+                let rows = content_rows(&text, title);
+                let token = match screen {
+                    Screen::Help | Screen::Result { .. } => "\u{25b8} [ Close ]",
+                    _ if button == DialogButton::Ok => "\u{25b8} [ OK ]",
+                    _ => "\u{25b8} [ Cancel ]",
+                };
+                assert!(
+                    rows.iter().any(|row| row.contains(token)),
+                    "{title} ({button:?}): the focus mark {token} is not in the glyphs: {text}"
+                );
+                for y in 0..buffer.area.height {
+                    for x in 0..buffer.area.width {
+                        let cell = &buffer[(x, y)];
+                        assert_eq!(
+                            cell.fg,
+                            ratatui::style::Color::Reset,
+                            "{title} ({button:?}): fg painted at {x},{y}"
+                        );
+                        assert_eq!(
+                            cell.bg,
+                            ratatui::style::Color::Reset,
+                            "{title} ({button:?}): bg painted at {x},{y}"
+                        );
+                        let extra = cell.modifier.difference(ratatui::style::Modifier::REVERSED);
+                        assert!(
+                            extra.is_empty(),
+                            "{title} ({button:?}): modifier {extra:?} at {x},{y}"
+                        );
+                    }
+                }
             }
         }
     }
@@ -5643,8 +6071,8 @@ mod tests {
         lines
     }
 
-    /// `?` opens the key map TUI-6 states, with its own footer, and `r`, `Space` and `Enter` do
-    /// nothing there: a dialog acts only on the keys its footer names (docs/spec/tui.md, TUI-6).
+    /// `?` opens the key map TUI-6 states, with its own footer, and it closes on `Enter`, `Esc` or
+    /// `?`; `r`, `Space` and `y` do nothing there (docs/spec/tui.md, TUI-6 and TUI-9).
     #[test]
     fn the_help_dialog_shows_the_key_map_and_changes_nothing() {
         let (entries, facts, rejected) = fixture();
@@ -5669,40 +6097,53 @@ mod tests {
             _ => panic!("? on the table must open the help"),
         }
 
-        let text = frame_text(100, 30, &Screen::Help, &model, &state);
-        for key in [
-            "Up / Down",
-            "Left / Right",
-            "Tab / Shift+Tab",
-            "Space            check the mirror",
-            "Enter            confirm the step or dialog, and write the plan in its dialog",
+        let expected = [
+            "Up / Down        move in the focused section",
+            "Left / Right     switch pocket, or move between dialog buttons",
+            "Tab / Shift+Tab  focus sections, or dialog buttons",
+            "Space            check the mirror under the cursor",
+            "Enter            activate the focused button; open the plan",
             "Esc              close a dialog, or quit (asks after a change)",
             "r                re-probe the same candidates",
             "?                this help",
-            "Insert",
-            "Delete",
-            "Ctrl-C",
-        ] {
-            assert!(text.contains(key), "{key} is missing from the map: {text}");
+            "Insert           add a mirror URL (last milestone)",
+            "Delete           remove the highlighted entry (last milestone)",
+            "Ctrl-C           restore the terminal and leave",
+        ];
+        assert_eq!(help_lines().len(), expected.len());
+        for line in expected {
+            assert!(
+                help_lines().iter().any(|entry| entry == line),
+                "{line:?} is not one of the help entries"
+            );
+        }
+        assert!(
+            help_lines().iter().all(|line| !line.contains("[ Close ]")),
+            "the help body names its own button"
+        );
+        let text = frame_text(100, 30, &Screen::Help, &model, &state);
+        for line in expected {
+            assert!(
+                text.contains(line),
+                "{line} is missing from the map: {text}"
+            );
         }
         assert!(
             !text.contains("y                write"),
             "the help still offers `y` as the write key: {text}"
         );
-        // Its own footer, not the table's: every dialog names the keys that work on it (TUI-9).
-        assert!(text.contains("Esc/? close"), "{text}");
-        let footer = dialog_rows(&text, " Help ")
-            .pop()
-            .expect("the help has a key footer");
-        assert!(footer.contains("Esc/? close"), "{footer}");
-        assert!(
-            !footer.contains("q/Esc quit"),
-            "the help shows the table's footer: {text}"
-        );
+        // The box carries its one button where section 3.3 puts it: the row above the footer.
+        let rows = content_rows(&text, " Help ");
+        let footer = rows.last().expect("the help has a key footer");
+        assert_eq!(footer, "Enter close \u{b7} Esc/? close \u{b7} Ctrl-C quit");
+        let buttons = rows
+            .get(rows.len().saturating_sub(2))
+            .expect("the help has a button row");
+        assert!(buttons.contains("\u{25b8} [ Close ]"), "{buttons}");
 
         let checked_before = state.checked.clone();
         let cursor_before = state.cursor;
-        for key in [KeyCode::Char('r'), KeyCode::Char(' '), KeyCode::Enter] {
+        for key in [KeyCode::Char('r'), KeyCode::Char(' '), KeyCode::Char('y')] {
             match route(
                 &Screen::Help,
                 key,
@@ -5720,7 +6161,7 @@ mod tests {
         assert_eq!(state.cursor, cursor_before, "the help moved the cursor");
         assert_eq!(driver.prepares, 0, "the help built a plan");
 
-        for key in [KeyCode::Esc, KeyCode::Char('?')] {
+        for key in [KeyCode::Enter, KeyCode::Esc, KeyCode::Char('?')] {
             match route(
                 &Screen::Help,
                 key,
@@ -5790,9 +6231,30 @@ mod tests {
             let text = frame_text(width as u16, height as u16, &screen, &model, &state);
             let (top, left, right) = dialog_box(&text, title);
             let box_width = right - left + 1;
+            assert_eq!(
+                box_width,
+                usize::from(super::box_width(width as u16)),
+                "{title}: the box is not the seventy-percent width: {text}"
+            );
             assert!(
-                box_width <= 80 && width - box_width >= 2,
+                width - box_width >= 2,
                 "{title}: the box is {box_width} cells wide in a {width}-cell frame: {text}"
+            );
+            let (narrow_width, mid_width) = (80u16, 100u16);
+            assert_eq!(
+                super::box_width(narrow_width),
+                60,
+                "the sixty-cell floor did not hold at 80"
+            );
+            assert_eq!(
+                super::box_width(mid_width),
+                70,
+                "the box is not seventy percent at 100"
+            );
+            assert_eq!(
+                super::box_width(width as u16),
+                84,
+                "the box is not 84 at 120"
             );
             let before = left;
             let after = width - 1 - right;
@@ -5817,7 +6279,7 @@ mod tests {
                 "{title}: nothing of the frame is right of the box: {text}"
             );
             let rows = dialog_rows(&text, title);
-            let box_height = rows.len() + 3;
+            let box_height = rows.len() + 2;
             let below = height - (top + box_height);
             assert!(
                 top.abs_diff(below) <= 1,
@@ -7528,15 +7990,21 @@ mod tests {
             lines: lines.clone(),
         };
         let text = frame_text(80, 20, &screen, &model, &state);
-        let rows = dialog_rows(&text, " Apply changes? ");
-        let body = rows.concat();
+        let rows = content_rows(&text, " Apply changes? ");
+        let body = rows.join("");
         assert!(
             !body.contains('\u{2026}'),
             "a decision screen cut a plan line: {text}"
         );
         assert!(
-            body.contains(&url),
+            rows.join("").contains(&url),
             "the wrapped plan line does not read whole: {text}"
+        );
+        // The two-cell padding is not part of the content column: the first row of the wrapped plan
+        // starts at the content column with its own two-cell indent.
+        assert!(
+            rows.iter().any(|row| row.starts_with("  sources.list")),
+            "the plan's own header indent is not measured from the content column: {text}"
         );
     }
 
@@ -7633,14 +8101,1539 @@ mod tests {
             }
         }
         // The confirmation's bar is a dialog footer like any other: it has to fit the same eighty
-        // columns.
+        // columns, whichever button is focused.
         for root in [true, false] {
-            let text = confirm_keys(root);
-            let cells = text.chars().count() + 4;
+            for button in [DialogButton::Ok, DialogButton::Cancel] {
+                let text = confirm_keys(root, button);
+                let cells = text.chars().count() + 4;
+                assert!(
+                    cells <= 80,
+                    "(root={root}, button={button:?}) confirmation footer is {cells} cells: {text}"
+                );
+            }
+        }
+    }
+
+    /// A dialog box is seventy percent of the frame rounded down, at least sixty cells and at most
+    /// the frame's width less two; its content column is the box less its two borders and four
+    /// padding cells (docs/spec/tui.md, TUI-16).
+    #[test]
+    fn dialog_box_width_is_seventy_percent_with_a_sixty_cell_floor() {
+        for (width, box_cells, content) in [
+            (30u16, 28u16, 22u16),
+            (61, 59, 53),
+            (62, 60, 54),
+            (80, 60, 54),
+            (85, 60, 54),
+            (86, 60, 54),
+            (100, 70, 64),
+            (120, 84, 78),
+            (160, 112, 106),
+        ] {
+            assert_eq!(box_width(width), box_cells, "box at {width}");
+            assert_eq!(box_content(width), content, "content at {width}");
+        }
+        assert_eq!(box_width(120), 84);
+    }
+
+    /// Every dialog pads two cells on each side, and its content, button row and footer share one
+    /// content column (docs/spec/tui.md, TUI-16).
+    #[test]
+    fn a_dialog_pads_two_cells_and_shares_one_content_column() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let plan = vec![
+            String::from("  sources.list  http://a.ex  ->  https://b.ex"),
+            String::from("    + deb https://b.ex/ubuntu noble main"),
+            String::from("    - deb http://a.ex/ubuntu noble main"),
+        ];
+        let confirm = Screen::Confirm { lines: plan };
+        for (width, height) in [(80u16, 24u16), (120, 40)] {
+            for (title, screen) in [
+                (" Apply changes? ", confirm.clone()),
+                (" Help ", Screen::Help),
+            ] {
+                let mut state = State::new(&model);
+                state.dialog_button = DialogButton::Ok;
+                let text = frame_text(width, height, &screen, &model, &state);
+                let rows = interior_chars(&text, title);
+                for row in &rows {
+                    let last = row.len() - 1;
+                    for column in [0usize, 1, last - 1, last] {
+                        assert_eq!(
+                            row[column], ' ',
+                            "{title} {width}x{height}: padding cell {column} is not blank"
+                        );
+                    }
+                }
+                // The footer's first glyph is at the content column: left + 1 border + 2 padding.
+                let footer = rows.last().expect("the dialog has a footer");
+                assert_eq!(
+                    footer.iter().position(|cell| *cell != ' '),
+                    Some(2),
+                    "{title} {width}x{height}: the footer does not start at the content column"
+                );
+                // The button row starts at the same column: the focused mark at content cell 0,
+                // and the labels at content cells 2 and 12 whichever button is focused.
+                let buttons = &rows[rows.len() - 2];
+                let content: String = buttons[2..].iter().collect();
+                if let Screen::Confirm { .. } = screen {
+                    assert_eq!(char_cols(&content, "[ OK ]"), Some(2), "{content:?}");
+                    assert_eq!(char_cols(&content, "[ Cancel ]"), Some(12), "{content:?}");
+                    assert!(
+                        content.starts_with("\u{25b8} [ OK ]"),
+                        "{title}: the focus mark is not at the content column: {content:?}"
+                    );
+                } else {
+                    assert_eq!(char_cols(&content, "[ Close ]"), Some(2), "{content:?}");
+                }
+                if let Screen::Confirm { .. } = screen {
+                    state.dialog_button = DialogButton::Cancel;
+                    let text = frame_text(width, height, &screen, &model, &state);
+                    let rows = interior_chars(&text, title);
+                    let buttons = &rows[rows.len() - 2];
+                    let content: String = buttons[2..].iter().collect();
+                    assert_eq!(char_cols(&content, "[ OK ]"), Some(2), "{content:?}");
+                    assert_eq!(char_cols(&content, "[ Cancel ]"), Some(12), "{content:?}");
+                    assert!(
+                        content.starts_with("  [ OK ]  \u{25b8} [ Cancel ]"),
+                        "{title}: the unfocused mark slot moved a label: {content:?}"
+                    );
+                    // With Cancel focused the first `[` sits at left + 5: 2 padding + 2 mark slot.
+                    assert_eq!(
+                        buttons.iter().position(|cell| *cell == '['),
+                        Some(4),
+                        "{title}: the unfocused mark slot is not two cells"
+                    );
+                    state.dialog_button = DialogButton::Ok;
+                }
+                // Content indentation is measured from that column, not from the border.
+                if let Screen::Confirm { .. } = screen {
+                    let rows = content_rows(&text, title);
+                    let header = rows
+                        .iter()
+                        .find(|row| row.contains("sources.list"))
+                        .expect("the plan header");
+                    assert_eq!(
+                        header.chars().position(|cell| cell != ' '),
+                        Some(2),
+                        "the plan header indent is not two cells from the content column"
+                    );
+                    let added = rows
+                        .iter()
+                        .find(|row| row.contains("+ deb"))
+                        .expect("the added line");
+                    assert_eq!(
+                        added.chars().position(|cell| cell != ' '),
+                        Some(4),
+                        "the added line indent is not four cells from the content column"
+                    );
+                    let removed = rows
+                        .iter()
+                        .find(|row| row.contains("- deb"))
+                        .expect("the removed line");
+                    assert_eq!(
+                        removed.chars().position(|cell| cell != ' '),
+                        Some(4),
+                        "the removed line indent is not four cells from the content column"
+                    );
+                } else {
+                    // Help rows start their label at the content column and their body at 17.
+                    let first = &rows[0];
+                    assert_eq!(
+                        first.iter().position(|cell| *cell != ' '),
+                        Some(2),
+                        "the help label does not start at the content column"
+                    );
+                    assert_eq!(
+                        rows[0][2 + 17],
+                        'm',
+                        "the help body is not at content cell 17"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A dialog draws its content, then one blank spacer row, then the button row, then the footer
+    /// as the last inner row; a frame too short keeps the footer and drops content first
+    /// (docs/spec/tui.md, TUI-16).
+    #[test]
+    fn a_dialog_draws_content_then_a_blank_row_then_buttons_then_the_footer() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let plan = vec![String::from(
+            "  sources.list  http://a.example  ->  https://b.example",
+        )];
+        let dialogs = [
+            (" Help ", Screen::Help, HELP_KEYS, "[ Close ]"),
+            (
+                " Before you confirm ",
+                Screen::Warnings {
+                    lines: plan.clone(),
+                    warnings: vec![String::from("http only")],
+                },
+                "\u{2190}\u{2192}/Tab focus \u{b7} Enter continue \u{b7} Esc back",
+                "[ OK ]",
+            ),
+            (
+                " Apply changes? ",
+                Screen::Confirm {
+                    lines: plan.clone(),
+                },
+                "\u{2190}\u{2192}/Tab focus \u{b7} Enter print sudo line \u{b7} Esc back",
+                "[ OK ]",
+            ),
+            (
+                " Quit? ",
+                Screen::Quit {
+                    lines: vec![String::from(
+                        "the selection changed; nothing has been written",
+                    )],
+                },
+                "\u{2190}\u{2192}/Tab focus \u{b7} Enter quit \u{b7} Esc back",
+                "[ OK ]",
+            ),
+            (
+                " Result ",
+                Screen::Result {
+                    lines: vec![String::from("nothing was written")],
+                    exit: 1,
+                    landed: false,
+                },
+                RESULT_KEYS,
+                "[ Close ]",
+            ),
+        ];
+        for (width, height) in [(80u16, 24u16), (120, 40)] {
+            for (title, screen, footer, button) in &dialogs {
+                let text = frame_text(width, height, screen, &model, &state);
+                let rows = content_rows(&text, title);
+                assert_eq!(
+                    rows.last().map(String::as_str),
+                    Some(*footer),
+                    "{title} {width}x{height}: the last inner row is not the footer: {text}"
+                );
+                let buttons = &rows[rows.len() - 2];
+                assert!(
+                    buttons.contains(button),
+                    "{title} {width}x{height}: the button row is not above the footer: {buttons:?}"
+                );
+                assert!(
+                    rows[rows.len() - 3].is_empty(),
+                    "{title} {width}x{height}: no blank spacer above the buttons: {rows:?}"
+                );
+            }
+        }
+        // A frame three rows tall holds one inner row: the footer survives, the button row and the
+        // content are dropped (TUI-16's order).
+        let needs = plan_rows(&plan, 80);
+        let confirm = Screen::Confirm { lines: plan };
+        let footer = too_small_footer(needs, 3);
+        let text = frame_text(80, 3, &confirm, &model, &state);
+        assert!(text.contains(&footer), "the footer did not survive: {text}");
+        assert!(!text.contains("[ OK ]"), "a button survived: {text}");
+        assert!(!text.contains("[ Cancel ]"), "a button survived: {text}");
+        assert!(!text.contains("sources.list"), "content survived: {text}");
+        let footer = too_small_footer(needs, 4);
+        let text = frame_text(80, 4, &confirm, &model, &state);
+        assert!(
+            text.contains(&footer),
+            "the footer did not survive 80x4: {text}"
+        );
+        assert!(
+            text.contains("[ OK ]"),
+            "the button row did not survive 80x4: {text}"
+        );
+        assert!(
+            !text.contains("sources.list"),
+            "content survived 80x4: {text}"
+        );
+    }
+
+    /// The focused button carries a `\u{25b8}` in a two-cell mark slot before its label, the labels
+    /// keep their columns in both focus states, and the mark survives a terminal without colour
+    /// (docs/spec/tui.md, TUI-12 and TUI-16).
+    #[test]
+    fn the_focused_button_is_marked_and_the_mark_survives_no_colour() {
+        let draw = |buttons: Buttons, palette: Palette| -> ratatui::buffer::Buffer {
+            let backend = TestBackend::new(100, 20);
+            let mut terminal = Terminal::new(backend).expect("test terminal");
+            terminal
+                .draw(|frame| {
+                    draw_dialog(
+                        frame,
+                        " Apply changes? ",
+                        &[String::from("a plan")],
+                        "a footer",
+                        Tone::Plain,
+                        buttons,
+                        Wrap::Flush,
+                        palette,
+                    );
+                })
+                .expect("draw");
+            terminal.backend().buffer().clone()
+        };
+        let true_colour = Palette::new(Depth::True);
+        let ok = draw(Buttons::Decision(DialogButton::Ok), true_colour);
+        let ok_rows = buffer_rows(&ok);
+        let ok_y = ok_rows
+            .iter()
+            .position(|row| row.contains("[ OK ]"))
+            .expect("the button row");
+        let ok_row = &ok_rows[ok_y];
+        assert!(ok_row.contains("\u{25b8} [ OK ]"), "{ok_row}");
+        assert!(ok_row.contains("  [ Cancel ]"), "{ok_row}");
+
+        let cancel = draw(Buttons::Decision(DialogButton::Cancel), true_colour);
+        let cancel_rows = buffer_rows(&cancel);
+        let cancel_y = cancel_rows
+            .iter()
+            .position(|row| row.contains("[ OK ]"))
+            .expect("the button row");
+        let cancel_row = &cancel_rows[cancel_y];
+        assert!(cancel_row.contains("  [ OK ]"), "{cancel_row}");
+        assert!(cancel_row.contains("\u{25b8} [ Cancel ]"), "{cancel_row}");
+        assert_eq!(char_cols(ok_row, "[ OK ]"), char_cols(cancel_row, "[ OK ]"));
+        assert_eq!(
+            char_cols(ok_row, "[ Cancel ]"),
+            char_cols(cancel_row, "[ Cancel ]")
+        );
+
+        let close = draw(Buttons::Close, true_colour);
+        let close_rows = buffer_rows(&close);
+        let close_y = close_rows
+            .iter()
+            .position(|row| row.contains("[ Close ]"))
+            .expect("the button row");
+        assert!(close_rows[close_y].contains("\u{25b8} [ Close ]"));
+
+        let orange = Token::Orange.colour(Depth::True).expect("orange");
+        let body = Token::Body.colour(Depth::True).expect("body");
+        let mark = char_cols(ok_row, "\u{25b8} [ OK ]").expect("the focused OK mark");
+        assert_eq!(ok[(mark as u16, ok_y as u16)].fg, orange);
+        assert_eq!(ok[((mark + 2) as u16, ok_y as u16)].fg, orange);
+        let unfocused = char_cols(ok_row, "[ Cancel ]").expect("the Cancel label");
+        assert_eq!(ok[(unfocused as u16, ok_y as u16)].fg, body);
+        let mark = char_cols(cancel_row, "\u{25b8} [ Cancel ]").expect("the focused Cancel mark");
+        assert_eq!(cancel[(mark as u16, cancel_y as u16)].fg, orange);
+        assert_eq!(cancel[((mark + 2) as u16, cancel_y as u16)].fg, orange);
+        let unfocused = char_cols(cancel_row, "[ OK ]").expect("the OK label");
+        assert_eq!(cancel[(unfocused as u16, cancel_y as u16)].fg, body);
+
+        for (buttons, mark) in [
+            (Buttons::Decision(DialogButton::Ok), "\u{25b8} [ OK ]"),
+            (
+                Buttons::Decision(DialogButton::Cancel),
+                "\u{25b8} [ Cancel ]",
+            ),
+            (Buttons::Close, "\u{25b8} [ Close ]"),
+        ] {
+            let buffer = draw(buttons, Palette::off());
+            let rows = buffer_rows(&buffer);
             assert!(
-                cells <= 80,
-                "(root={root}) confirmation footer is {cells} cells: {text}"
+                rows.iter().any(|row| row.contains(mark)),
+                "{mark} vanished without colour"
             );
+            for y in 0..buffer.area.height {
+                for x in 0..buffer.area.width {
+                    let cell = &buffer[(x, y)];
+                    assert_eq!(
+                        cell.fg,
+                        ratatui::style::Color::Reset,
+                        "fg painted at {x},{y} with the palette off"
+                    );
+                    assert_eq!(
+                        cell.bg,
+                        ratatui::style::Color::Reset,
+                        "bg painted at {x},{y} with the palette off"
+                    );
+                    let extra = cell.modifier.difference(ratatui::style::Modifier::REVERSED);
+                    assert!(
+                        extra.is_empty(),
+                        "modifier {extra:?} at {x},{y} with the palette off"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every dialog opens with `[ OK ]` focused, movement keys toggle the two-button dialogs and
+    /// nothing on the single-button ones, and closing a dialog resets the focus
+    /// (docs/spec/tui.md, TUI-9).
+    #[test]
+    fn a_dialog_opens_with_ok_focused_and_movement_keys_toggle_only_two_button_dialogs() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(false);
+        let movement = [
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+        ];
+
+        // Help: one button, `[ Close ]`, focused; movement keys are inert.
+        match route(
+            &Screen::Table,
+            KeyCode::Char('?'),
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Help) => {}
+            _ => panic!("? on the table must open the help"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+        let text = frame_text(100, 40, &Screen::Help, &model, &state);
+        assert!(
+            buttons_of(&text, " Help ").contains("\u{25b8} [ Close ]"),
+            "{text}"
+        );
+        for key in movement {
+            match route(
+                &Screen::Help,
+                key,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Help) => {}
+                _ => panic!("{key:?} must leave the help on the help"),
+            }
+            assert_eq!(
+                state.dialog_button,
+                DialogButton::Ok,
+                "{key:?} moved a one-button dialog"
+            );
+        }
+        match route(
+            &Screen::Help,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Enter must close the help"),
+        }
+
+        // Confirm: two buttons, `[ OK ]` focused, footer and mark follow the focus and return.
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Enter on the table must open the confirmation"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+        let confirm = confirm_screen();
+        let text = frame_text(100, 40, &confirm, &model, &state);
+        assert_eq!(
+            footer_of(&text, " Apply changes? "),
+            confirm_keys(false, DialogButton::Ok)
+        );
+        assert!(buttons_of(&text, " Apply changes? ").contains("\u{25b8} [ OK ]"));
+        for (index, key) in movement.iter().enumerate() {
+            match route(
+                &confirm,
+                *key,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Confirm { .. }) => {}
+                _ => panic!("{key:?} must stay on the confirmation"),
+            }
+            let expected = if index % 2 == 0 {
+                DialogButton::Cancel
+            } else {
+                DialogButton::Ok
+            };
+            assert_eq!(
+                state.dialog_button, expected,
+                "{key:?} did not toggle the focus"
+            );
+            let text = frame_text(100, 40, &confirm, &model, &state);
+            assert_eq!(
+                footer_of(&text, " Apply changes? "),
+                confirm_keys(false, expected)
+            );
+            let mark = match expected {
+                DialogButton::Ok => "\u{25b8} [ OK ]",
+                DialogButton::Cancel => "\u{25b8} [ Cancel ]",
+            };
+            assert!(
+                buttons_of(&text, " Apply changes? ").contains(mark),
+                "{text}"
+            );
+        }
+
+        // Warnings: two buttons, `[ OK ]` focused, movement keys toggle it too.
+        driver.warnings = vec![String::from("mirror.example is served over http")];
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Warnings { .. }) => {}
+            _ => panic!("Enter with a warning must open the warnings dialog"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+        let text = frame_text(
+            100,
+            40,
+            &Screen::Warnings {
+                lines: driver.plan.clone(),
+                warnings: driver.warnings.clone(),
+            },
+            &model,
+            &state,
+        );
+        assert_eq!(
+            footer_of(&text, " Before you confirm "),
+            warnings_keys(DialogButton::Ok)
+        );
+        assert!(buttons_of(&text, " Before you confirm ").contains("\u{25b8} [ OK ]"));
+        match route(
+            &Screen::Warnings {
+                lines: driver.plan.clone(),
+                warnings: driver.warnings.clone(),
+            },
+            KeyCode::Right,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Warnings { .. }) => {}
+            _ => panic!("Right must stay on the warnings dialog"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Cancel);
+        let text = frame_text(
+            100,
+            40,
+            &Screen::Warnings {
+                lines: driver.plan.clone(),
+                warnings: driver.warnings.clone(),
+            },
+            &model,
+            &state,
+        );
+        assert_eq!(
+            footer_of(&text, " Before you confirm "),
+            warnings_keys(DialogButton::Cancel)
+        );
+        assert!(buttons_of(&text, " Before you confirm ").contains("\u{25b8} [ Cancel ]"));
+
+        // Quit: two buttons, `[ OK ]` focused, movement keys toggle it.
+        state.toggle(&model);
+        assert!(state.selection_changed(&model));
+        match route(
+            &Screen::Table,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Quit { lines }) => {
+                assert_eq!(lines, quit_lines(&model, &state));
+            }
+            _ => panic!("Esc on a changed selection must ask before quitting"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+        let quit = Screen::Quit {
+            lines: quit_lines(&model, &state),
+        };
+        let text = frame_text(100, 40, &quit, &model, &state);
+        assert_eq!(footer_of(&text, " Quit? "), quit_keys(DialogButton::Ok));
+        assert!(buttons_of(&text, " Quit? ").contains("\u{25b8} [ OK ]"));
+        match route(
+            &quit,
+            KeyCode::Tab,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Quit { .. }) => {}
+            _ => panic!("Tab must stay on the quit question"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Cancel);
+        let text = frame_text(100, 40, &quit, &model, &state);
+        assert_eq!(footer_of(&text, " Quit? "), quit_keys(DialogButton::Cancel));
+        assert!(buttons_of(&text, " Quit? ").contains("\u{25b8} [ Cancel ]"));
+        // Closing the Cancel-focused dialog resets the focus for the next opening.
+        match route(
+            &quit,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Esc must return to the table"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+
+        // Result: one button, `[ Close ]`; movement keys are inert.
+        let confirm = Screen::Confirm {
+            lines: driver.plan.clone(),
+        };
+        let result = match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(screen @ Screen::Result { .. }) => screen,
+            _ => panic!("Enter on the confirmation must land on the result screen"),
+        };
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+        let text = frame_text(100, 40, &result, &model, &state);
+        assert_eq!(footer_of(&text, " Result "), RESULT_KEYS);
+        assert!(buttons_of(&text, " Result ").contains("\u{25b8} [ Close ]"));
+        for key in movement {
+            match route(&result, key, false, &model, &mut state, &mut driver, SCREEN) {
+                Route::Stay(Screen::Result { .. }) => {}
+                _ => panic!("{key:?} must stay on the result screen"),
+            }
+            assert_eq!(state.dialog_button, DialogButton::Ok);
+        }
+
+        // A Cancel-focused dialog closed and reopened opens with `[ OK ]` focused again.
+        let confirm = confirm_screen();
+        match route(
+            &confirm,
+            KeyCode::Right,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Right must toggle the focus"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Cancel);
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Enter on Cancel must close the dialog"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+        driver.warnings.clear();
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("reopening must show the confirmation"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+
+        // `open_plan` resets the focus itself, not only the close edge: a Cancel left in the state
+        // cannot carry into the next confirmation the table opens.
+        state.dialog_button = DialogButton::Cancel;
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Enter on the table must open the confirmation"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+    }
+
+    /// `Enter` with `[ Cancel ]` focused closes the dialog without calling the writer or asking for
+    /// the sudo line; moving to `[ OK ]` and pressing `Enter` does the run's own action
+    /// (docs/spec/tui.md, TUI-9 and TUI-10).
+    #[test]
+    fn enter_on_cancel_closes_without_writing_or_printing_the_sudo_line() {
+        let (entries, facts, rejected) = fixture();
+        for root in [true, false] {
+            let model = Model {
+                entries: &entries,
+                facts: &facts,
+                rejected: &rejected,
+                root,
+            };
+            let mut state = State::new(&model);
+            let mut driver = fake(root);
+            let confirm = confirm_screen();
+
+            state.dialog_button = DialogButton::Cancel;
+            match route(
+                &confirm,
+                KeyCode::Enter,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Table) => {}
+                _ => panic!("Enter on Cancel must close the confirmation to the table"),
+            }
+            assert_eq!(driver.commits, 0, "Enter on Cancel called the writer");
+            assert_eq!(
+                driver.sudo_calls.get(),
+                0,
+                "Enter on Cancel asked for the sudo line"
+            );
+            assert_eq!(state.dialog_button, DialogButton::Ok);
+
+            state.dialog_button = DialogButton::Cancel;
+            let warnings = Screen::Warnings {
+                lines: vec![String::from("a plan")],
+                warnings: vec![String::from("http only")],
+            };
+            match route(
+                &warnings,
+                KeyCode::Enter,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Table) => {}
+                _ => panic!("Enter on Warnings Cancel must close to the table"),
+            }
+            assert_eq!(driver.prepares, 0, "Warnings Cancel built a plan");
+            assert_eq!(driver.commits, 0, "Warnings Cancel wrote a plan");
+            assert_eq!(driver.sudo_calls.get(), 0);
+            assert_eq!(state.dialog_button, DialogButton::Ok);
+
+            state.toggle(&model);
+            let checked_before = state.checked.clone();
+            let quit = Screen::Quit {
+                lines: quit_lines(&model, &state),
+            };
+            state.dialog_button = DialogButton::Cancel;
+            match route(
+                &quit,
+                KeyCode::Enter,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Table) => {}
+                _ => panic!("Enter on Quit Cancel must return to the table"),
+            }
+            assert_eq!(state.checked, checked_before, "Quit Cancel changed a check");
+            assert_eq!(state.dialog_button, DialogButton::Ok);
+
+            // Cancel-focused, moved to OK with one key, then Enter: the run's own action.
+            state.dialog_button = DialogButton::Cancel;
+            match route(
+                &confirm,
+                KeyCode::Right,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Confirm { .. }) => {}
+                _ => panic!("Right must toggle the focus and stay on the dialog"),
+            }
+            assert_eq!(state.dialog_button, DialogButton::Ok);
+            match route(
+                &confirm,
+                KeyCode::Enter,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                SCREEN,
+            ) {
+                Route::Stay(Screen::Result { exit, .. }) => {
+                    assert_eq!(exit, if root { 0 } else { 3 });
+                }
+                _ => panic!("Enter on OK must reach the result screen"),
+            }
+            if root {
+                assert_eq!(driver.commits, 1, "root Enter on OK must write once");
+                assert_eq!(driver.sudo_calls.get(), 0);
+            } else {
+                assert_eq!(
+                    driver.commits, 0,
+                    "a non-root run must never call the writer"
+                );
+                assert_eq!(
+                    driver.sudo_calls.get(),
+                    1,
+                    "non-root Enter on OK prints the sudo line"
+                );
+            }
+
+            // A Cancel-focused confirmation draws the cancel footer and no `sudo` line, root or not.
+            state.dialog_button = DialogButton::Cancel;
+            let text = frame_text(100, 40, &confirm, &model, &state);
+            let rows = content_rows(&text, " Apply changes? ");
+            assert_eq!(
+                rows.last().map(String::as_str),
+                Some(confirm_keys(root, DialogButton::Cancel))
+            );
+            assert!(
+                !rows.concat().contains("sudo"),
+                "a Cancel-focused confirmation drew a sudo line: {rows:?}"
+            );
+            assert!(!rows.concat().contains("write"), "{rows:?}");
+        }
+    }
+
+    /// Every footer names the focused button's action, and the too-small footer wins whichever
+    /// button is focused (docs/spec/tui.md, TUI-9 and TUI-14).
+    #[test]
+    fn every_dialog_footer_names_the_focused_button_action() {
+        assert_eq!(
+            confirm_keys(true, DialogButton::Ok),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter write \u{b7} Esc back"
+        );
+        assert_eq!(
+            confirm_keys(false, DialogButton::Ok),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter print sudo line \u{b7} Esc back"
+        );
+        assert_eq!(
+            confirm_keys(true, DialogButton::Cancel),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter cancel \u{b7} Esc back"
+        );
+        assert_eq!(
+            warnings_keys(DialogButton::Ok),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter continue \u{b7} Esc back"
+        );
+        assert_eq!(
+            warnings_keys(DialogButton::Cancel),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter cancel \u{b7} Esc back"
+        );
+        assert_eq!(
+            quit_keys(DialogButton::Ok),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter quit \u{b7} Esc back"
+        );
+        assert_eq!(
+            quit_keys(DialogButton::Cancel),
+            "\u{2190}\u{2192}/Tab focus \u{b7} Enter cancel \u{b7} Esc back"
+        );
+        assert_eq!(
+            HELP_KEYS,
+            "Enter close \u{b7} Esc/? close \u{b7} Ctrl-C quit"
+        );
+        assert_eq!(
+            RESULT_KEYS,
+            "Enter close \u{b7} Esc/q quit \u{b7} Ctrl-C quit"
+        );
+        for footer in [
+            confirm_keys(true, DialogButton::Ok),
+            confirm_keys(false, DialogButton::Ok),
+            confirm_keys(true, DialogButton::Cancel),
+            warnings_keys(DialogButton::Ok),
+            warnings_keys(DialogButton::Cancel),
+            quit_keys(DialogButton::Ok),
+            quit_keys(DialogButton::Cancel),
+            HELP_KEYS,
+            RESULT_KEYS,
+        ] {
+            assert!(!footer.contains('\n'), "the footer is one line: {footer}");
+            assert!(!footer.contains('y'), "the footer names `y`: {footer}");
+        }
+        assert!(!confirm_keys(false, DialogButton::Ok).contains("write"));
+        assert!(!confirm_keys(false, DialogButton::Cancel).contains("write"));
+
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let lines = tall_plan();
+        let needs = plan_rows(&lines, 80);
+        let expected = too_small_footer(needs, 10);
+        assert_eq!(
+            expected,
+            format!("too small: needs {needs} rows, has 10 \u{b7} Esc back")
+        );
+        for button in [DialogButton::Ok, DialogButton::Cancel] {
+            let mut state = State::new(&model);
+            state.dialog_button = button;
+            let confirm = Screen::Confirm {
+                lines: lines.clone(),
+            };
+            let text = frame_text(80, 10, &confirm, &model, &state);
+            let footer = footer_of(&text, " Apply changes? ");
+            assert_eq!(footer, expected, "confirm {button:?}: {text}");
+            assert!(!footer.contains("\u{2190}\u{2192}/Tab focus"), "{footer}");
+            assert!(!footer.contains("Enter write"), "{footer}");
+            assert!(!footer.contains("Enter cancel"), "{footer}");
+            let warnings = Screen::Warnings {
+                lines: lines.clone(),
+                warnings: vec![String::from("http only")],
+            };
+            let text = frame_text(80, 10, &warnings, &model, &state);
+            let footer = footer_of(&text, " Before you confirm ");
+            assert_eq!(footer, expected, "warnings {button:?}: {text}");
+            assert!(!footer.contains("Enter continue"), "{footer}");
+            assert!(!footer.contains("Enter cancel"), "{footer}");
+        }
+    }
+
+    /// A wrapped key-map row keeps its 17-cell label column and hangs its continuation under the
+    /// body; a box too narrow for that column falls back to flush wrapping, and plan and warning
+    /// rows always wrap flush (docs/spec/tui.md, TUI-16).
+    #[test]
+    fn a_wrapped_keymap_row_keeps_its_label_column() {
+        let hanging = " ".repeat(17);
+        let line = "Left / Right     switch pocket, or move between dialog buttons";
+        let rows = wrapped_keymap(line, 54);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0], &line[..47], "{rows:?}");
+        assert_eq!(rows[1], format!("{hanging}dialog buttons"), "{rows:?}");
+        assert_eq!(
+            rows.join(" ").split_whitespace().collect::<Vec<_>>(),
+            line.split_whitespace().collect::<Vec<_>>()
+        );
+
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let text = frame_text(80, 24, &Screen::Help, &model, &state);
+        let drawn = content_rows(&text, " Help ");
+        assert_eq!(drawn[1], &line[..47], "{text}");
+        assert_eq!(drawn[2], format!("{hanging}dialog buttons"), "{text}");
+        let body = drawn.concat();
+        assert!(!body.contains('\u{2026}'), "the key map cut a row: {text}");
+
+        let text = frame_text(120, 40, &Screen::Help, &model, &state);
+        assert!(
+            text.contains(line),
+            "a 78-cell box wrapped a row that fits: {text}"
+        );
+
+        // A 24-column frame leaves 16 cells of content: too narrow for the 17-cell label column, so
+        // the row wraps flush with no hanging indent and loses nothing.
+        assert_eq!(box_content(24), 16);
+        let flush = wrapped_keymap(line, 16);
+        assert_eq!(flush, wrapped(line, 16));
+        assert!(
+            flush[1..].iter().all(|row| !row.starts_with(&hanging)),
+            "a narrow box hung its continuation: {flush:?}"
+        );
+        assert!(!flush.iter().any(|row| row.contains('\u{2026}')));
+        assert_eq!(
+            flush.join(" ").split_whitespace().collect::<Vec<_>>(),
+            line.split_whitespace().collect::<Vec<_>>()
+        );
+
+        // A 26-column frame leaves 18 cells: the label column plus one body cell, so the
+        // continuation still hangs at content cell 17.
+        assert_eq!(box_content(26), 18);
+        let narrow = wrapped_keymap(line, 18);
+        assert!(narrow.len() > 2, "{narrow:?}");
+        assert!(narrow[1].starts_with(&hanging), "{narrow:?}");
+        let carried: String = narrow[1..]
+            .iter()
+            .map(|row| row.strip_prefix(&hanging).expect("hanging indent"))
+            .collect();
+        assert_eq!(
+            carried.split_whitespace().collect::<String>(),
+            "switchpocket,ormovebetweendialogbuttons"
+        );
+        assert!(!carried.contains('\u{2026}'), "{narrow:?}");
+
+        // A long warning wraps flush: continuation starts at content column 0, no ellipsis.
+        let warning = "the mirror is near the lag limit ".repeat(4);
+        let rows = wrapped(warning.trim_end(), 54);
+        assert!(rows.len() >= 3, "{rows:?}");
+        assert!(
+            rows[1..].iter().all(|row| !row.starts_with(' ')),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|row| row.contains('\u{2026}')));
+        assert_eq!(
+            rows.join(" ").split_whitespace().collect::<Vec<_>>(),
+            warning.split_whitespace().collect::<Vec<_>>()
+        );
+
+        // A long plan line wraps flush and keeps its prefix's colour on every wrapped row.
+        let added = format!(
+            "+ deb https://b.example/ubuntu noble main {}",
+            "a".repeat(70)
+        );
+        let removed = format!(
+            "- deb http://a.example/ubuntu noble main {}",
+            "a".repeat(70)
+        );
+        let lines = vec![added.clone(), removed.clone()];
+        let confirm = Screen::Confirm { lines };
+        let buffer = buffer_of(80, 20, &confirm, &model, &state, Palette::new(Depth::True));
+        let text = frame_text(80, 20, &confirm, &model, &state);
+        let (top, left, _) = dialog_box(&text, " Apply changes? ");
+        let content = usize::from(box_content(80));
+        let added_rows = wrapped(&visible(&added), content).len();
+        let removed_rows = wrapped(&visible(&removed), content).len();
+        assert!(added_rows > 1, "{added_rows}");
+        let body = Token::Body.colour(Depth::True).expect("body");
+        let error = Token::Error.colour(Depth::True).expect("error");
+        for offset in 0..added_rows {
+            let cell = &buffer[((left + 3) as u16, (top + 1 + offset) as u16)];
+            assert_eq!(
+                cell.fg, body,
+                "an added row lost its Body colour at row {offset}"
+            );
+            assert_ne!(
+                cell.symbol(),
+                " ",
+                "a continuation row did not start at content column 0"
+            );
+        }
+        for offset in 0..removed_rows {
+            let cell = &buffer[((left + 3) as u16, (top + 1 + added_rows + offset) as u16)];
+            assert_eq!(
+                cell.fg, error,
+                "a removed row lost its Error colour at row {offset}"
+            );
+            assert_ne!(
+                cell.symbol(),
+                " ",
+                "a continuation row did not start at content column 0"
+            );
+        }
+    }
+
+    /// The too-small confirmation keeps its button row, and `[ Cancel ]` and `Esc` still close it
+    /// while `[ OK ]` is inert; the too-small footer wins in either focus state
+    /// (docs/spec/tui.md, TUI-9 and TUI-14).
+    #[test]
+    fn the_too_small_confirmation_keeps_its_buttons_and_cancel_still_closes() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(false);
+        let lines = tall_plan();
+        let needs = plan_rows(&lines, 80);
+        let expected = too_small_footer(needs, 10);
+        assert!(needs > 10);
+        assert!(!plan_fits(&lines, Rect::new(0, 0, 80, 24)));
+
+        let screen = Screen::Confirm {
+            lines: lines.clone(),
+        };
+        let text = frame_text(80, 10, &screen, &model, &state);
+        let rows = content_rows(&text, " Apply changes? ");
+        let buttons = &rows[rows.len() - 2];
+        assert!(
+            buttons.contains("[ OK ]") && buttons.contains("[ Cancel ]"),
+            "{text}"
+        );
+        assert_eq!(rows.last().map(String::as_str), Some(expected.as_str()));
+        assert!(!text.contains("Enter write"), "{text}");
+        assert!(!text.contains("Enter cancel"), "{text}");
+
+        // OK focused, too small: Enter is inert and nothing is written.
+        let small = Rect::new(0, 0, 80, 10);
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            small,
+        ) {
+            Route::Stay(Screen::Confirm { lines: kept }) => assert_eq!(kept, lines),
+            _ => panic!("Enter on OK must be inert while the plan does not fit"),
+        }
+        assert_eq!(driver.commits, 0);
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+
+        // Move to Cancel: the redrawn footer is still the too-small one, and Enter closes.
+        match route(
+            &screen,
+            KeyCode::Right,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            small,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Right must toggle the focus"),
+        }
+        assert_eq!(state.dialog_button, DialogButton::Cancel);
+        let text = frame_text(80, 10, &screen, &model, &state);
+        let rows = content_rows(&text, " Apply changes? ");
+        assert_eq!(rows.last().map(String::as_str), Some(expected.as_str()));
+        assert!(
+            !rows.concat().contains("\u{2190}\u{2192}/Tab focus"),
+            "an undersized Cancel-focused dialog drew its normal bar: {text}"
+        );
+        match route(
+            &screen,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            small,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Enter on Cancel must close even when the dialog does not fit"),
+        }
+        assert_eq!(driver.commits, 0);
+        assert_eq!(driver.sudo_calls.get(), 0);
+        assert_eq!(state.dialog_button, DialogButton::Ok);
+
+        // Esc also closes the undersized confirmation.
+        match route(
+            &screen,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            small,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Esc must close the confirmation"),
+        }
+
+        // The undersized warnings dialog draws the same too-small footer in both focus states.
+        let warnings = Screen::Warnings {
+            lines: lines.clone(),
+            warnings: vec![String::from("http only")],
+        };
+        for button in [DialogButton::Ok, DialogButton::Cancel] {
+            state.dialog_button = button;
+            let text = frame_text(80, 10, &warnings, &model, &state);
+            let footer = footer_of(&text, " Before you confirm ");
+            assert_eq!(footer, expected, "warnings {button:?}: {text}");
+        }
+        state.dialog_button = DialogButton::Ok;
+
+        // On a terminal that can hold the plan, Enter on OK writes once.
+        let mut root_state = State::new(&model);
+        let mut root_driver = fake(true);
+        let printable = Screen::Confirm {
+            lines: vec![String::from(
+                "  sources.list  http://a.example  ->  https://b.example",
+            )],
+        };
+        match route(
+            &printable,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut root_state,
+            &mut root_driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Result { exit, .. }) => assert_eq!(exit, 0),
+            _ => panic!("Enter on OK must write once the plan fits"),
+        }
+        assert_eq!(root_driver.commits, 1);
+    }
+
+    /// The arming rules key on `Enter` alone and never on the focused button: an unarmed `Enter` is
+    /// discarded whichever button is focused, a focus key changes no arming state, and the redraw a
+    /// focus key causes arms only through the draw-and-drain rule
+    /// (docs/spec/tui.md, TUI-9 and TUI-10).
+    #[test]
+    fn arming_still_keys_on_enter_alone_when_the_focus_moves() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let confirm = confirm_screen();
+        for button in [DialogButton::Ok, DialogButton::Cancel] {
+            let mut state = State::new(&model);
+            let mut driver = fake(true);
+            state.dialog_button = button;
+
+            // An unarmed `Enter` is discarded whichever button is focused.
+            assert!(
+                unarmed_enter(&confirm, KeyCode::Enter, false),
+                "an unarmed Enter was not discarded with {button:?} focused"
+            );
+            assert!(!unarmed_enter(&confirm, KeyCode::Right, false));
+
+            // Moving the focus toggles, leaves the arming flag to its caller, and calls no driver.
+            let mut area = SCREEN;
+            let armed = false;
+            match route(
+                &confirm,
+                KeyCode::Right,
+                false,
+                &model,
+                &mut state,
+                &mut driver,
+                area,
+            ) {
+                Route::Stay(Screen::Confirm { .. }) => {}
+                _ => panic!("Right must stay on the confirmation"),
+            }
+            assert_eq!(driver.commits, 0, "a focus key called the writer");
+            assert_eq!(
+                driver.sudo_calls.get(),
+                0,
+                "a focus key asked for the sudo line"
+            );
+            assert!(!armed, "a focus key armed the dialog by itself");
+
+            // An empty drain arms the dialog, whichever button is focused.
+            let mut armed_state = false;
+            assert!(!post_draw_confirm(
+                &confirm,
+                &mut area,
+                &mut armed_state,
+                || Ok(false),
+                || Err(std::io::Error::other("empty")),
+                |_| Ok(()),
+            ));
+            assert!(
+                armed_state,
+                "an empty drain did not arm the dialog with {button:?} focused"
+            );
+
+            // A queued Enter is read and discarded by the drain, and the drained-to-empty queue
+            // arms the redraw; it never reaches route (TUI-10).
+            let queued = RefCell::new(VecDeque::from([press(KeyCode::Enter)]));
+            let mut armed_state = false;
+            assert!(!post_draw_confirm(
+                &confirm,
+                &mut area,
+                &mut armed_state,
+                || Ok(!queued.borrow().is_empty()),
+                || next_event(&queued),
+                |_| Ok(()),
+            ));
+            assert!(
+                queued.borrow().is_empty(),
+                "the drain left the Enter queued"
+            );
+            assert!(
+                armed_state,
+                "the drained-to-empty queue did not arm the dialog with {button:?} focused"
+            );
+
+            // A bounded drain fails closed: the dialog stays unarmed.
+            let mut armed_state = false;
+            assert!(!post_draw_confirm(
+                &confirm,
+                &mut area,
+                &mut armed_state,
+                || Ok(true),
+                || Ok(press(KeyCode::Char('a'))),
+                |_| Ok(()),
+            ));
+            assert!(
+                !armed_state,
+                "a bounded drain armed the dialog with {button:?} focused"
+            );
+
+            // A resize among the drained events is honoured and answers `true`, unarmed, so the loop
+            // redraws before anything can arm.
+            let mut armed_state = false;
+            let mut resized = 0usize;
+            let queued = RefCell::new(VecDeque::from([Event::Resize(80, 12)]));
+            assert!(post_draw_confirm(
+                &confirm,
+                &mut area,
+                &mut armed_state,
+                || Ok(!queued.borrow().is_empty()),
+                || next_event(&queued),
+                |_| {
+                    resized += 1;
+                    Ok(())
+                },
+            ));
+            assert_eq!(resized, 1, "the resize was not honoured");
+            assert_eq!(area, Rect::new(0, 0, 80, 12));
+            assert!(!armed_state, "a resize armed the dialog before the redraw");
+        }
+
+        // After arming, Enter with Cancel focused closes with no write; with OK focused it writes.
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        state.dialog_button = DialogButton::Cancel;
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Enter on an armed Cancel must close the dialog"),
+        }
+        assert_eq!(driver.commits, 0);
+        assert_eq!(driver.sudo_calls.get(), 0);
+        state.dialog_button = DialogButton::Ok;
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Result { .. }) => {}
+            _ => panic!("Enter on an armed OK must write"),
+        }
+        assert_eq!(driver.commits, 1);
+
+        // Through the loop's own helper: Right then Enter closes with no write, two Rights and
+        // Enter write once.
+        let mut driver = fake(true);
+        let queued = RefCell::new(VecDeque::new());
+        let mut keys = VecDeque::from([press(KeyCode::Right), press(KeyCode::Enter)]);
+        let (_drawn, _resized, _armed_at, commits, screen) = confirm_flow(
+            true,
+            confirm.clone(),
+            SCREEN,
+            true,
+            &queued,
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(commits, 0, "Cancel Enter wrote through the loop");
+        assert_eq!(screen_name(&screen), "the table");
+
+        let mut driver = fake(true);
+        let queued = RefCell::new(VecDeque::new());
+        let mut keys = VecDeque::from([
+            press(KeyCode::Right),
+            press(KeyCode::Right),
+            press(KeyCode::Enter),
+        ]);
+        let (_drawn, _resized, _armed_at, commits, screen) = confirm_flow(
+            true,
+            confirm.clone(),
+            SCREEN,
+            true,
+            &queued,
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(commits, 1, "OK Enter did not write once through the loop");
+        assert_eq!(screen_name(&screen), "the result");
+    }
+
+    /// The fixture confirmation the table opens fits an 80x24 frame with its button row, draws no
+    /// ellipsis and shows its whole footer (docs/spec/tui.md, TUI-14 and TUI-16).
+    #[test]
+    fn the_fixture_plan_fits_the_80x24_frame_with_its_button_row() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let state = State::new(&model);
+        let lines = fake(false).plan;
+        assert!(
+            plan_fits(&lines, Rect::new(0, 0, 80, 24)),
+            "the fixture plan does not fit 80x24: {}",
+            plan_rows(&lines, 80)
+        );
+        let screen = Screen::Confirm { lines };
+        let text = frame_text(80, 24, &screen, &model, &state);
+        assert!(!text.contains('\u{2026}'), "{text}");
+        let rows = content_rows(&text, " Apply changes? ");
+        assert_eq!(
+            rows.last().map(String::as_str),
+            Some(confirm_keys(false, DialogButton::Ok))
+        );
+        let buttons = &rows[rows.len() - 2];
+        assert!(
+            buttons.contains("\u{25b8} [ OK ]") && buttons.contains("  [ Cancel ]"),
+            "{buttons:?}"
+        );
+    }
+
+    /// `plan_rows` counts the same rows the box draws: five chrome rows plus the wrapped content at
+    /// the padded content column, measured through `visible` exactly as the drawing wraps it
+    /// (docs/spec/tui.md, TUI-14 and TUI-16).
+    #[test]
+    fn plan_rows_counts_the_same_rows_the_box_draws() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: false,
+        };
+        let fixture_plan = fake(false).plan;
+        let warnings = vec![String::from(
+            "mirror.example is served over http only, which this run will not accept, and the warning is long enough to wrap at every width the box draws",
+        )];
+        let backup = vec![String::from(
+            "  backup: /var/backups/apt-scout/2026-11-12T082900Z/a-long-backup-directory-name-that-wraps",
+        )];
+        let cases: Vec<Vec<String>> = vec![fixture_plan, tall_plan(), warnings, backup];
+        for width in [30u16, 80, 120, 160] {
+            for lines in &cases {
+                let needs = plan_rows(lines, width);
+                let screen = Screen::Confirm {
+                    lines: lines.clone(),
+                };
+                // Measured uncapped: rendering at `needs` tall would clip an undercounted box to
+                // the frame and hide the mismatch this loop is about.
+                let tall = frame_text(width, 200, &screen, &model, &State::new(&model));
+                let rows = dialog_rows(&tall, " Apply changes? ");
+                assert_eq!(
+                    rows.len() + 2,
+                    usize::from(needs),
+                    "the box at {width} is not plan_rows tall: {tall}"
+                );
+                let text = frame_text(width, needs, &screen, &model, &State::new(&model));
+                let body = content_rows(&text, " Apply changes? ");
+                assert_eq!(
+                    body.len() - 3,
+                    usize::from(needs) - 5,
+                    "the content count at {width} is not needs - 5"
+                );
+                let content = usize::from(box_content(width));
+                let expected_footer: String = confirm_keys(false, DialogButton::Ok)
+                    .chars()
+                    .take(content)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string();
+                assert_eq!(
+                    body.last().map(String::as_str),
+                    Some(expected_footer.as_str()),
+                    "the last row at {width} is not the footer: {text}"
+                );
+
+                let mut state = State::new(&model);
+                let short = Rect::new(0, 0, width, needs - 1);
+                assert!(!plan_fits(lines, short), "needs - 1 fitted at {width}");
+                assert!(
+                    !plan_opens(lines, short, &mut state),
+                    "needs - 1 opened at {width}"
+                );
+                assert_eq!(state.too_small.map(|notice| notice.needs), Some(needs));
+            }
+        }
+
+        // Parity: an escape spelling of a control byte and the raw byte measure and draw the same
+        // one-cell `\u{241b}`, so `plan_rows` counts what the box draws.
+        let escaped = format!("  {}", "\\x1b".repeat(30));
+        let raw = format!("  {}", "\u{1b}".repeat(30));
+        for width in [30u16, 80, 120, 160] {
+            let measured_escape = plan_rows(std::slice::from_ref(&escaped), width);
+            let measured_raw = plan_rows(std::slice::from_ref(&raw), width);
+            assert_eq!(
+                measured_escape, measured_raw,
+                "escape spelling and raw control byte measured differently at {width}"
+            );
+            let screen = Screen::Confirm {
+                lines: vec![escaped.clone()],
+            };
+            let tall = frame_text(width, 200, &screen, &model, &State::new(&model));
+            let measured = dialog_rows(&tall, " Apply changes? ");
+            assert_eq!(
+                measured.len() + 2,
+                usize::from(measured_escape),
+                "the escape box at {width} is not plan_rows tall: {tall}"
+            );
+            let text = frame_text(width, measured_escape, &screen, &model, &State::new(&model));
+            let rows = content_rows(&text, " Apply changes? ");
+            assert_eq!(
+                rows.len() - 3,
+                usize::from(measured_escape) - 5,
+                "the escape line drew a different row count at {width}"
+            );
+            assert_eq!(
+                rows.concat().matches('\u{241b}').count(),
+                30,
+                "the escape line did not draw 30 one-cell marks: {text}"
+            );
+            assert!(!rows.concat().contains("\\x1b"), "{text}");
         }
     }
 }

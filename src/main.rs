@@ -11287,9 +11287,13 @@ mod tests {
         // still drawing the non-root one (TUI-14).
         let root_rows = tui::plan_rows(&root_lines, 80);
         let nonroot_rows = tui::plan_rows(&nonroot_lines, 80);
+        // Derived from the refresh line itself: at the wider box's content column the line takes
+        // more than one row, and those rows are what the fit measure must add.
+        let refresh_rows = tui::plan_rows(&[String::from(REFRESH_DIALOG_LINE)], 80) - 5;
+        assert!(refresh_rows >= 1, "the refresh line measures no row");
         assert_eq!(
             root_rows,
-            nonroot_rows + 1,
+            nonroot_rows + refresh_rows,
             "the refresh line escaped the fit measure"
         );
         assert!(tui::plan_fits(&root_lines, Rect::new(0, 0, 80, root_rows)));
@@ -12184,6 +12188,72 @@ mod tests {
                 );
             }
             _ => panic!("a source removed after the inventory must refuse the plan"),
+        }
+    }
+
+    /// The demo root confirmation — the fixture plan the demo writes plus the refresh line — fits
+    /// an 80x24 frame with its button row, so the demo's Confirm never refuses to open there
+    /// (docs/spec/tui.md, TUI-14 and TUI-16).
+    #[test]
+    fn the_demo_confirm_fits_the_80x24_frame_with_its_button_row() {
+        use ratatui::layout::Rect;
+        let apt = TempApt::new("demo-confirm-fit");
+        apt.write(
+            "sources.list",
+            "deb http://archive.ubuntu.com/ubuntu noble main\n",
+        );
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(&apt.0, &hosts, false);
+        let selected = probed(MIRROR, verify::SignatureStatus::verified_for_test());
+        let mut driver = TuiDriver {
+            root: true,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: vec![selected],
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
+            run_country: None,
+            apt_dir: &apt.0,
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            pending: None,
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
+        };
+        let frame = Rect::new(0, 0, 80, 24);
+        for root in [true, false] {
+            driver.root = root;
+            let lines = match driver.prepare(&[0]) {
+                tui::Prepared::Plan { lines, .. } => lines,
+                tui::Prepared::Refused { lines, .. } => {
+                    panic!("a verified mirror must plan: {lines:?}")
+                }
+            };
+            if root {
+                assert_eq!(
+                    lines.last().map(String::as_str),
+                    Some(REFRESH_DIALOG_LINE),
+                    "the root demo plan must include the refresh line: {lines:?}"
+                );
+            }
+            let rows = tui::plan_rows(&lines, 80);
+            assert!(
+                rows <= 24,
+                "the {} demo plan needs {rows} rows and cannot open in 80x24: {lines:?}",
+                if root { "root" } else { "non-root" }
+            );
+            assert!(
+                tui::plan_fits(&lines, frame),
+                "the {} demo plan does not fit the 80x24 frame: {lines:?}",
+                if root { "root" } else { "non-root" }
+            );
         }
     }
 }

@@ -30,9 +30,9 @@ gets no style at all (`docs/spec/tui.md`, TUI-12).
 | --- | --- | --- | --- | --- |
 | `Canvas` | `#070E14` | 232 | `Black` | the ground everything sits on |
 | `Rule` | `#244050` | 238 | `DarkGray` | a single-cell divider |
-| `Body` | `#DFEDF2` | 255 | `White` | values, hostnames |
-| `Secondary` | `#93AEBD` | 109 | `Gray` | labels, units, context, an unchecked box, `unknown` and `—` |
-| `Orange` | `#E95420` | 166 | `Red` | the accent: phase line, focus mark, section numbers, table headers, key bar |
+| `Body` | `#DFEDF2` | 255 | `White` | values, hostnames, dialog content and unfocused button labels |
+| `Secondary` | `#93AEBD` | 109 | `Gray` | labels, units, context, an unchecked box, `unknown` and `—`, dialog key footer |
+| `Orange` | `#E95420` | 166 | `Red` | the accent: phase line, focus mark, section numbers, table headers, key bar, focused button |
 | `Mint` | `#54FFBF` | 86 | `Green` | the recommended row and the verified signature only |
 | `Purple` | `#C88AF0` | 177 | `Magenta` | SCOUT, data bars, active pocket, dialog box, read-only badge, primary URL |
 | `CursorFill` | `#77216F` | 89 | `Blue` | the fill behind the cursor row |
@@ -53,7 +53,7 @@ second channel, never the first (`docs/spec/tui.md`, TUI-12).
 | `·` | settled, no verdict claimed | a settled progress line that reports work, not a result |
 | `█` `░` | filled and empty | a progress bar |
 | `—` | never measured | a table cell whose measurement never happened, the footer's `— FILE` |
-| `▸` | the section the keys act on | the two cells before the focused section's title |
+| `▸` | the section or button the keys act on | the two cells before the focused section's title, and before the focused dialog button |
 | `…` | the text was cut, or facts were not drawn | the end of a clipped fact, or the panel's last line |
 | `␛` | a control character the run replaced | a header field, table cell or panel value from escaped foreign text |
 | `✓` | the fact on this line was checked and holds | the signature value, when the probe verified that `InRelease` |
@@ -131,8 +131,25 @@ remaining keys fit an eighty-column bar whole.
 
 Every dialog is a centred box over the table frame, not a screen of its own: its border and title are
 `Purple`, its content wraps inside the box, and its key footer sits inside the border in `Secondary`.
-The box is centred horizontally and vertically and takes at most eighty cells and at most the frame
-width minus two cells.
+The box is centred horizontally and vertically: seventy percent of the frame's width rounded down,
+at least sixty cells and at most the frame width minus two cells, with the frame-minus-two ceiling
+winning below sixty-two columns (`docs/spec/tui.md`, TUI-16).
+Its content sits two cells inside the border on the left and the right, so every content row, the
+button row and the footer share one left column; content wraps to the box width less six cells, and the
+button row and footer are drawn within those same edges.
+The key map's rows carry a seventeen-cell label column, and a row that wraps continues under its body,
+not under its label while the content width can hold that label column plus one body cell; on a narrower
+box it wraps flush like prose. Prose and plan rows wrap flush left, and a wrapped plan line keeps its diff mark or
+leading indent at the start of the first row so the fit count stays tight.
+Inside the border the rows run: the wrapped content in `Body`, with a warning in `Caution` and a
+removed plan line in `Error`; one blank spacer row; the button row; and the key footer.
+A two-way dialog draws `[ OK ]` and `[ Cancel ]`, and a single-action dialog draws `[ Close ]`.
+Each button keeps a two-cell mark slot before its label so moving the focus shifts no label; the
+dialog's action button is focused when the dialog opens — `[ OK ]` on a two-way dialog, `[ Close ]` on
+a single-action one — carries the `▸` mark and the `Orange` accent, and an unfocused button is plain
+`Body`.
+A terminal with no colour keeps the `▸` mark and loses the accent, so the mark alone says which
+button `Enter` activates.
 The frame behind it is drawn once more with `Modifier::DIM` over its existing token styles; the dim adds
 no token and no colour, the ground stays `Canvas`, and a terminal with no colour gets no dim
 (`docs/spec/tui.md`, TUI-16).
@@ -162,6 +179,8 @@ A cut fact list is counted, not just cut: the panel's last drawn line reads `…
 says how many facts it left out.
 A decision dialog is the one place that wraps instead of truncating: its lines are the plan, and a wrapped
 plan line still reads whole (`docs/spec/tui.md`, TUI-14).
+The dialog spends one blank row between its content and its button row and keeps its footer on the last
+row inside the border: no other blank row and no decoration that separates nothing.
 
 ### Motion: only what the run is doing
 
@@ -176,6 +195,8 @@ the run has finished (`docs/spec/tui.md`, TUI-13).
 - Pick the colour from the role table, never from taste; if no role fits, the state is missing, not the colour.
 - Write the word that carries the meaning first, then the colour that repeats it.
 - Prefer removing a border to adding a colour.
+- Mark the focused button with `▸` first and let `Orange` repeat it, so a monochrome terminal still shows
+  which button `Enter` activates.
 - When a fact could not be learned, print `unknown` in the quiet role, the word the panel and the plain
   report share: an absence must never look like a failure.
 - When the run does not have a value at all (a measurement a row never took), print `—` in the quiet

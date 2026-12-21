@@ -78,7 +78,7 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    `crossterm` and `ratatui` (ADR-0013); `--tui` draws the ranked table from what the run already read,
    opens no apt file of its own and opens no backup. A keystroke is authorization for exactly one thing,
    the confirm step, and it carries no data: the plan is built and validated before the dialog prints it,
-   `Driver::commit()` takes no arguments (`src/tui.rs:162-168`, ADR-0014), and a non-root run prints the
+   `Driver::commit()` takes no arguments (`src/tui.rs:178-182`, ADR-0014), and a non-root run prints the
    run's single `sudo` line, which repeats its flags, and exits 3 instead of writing (B7).
    Terminal *status* is read, through `std::io::IsTerminal`: whether stdout is a terminal decides whether the report
    carries colour (`src/main.rs:2089–2093`), and whether stderr is a terminal decides whether a progress line is drawn
@@ -125,8 +125,8 @@ One child does not read the environment, and it does not inherit it either: `/us
    through `tui_exit` (`:3363`), and then reads the five facts `should_refresh` gates the refresh on
    (`:3365–3371`, `src/main.rs:3815`): the refresh call at `:3372` or the skipped-refresh line at `:3373–3381`.
    `Ended` carries those facts — `landed`, `result_shown`, `result_exited` and `restored`
-   (`src/tui.rs:2580–2592`) — and `restore` attempts all three cleanup steps, answering `Confirmed` only when each
-   succeeded (`src/tui.rs:2294`, `:2317`).
+   (`src/tui.rs:2846–2858`) — and `restore` attempts all three cleanup steps, answering `Confirmed` only when each
+   succeeded (`src/tui.rs:2491`, `:2514`).
    The `/usr/bin/apt-get update` spawn `APPLY-15` requires is `run_refresh` (`src/main.rs:4264`) over
    `refresh_command` (`:3876`), built from `APT_GET` `:3860`, the 120-second limit `:3861`, the one 64 KiB budget
    `:3863` and the three-variable environment `:3864–3868`.
@@ -216,7 +216,9 @@ Every value below reaches the one process that writes as root, because discovery
   Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
   is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
   `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`; `Enter` on the
-  confirmation dialog is the one key that authorizes a write, and `y` there does nothing (`src/tui.rs:2500–2529`).
+  confirmation dialog's focused `[ OK ]` button is the one key that authorizes a write, `Enter` on its
+  `[ Cancel ]` button closes the dialog without writing or printing the `sudo` line, and `y` there does
+  nothing (`src/tui.rs:2727–2772`).
   The dialog is armed only after its own frame was drawn and the terminal queue drained to empty, and a repeat
   arriving after that armed draw counts as the confirming press (B7; `TUI-10`; `ROADMAP.md` D117, PR #213).
   Its panel and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection
@@ -439,17 +441,18 @@ The plan handed from one process to a root process, which this entry used to des
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
 Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crate imports are `src/tui.rs:28-32`
-and, in the test module, `:2762-2764` — and it reaches the
+and, in the test module, `:3220-3222` — and it reaches the
 writer only through `trait Driver` (`src/tui.rs:178-182`), which `src/main.rs` implements, and `commit()`
 takes no arguments, so a key has nothing to pass it.
-The key match is `fn route` (`src/tui.rs:2379`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
+The key match is `fn route` (`src/tui.rs:2614`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
 `Space`, `Enter`, `r`, `?` and a resize, everything else ignored.
-`Enter` in the confirmation dialog is the one key that reaches `commit()`, and `y` there does nothing
-(`src/tui.rs:2500–2529`).
+`Enter` on the confirmation dialog's focused `[ OK ]` button is the one key that reaches `commit()`, `Enter` on
+its `[ Cancel ]` button closes the dialog and never reaches it, and `y` there does nothing
+(`src/tui.rs:2727–2772`).
 The dialog is armed only after its own frame was drawn successfully and the terminal queue has then been drained
-to empty, so input queued before or during the draw cannot confirm it (`src/tui.rs:2717`, `:2747`);
+to empty, so input queued before or during the draw cannot confirm it (`src/tui.rs:2983`, `:3013`);
 `ROADMAP.md` D117 shipped that flow as PR #213.
-The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed 80x24 fallback, so building the
+The area comes from `window_size()` (`src/tui.rs:21`, `:2573`) with a fixed 80x24 fallback, so building the
 terminal calls no `backend.size()` and therefore never resolves `tput` through `PATH`.
 
 What the design imposes now so D13 does not have to revisit it:
@@ -459,8 +462,8 @@ What the design imposes now so D13 does not have to revisit it:
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
 - The selection TUI-5 adds is a set of **mirror identities**, never display strings and never row
   numbers: `State::checked` holds `MirrorId` — the mirror's own URL and how many times that URL had already
-  appeared, `{ url, nth }` (`src/tui.rs:153-155`, `:296`) — and
-  `primary_and_alternatives` (`src/tui.rs:372`) resolves each identity to its current row, because
+  appeared, `{ url, nth }` (`src/tui.rs:167-170`, `:328`) — and
+  `primary_and_alternatives` (`src/tui.rs:409`) resolves each identity to its current row, because
   `escape::control_free` is not injective — two mirrors can escape to the same text, and a lookup by
   string would tick one row and prepare another — and because a re-probe rebuilds the table, so a row
   number from before it would tick one mirror and prepare another (TUI-15, ADR-0016). A URI is never
@@ -485,7 +488,7 @@ What the design imposes now so D13 does not have to revisit it:
   receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
   (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what
-  `build_plan` receives. `State::checked` holds `MirrorId`s (`src/tui.rs:296`) and the indices those
+  `build_plan` receives. `State::checked` holds `MirrorId`s (`src/tui.rs:328`) and the indices those
   resolve to are the only thing the write path reads; no escaped string is ever resolved back into a row,
   so the mirror written is the mirror the cursor was on.
   A test builds two rows whose escaped URLs are identical and asserts that checking one prepares
@@ -1534,6 +1537,30 @@ State of every delta the rulings in sections 7 and 8 require.
     No S1–S17 assertion is weakened: S14 stays the assertion about `apply::apply`, and the refresh runs after that
     function has returned.
 
+24. **APPLIED — `docs/spec/tui.md`, `TUI-6`, `TUI-7`, `TUI-9`, `TUI-10`, `TUI-12`, `TUI-14` and `TUI-16`;
+    `docs/spec/testing.md`, `TEST-11`; `DESIGN.md`, the token roles, glyph alphabet, dialog geometry and
+    density rules; `GLOSSARY.md`, "Dialog button".**
+    The delta written before the code for the human's 2026-12-21 dialog request, carried by `ROADMAP.md` D118:
+    dialogs draw a wider padded box, wrap their content, and show a button row of `[ OK ]` and `[ Cancel ]`
+    (`[ Close ]` on a dialog with one way to leave), with the dialog's action button focused when it opens —
+    `[ OK ]` on a two-button dialog and `[ Close ]` on a single-button one — `←`/`→` and
+    `Tab`/`Shift+Tab` moving the focus between two buttons, `Enter` activating the focused button, and `Esc`
+    closing the dialog as before.
+    `TEST-11` carries the six dialog captures of `scripts/tui-demo.sh` that show the button row, the
+    compact sizes and the monochrome `▸` mark.
+    The button row adds no authorization a key did not already carry and no mouse path: the TUI enables no mouse
+    capture, `Enter` on the confirmation's focused `[ OK ]` button is still the one key that authorizes or
+    reaches a write, `Enter` on `[ Cancel ]` neither calls `commit()` nor prints the `sudo` line, and
+    `Driver::commit()` still takes no arguments, so a keystroke carries no data.
+    `TUI-10` keeps every D117 arming rule and states that arming keys on `Enter` alone: an unarmed `Enter` is
+    discarded whichever button is focused, moving the focus confirms nothing and changes no arming state by
+    itself, and the redraw a focus key causes arms only through the same draw-and-drain rule.
+    The record's own description moved in the same change: A10 and B7 now say `Enter` on the confirmation's
+    focused `[ OK ]` button is the one key that authorizes or reaches a write and `Enter` on `[ Cancel ]`
+    never does.
+    No ruling in sections 7 or 8 moves and no S1–S17 assertion changes: the button row reaches only the
+    confirmation, warning, quit, help and result dialogs the record already rules on, through the same writer
+    and the same no-argument commit.
 
 ---
 

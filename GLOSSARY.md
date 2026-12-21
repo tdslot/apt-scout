@@ -64,6 +64,8 @@
 
 **TUI**: The interactive terminal interface for reviewing mirrors and choosing which to use.
 
+**Dialog button**: A labelled control in a dialog's button row that `Enter` activates when the button is focused: `[ OK ]` confirms the dialog's action, `[ Cancel ]` closes the dialog without doing it, and a dialog with one way to leave draws `[ Close ]`. The dialog's action button is focused when it opens: `[ OK ]` on a two-button dialog and `[ Close ]` on a single-button one.
+
 **Fixture launch**: A run that answers from inside the binary, so one fixed scene is shown and no request leaves.
 
 **Capture**: A fixture launch's bytes on a fixed-size terminal, kept outside the repository with its revision.

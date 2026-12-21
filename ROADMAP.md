@@ -828,6 +828,56 @@ A merged slice is not a completed user inspection.
   delivery task is READY.
   [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,
   docs/spec/testing.md]
+- [ ] **D118 — READY.** Widen and pad the TUI dialogs and give them a keyboard button row. The human's
+  request of 2026-12-21, from a capture of `1579e8b-dirty`: the dialogs are too narrow and cramped to read.
+  The spec delta landed before any code in the branch `feat/tui-dialog-buttons`, and `docs/threat-model.md`
+  moves no ruling (Appendix A item 24): the button row adds no authorization a key did not already carry and no
+  mouse path.
+  Geometry: every dialog is a centred box seventy percent of the frame width rounded down, at least 60 cells
+  and at most the frame width minus 2, with 2 cells of inner padding on the left and right, so its content wraps to
+  the box width less 6 and its button row and footer are drawn within the same edges; a wrapped key-map row
+  continues under its body column while the content width can hold the 17-cell label column plus one body cell,
+  and wraps flush on a narrower box; the frame behind stays the dimmed table frame and no colour token is added,
+  while content is drawn in `Body`, `Caution` or `Error` and never the terminal's default colour.
+  The dialog content is drawn first, then one blank spacer row, then the button row, then the key footer as the
+  last row inside the border; the fit rule `plan_rows`/`plan_fits` counts every drawn row (borders, padding,
+  content, spacer, button row, footer) so the fit gate and the drawing cannot disagree, and the 80x24 frame still
+  shows the demo's dialogs whole.
+  Buttons: a two-way dialog draws `[ OK ]` and `[ Cancel ]`, a single-action dialog draws `[ Close ]`; that
+  dialog's action button — `[ OK ]` on a two-way dialog, `[ Close ]` on a single-action one — is focused when
+  the dialog opens, `←`/`→` and `Tab`/`Shift+Tab` move the focus between two buttons and do
+  nothing on one, `Enter` activates the focused button, and `Esc` closes without the dialog's action as today;
+  the focused button carries the `▸` mark and the `Orange` accent, so a monochrome terminal still shows it.
+  This applies to the confirmation (`Apply changes?`), warnings (`Before you confirm`), quit, help and result
+  dialogs with one footer string each in `TUI-9` (root `←→/Tab focus · Enter write · Esc back`, non-root
+  `←→/Tab focus · Enter print sudo line · Esc back`, cancel-focused `←→/Tab focus · Enter cancel · Esc back`,
+  warnings/quit `Enter continue`/`Enter quit`, help `Enter close · Esc/? close · Ctrl-C quit`, result
+  `Enter close · Esc/q quit · Ctrl-C quit`).
+  D117 stays exactly as shipped: the confirmation still opens with `[ OK ]` focused so the second `Enter`
+  confirms; arming still happens only after the dialog's own frame is drawn and the terminal queue drained to
+  empty; queued, pre-draw and during-draw `Enter` are discarded; a queued resize is honoured and redrawn before
+  arming; the drain bound or failure leaves the dialog unarmed; the Option A post-draw-and-armed held-`Enter`
+  residual stands; arming keys on `Enter` alone, so an unarmed `Enter` is discarded whichever button is focused,
+  moving the focus confirms nothing and changes no arming state by itself, and a focus-key redraw arms only
+  through the same draw-and-drain rule; `Enter` on `[ Cancel ]` never reaches `driver.commit()`, writes nothing
+  and prints no `sudo` line; `Driver::commit()` still takes no arguments (ADR-0014); selection stays
+  identity-keyed (TUI-15); the post-exit `/usr/bin/apt-get update` path is
+  untouched (APPLY-15); and the TUI enables no mouse capture.
+  Too small: on the confirmation, a box too short for the plan keeps the dialog open, draws the button row, makes
+  `Enter` on `[ OK ]` inert and lets `[ Cancel ]`/`Esc` close it, with
+  `too small: needs N rows, has M · Esc back` as its footer whichever button is focused; the warnings
+  dialog follows the same rule, and the
+  table's key bar still omits `Enter plan` while the plan cannot open.
+  Acceptance: `cargo test --locked` passes the new tests for geometry, button focus and movement (two- and
+  one-button dialogs), `Enter` on `[ Cancel ]` (no write, no `sudo` line, no writer call), the too-small dialog,
+  the focused-button mark under `--no-color`, and the unchanged D117 arming tests; `scripts/tui-demo.sh
+  --capture-all` writes TEST-11's six dialog captures (both confirm roles, Cancel focus, help, monochrome
+  and compact Result) and `--smoke` passes; the global
+  gate set (fmt, clippy in both cfgs, test, deny, check-docs, check-c-surface, Docker matrix ending `SUITE …`)
+  runs on the tested head; `docs/threat-model.md` moves no ruling and no S-test, and its `src/tui.rs` line
+  citations are refreshed on the final head; `D16` remains the human's visual acceptance on the fresh
+  captures.
+  [SPEC: docs/spec/tui.md, docs/spec/testing.md, DESIGN.md, GLOSSARY.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
 
 ## Milestone 4 — TUI custom mirror operations

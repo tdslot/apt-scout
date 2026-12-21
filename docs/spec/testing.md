@@ -132,6 +132,15 @@ Network answers in automated tests are otherwise injected from fixtures.
   refresh report block — the command, its status and its output — appears after the alternate screen has exited,
   with the run still exiting 0 (Apply).
   The `nonroot-confirm` capture MUST carry no refresh report, because a non-root run never refreshes.
+  The same run MUST capture the dialog button rows: `confirm-root` at 120x40, which leaves the root
+  confirmation open with `[ OK ]` focused; `confirm-compact` at 80x24, which leaves the non-root
+  confirmation open at the compact size; `confirm-cancel` at 120x40, which shows `[ Cancel ]` focused;
+  `help-compact` at 80x24, which leaves the help dialog with `[ Close ]`; `monochrome-confirm` at 100x30
+  with `--no-color`, which shows the focused button's `▸` mark without colour; and `root-result-compact`
+  at 80x24, which leaves the Result dialog with `[ Close ]` and the refresh report after the write.
+  Each dialog capture MUST show the two-cell inner padding, the button row above the footer and the `▸`
+  mark on the focused button, and a confirmation capture MUST show the button row only where the plan
+  fits the frame.
   The `root-write` capture MUST NOT assume that `apt-get` exits non-zero under `--network none`, because APT can
   report fetch warnings and exit 0; it asserts the report block's shape and its position after the alternate
   screen exits.

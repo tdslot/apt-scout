@@ -32,8 +32,9 @@ This record says why both, what they rule out, and what they cost.
 - **Two `Enter` presses, and no `y` in the confirmation dialog.** `Enter` on the table builds the plan and opens the
   dialog; `Enter` in that dialog confirms the plan it shows and writes it, in a root run, and prints the
   run's single `sudo` line, repeating its flags, and exits 3 in a non-root one. `y` is dropped from the key
-  map, the help screen and the dialog's footer, which reads `Enter write · Esc back` as root and
-  `Enter print sudo line · Esc back` otherwise.
+  map, the help screen and the dialog's footer, which reads `←→/Tab focus · Enter write · Esc back` as root and
+  `←→/Tab focus · Enter print sudo line · Esc back` otherwise, with the dialog's `[ OK ]` button focused when it
+  opens (`docs/spec/tui.md` TUI-9).
 - **The press that opens the dialog never confirms it, because the dialog arms only after its frame is drawn
   and the queue is drained.** The loop draws the confirmation frame, then drains the terminal events already
   queued, the way a re-probe drains them before it rebuilds the table (`docs/spec/tui.md` TUI-15), under the same
