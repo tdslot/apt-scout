@@ -769,6 +769,27 @@ A merged slice is not a completed user inspection.
   the implementation plan (`plans/d117-plan.md`, untracked), so the third pass closes them in the plan and the
   `TUI-7`/`TUI-10`/`TUI-11` and threat-model wording; the accepted post-draw repeat residual of 2026-12-21 is
   unchanged.
+  Oracle D117 ruling-change re-audit (third round) on `2978778`: **CHANGES REQUIRED** — “Oracle D117
+  ruling-change re-audit (third round) — CHANGES REQUIRED on 2978778c11a510f9b1897602df3c2e74994876c4 against
+  888d449227a5af53c26135a25b2308274014f6f9 (plan SHA-256
+  861d04224895023d65ea77b502a16a4d9866d00dfb0c40e44cf8fef361e508c9): the committed spec, threat-model and ADR
+  delta closes the re-audit's wording items and leaves the human-approved Option A residual and post-exit APT
+  boundary unchanged, so no human decision is needed; implementation remains unauthorized until the plan closes
+  a ctrl-modified Enter reaching the commit block while the dialog is unarmed, the inner-while redraw defect in
+  the arming loop sketch (and the test helper that copies loop order instead of driving it), and the
+  refused-resize arming rule that contradicts TUI-10, and makes the terminal-failure line non-panicking at the
+  seam. Plan-only corrections (plus an optional one-line TEST-11 wording fix); re-audit the corrected plan and
+  head.” No human decision is needed and the findings are plan-only; the fourth pass closes them in the plan
+  and the `TEST-11` wording in `20fea09`.
+  Oracle D117 ruling-change re-audit (fourth round) on `20fea09`: **CHANGES REQUIRED** — “Oracle D117
+  ruling-change re-audit (fourth round) — CHANGES REQUIRED on 20fea09c018000d9db39547fa6b29171f11247e0 against
+  888d449227a5af53c26135a25b2308274014f6f9 (plan SHA-256
+  6b63d4c5d62e9326a8be39c2357a76bf8ba62e8050b94297b83479efe3818ac5): the committed docs (2978778, 20fea09)
+  are accepted and the plan closes the ctrl-modified Enter, inner-while redraw and seam eprintln findings, but
+  implementation remains unauthorized until post_draw_confirm decides the pre-arm redraw from whether the drain
+  consumed a Resize event rather than from drained != *area, so a queued resize to the current area also
+  redraws before the dialog arms and TUI-10's rule holds literally; no human decision is needed.” No human
+  decision is needed and the one finding is plan-only; the fifth pass closes it in the plan.
   Oracle re-audit approval: pending — the approval is to be pasted here verbatim after the re-audit of the
   corrected plan and head, and no code starts before it.
   What it does not do: no visual acceptance (`D16` stays the human's, and the fresh captures serve that inspection),
