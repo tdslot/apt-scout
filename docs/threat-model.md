@@ -78,7 +78,7 @@ Facts that constrain the write. Each is the current code at this base, not a pla
    `crossterm` and `ratatui` (ADR-0013); `--tui` draws the ranked table from what the run already read,
    opens no apt file of its own and opens no backup. A keystroke is authorization for exactly one thing,
    the confirm step, and it carries no data: the plan is built and validated before the dialog prints it,
-   `Driver::commit()` takes no arguments (`src/tui.rs:162-168`, ADR-0014), and a non-root run prints the
+   `Driver::commit()` takes no arguments (`src/tui.rs:178-182`, ADR-0014), and a non-root run prints the
    run's single `sudo` line, which repeats its flags, and exits 3 instead of writing (B7).
    Terminal *status* is read, through `std::io::IsTerminal`: whether stdout is a terminal decides whether the report
    carries colour (`src/main.rs:2089–2093`), and whether stderr is a terminal decides whether a progress line is drawn
@@ -125,8 +125,8 @@ One child does not read the environment, and it does not inherit it either: `/us
    through `tui_exit` (`:3363`), and then reads the five facts `should_refresh` gates the refresh on
    (`:3365–3371`, `src/main.rs:3815`): the refresh call at `:3372` or the skipped-refresh line at `:3373–3381`.
    `Ended` carries those facts — `landed`, `result_shown`, `result_exited` and `restored`
-   (`src/tui.rs:2580–2592`) — and `restore` attempts all three cleanup steps, answering `Confirmed` only when each
-   succeeded (`src/tui.rs:2294`, `:2317`).
+   (`src/tui.rs:2846–2858`) — and `restore` attempts all three cleanup steps, answering `Confirmed` only when each
+   succeeded (`src/tui.rs:2491`, `:2514`).
    The `/usr/bin/apt-get update` spawn `APPLY-15` requires is `run_refresh` (`src/main.rs:4264`) over
    `refresh_command` (`:3876`), built from `APT_GET` `:3860`, the 120-second limit `:3861`, the one 64 KiB budget
    `:3863` and the three-variable environment `:3864–3868`.
@@ -218,7 +218,7 @@ Every value below reaches the one process that writes as root, because discovery
   `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`; `Enter` on the
   confirmation dialog's focused `[ OK ]` button is the one key that authorizes a write, `Enter` on its
   `[ Cancel ]` button closes the dialog without writing or printing the `sudo` line, and `y` there does
-  nothing (`src/tui.rs:2500–2529`).
+  nothing (`src/tui.rs:2727–2772`).
   The dialog is armed only after its own frame was drawn and the terminal queue drained to empty, and a repeat
   arriving after that armed draw counts as the confirming press (B7; `TUI-10`; `ROADMAP.md` D117, PR #213).
   Its panel and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection
@@ -441,18 +441,18 @@ The plan handed from one process to a root process, which this entry used to des
 ### B7 — Terminal input (TUI from D13, escaping from D89)
 
 Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crate imports are `src/tui.rs:28-32`
-and, in the test module, `:2762-2764` — and it reaches the
+and, in the test module, `:3220-3222` — and it reaches the
 writer only through `trait Driver` (`src/tui.rs:178-182`), which `src/main.rs` implements, and `commit()`
 takes no arguments, so a key has nothing to pass it.
-The key match is `fn route` (`src/tui.rs:2379`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
+The key match is `fn route` (`src/tui.rs:2614`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
 `Space`, `Enter`, `r`, `?` and a resize, everything else ignored.
 `Enter` on the confirmation dialog's focused `[ OK ]` button is the one key that reaches `commit()`, `Enter` on
 its `[ Cancel ]` button closes the dialog and never reaches it, and `y` there does nothing
-(`src/tui.rs:2500–2529`).
+(`src/tui.rs:2727–2772`).
 The dialog is armed only after its own frame was drawn successfully and the terminal queue has then been drained
-to empty, so input queued before or during the draw cannot confirm it (`src/tui.rs:2717`, `:2747`);
+to empty, so input queued before or during the draw cannot confirm it (`src/tui.rs:2983`, `:3013`);
 `ROADMAP.md` D117 shipped that flow as PR #213.
-The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed 80x24 fallback, so building the
+The area comes from `window_size()` (`src/tui.rs:21`, `:2573`) with a fixed 80x24 fallback, so building the
 terminal calls no `backend.size()` and therefore never resolves `tput` through `PATH`.
 
 What the design imposes now so D13 does not have to revisit it:
@@ -462,8 +462,8 @@ What the design imposes now so D13 does not have to revisit it:
 - Nothing that root prints may contain unescaped mirror-controlled bytes.
 - The selection TUI-5 adds is a set of **mirror identities**, never display strings and never row
   numbers: `State::checked` holds `MirrorId` — the mirror's own URL and how many times that URL had already
-  appeared, `{ url, nth }` (`src/tui.rs:153-155`, `:296`) — and
-  `primary_and_alternatives` (`src/tui.rs:372`) resolves each identity to its current row, because
+  appeared, `{ url, nth }` (`src/tui.rs:167-170`, `:328`) — and
+  `primary_and_alternatives` (`src/tui.rs:409`) resolves each identity to its current row, because
   `escape::control_free` is not injective — two mirrors can escape to the same text, and a lookup by
   string would tick one row and prepare another — and because a re-probe rebuilds the table, so a row
   number from before it would tick one mirror and prepare another (TUI-15, ADR-0016). A URI is never
@@ -488,7 +488,7 @@ What the design imposes now so D13 does not have to revisit it:
   receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
   (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what
-  `build_plan` receives. `State::checked` holds `MirrorId`s (`src/tui.rs:296`) and the indices those
+  `build_plan` receives. `State::checked` holds `MirrorId`s (`src/tui.rs:328`) and the indices those
   resolve to are the only thing the write path reads; no escaped string is ever resolved back into a row,
   so the mirror written is the mirror the cursor was on.
   A test builds two rows whose escaped URLs are identical and asserts that checking one prepares
