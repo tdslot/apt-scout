@@ -543,6 +543,9 @@ import sys
 # Every cell the banner may hold: the wordmark mask, the borders the frame draws and the \u2026 a clipped
 # line ends on. They are taken out first, because a border can stand in the space between two words.
 ALLOWED = set("\u2588\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c\u2026")
+# The titles the frame draws on a dialog top border: a dialog over the table can cover the section
+# line, and its top border still marks where the banner ends and the body starts.
+TITLES = (" Help ", " Before you confirm ", " Apply changes? ", " Quit? ", " Result ")
 # The words the frame writes on those rows: they are text and not residue, and a fragment of one may
 # survive where the mask leaves a gap.
 WORDS = (
@@ -567,10 +570,15 @@ MARKS = set("0123456789/.,")
 
 def opens_body(row):
     # A body row is the section line, which the focus mark and the empty bar track may stand in
-    # front of, or a dialog that opens and closes on its own row.
+    # front of, a dialog top border covering that line, or a dialog that opens and closes on its
+    # own row.
     bare = "".join(c for c in row if not c.isspace() and c not in "\u2591\u25b8")
     if bare.startswith("01/MIRRORINDEX"):
         return True
+    for title in TITLES:
+        at = row.find(title)
+        if at >= 0 and row.rfind("\u250c", 0, at) >= 0 and row.find("\u2510", at) >= 0:
+            return True
     stripped = row.strip()
     return stripped.startswith("\u250c") and stripped.endswith("\u2510")
 
@@ -615,9 +623,14 @@ box_problem() {
   local reader=screen
   if [ "$1" = --before-exit ]; then reader=screen_before_exit; shift; fi
   local file="$dir/$1.ansi"
+  # The frame width is the capture's own column count (the pty size), not the decoded row's
+  # length: the text reader rstrips every line, so a top border with no frame glyph to its right
+  # ends at the box's own right corner and a length test would call a narrow box full-width.
+  local frame_cols="$cols"
   $reader "$file" 2>/dev/null | python3 -c '
 import sys
 
+cols = int(sys.argv[1])
 TITLES = (" Help ", " Before you confirm ", " Apply changes? ", " Quit? ", " Result ")
 rows = sys.stdin.read().split("\n")
 problem = "the dialog capture shows no dialog box"
@@ -630,7 +643,7 @@ for index, row in enumerate(rows):
     right = row.find("\u2510", at)
     if left < 0 or right < 0:
         problem = "the title does not ride the top border of a box"
-    elif left < 1 or right >= len(row) - 1:
+    elif left < 1 or right >= cols - 1:
         problem = "the dialog box fills the frame: no frame cell is left outside it"
     else:
         bottom = next(
@@ -668,7 +681,7 @@ for index, row in enumerate(rows):
                 problem = ""
     break
 print(problem, end="")
-'
+' "$frame_cols"
 }
 
 {
