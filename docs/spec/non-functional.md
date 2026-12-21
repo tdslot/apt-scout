@@ -29,6 +29,8 @@
   earlier in the run (1) keep their own code (ADR-0009).
   A root run that found no eligible or no rewritable source MUST write nothing and exit 1, as Apply
   states; `--list` MUST exit 0 whatever the uid and a non-root run MUST exit 3.
+  A refresh that fails, is killed or cannot be started after a landed TUI write MUST be reported and
+  MUST NOT change the exit code of the run: the write already landed, so that run still exits 0.
 - `NFR-5` The delivery sequence MUST live in `ROADMAP.md` alone: the task order, task states,
   dependencies, merged pull requests and milestone audit gates are the ledger's, and this chapter
   states requirements only.

@@ -127,13 +127,18 @@ Network answers in automated tests are otherwise injected from fixtures.
   `scripts/tui-demo.sh --capture-all` MUST write every capture in one run, under
   `/tmp/apt-scout-captures/<revision>/`: `wide` at 160x50, `medium` at 120x40, `compact` at 80x24, `monochrome` at
   100x30 with `--no-color`, `undersized` at 30x8, which MUST show the line TUI-14 requires instead of the dialog,
-  `nonroot-confirm` at 120x40, where `y` prints the `sudo` line and the run exits 3, and `root-write` at 120x40, where
-  `y` writes and the capture shows the backup directory the write created.
+  `nonroot-confirm` at 120x40, where `Enter` on the confirmation prints the `sudo` line and the run exits 3, and
+  `root-write` at 120x40, where `Enter` writes, the capture shows the backup directory the write created, and the
+  report of the `/usr/bin/apt-get update` the run performed once the TUI had exited, which fails under
+  `--network none` and still leaves the run exiting 0 (Apply).
   The confirm captures MUST be taken on a terminal tall enough for the whole plan, because a plan the frame cannot
-  hold is exactly what makes `y` inert (TUI-14); the size of that frame is a property of the scene, so the check
+  hold is exactly what makes `Enter` inert (TUI-14); the size of that frame is a property of the scene, so the check
   MUST fail rather than pass when the plan stops fitting it.
   Keys MUST be pressed only once the table exists: a run drops the input queued before it started working
   (TUI-10), so a capture that writes its keys at launch proves only that the run ignores them.
+  The confirming `Enter` MUST arrive after the confirmation dialog is on screen: opening that dialog drains the
+  events already queued (TUI-10), so a capture that writes both presses in one burst proves only that the second one
+  was dropped.
   Each capture MUST be taken on a pseudo-terminal whose size was set with `stty` and recorded beside it, and `stty -g`
   MUST be recorded before the launch and after it exits, so the two equal strings are what prove the terminal was
   restored (TUI-11).

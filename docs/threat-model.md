@@ -19,7 +19,9 @@ Base: `origin/develop` with `8bbfa72` (D6f, PR #29) merged into `docs/d6e-threat
   #62's review split the restore engine; and every `path:line` citation in this record was re-pointed at `fa2a955` to
   the definition the sentence names, which is the re-check section 6 now states the rule for; the A10 and B7
   citations were last re-pointed at `a051efb`, in the docs PR that reconciled those two passages with D16c's merge
-  and added Appendix A item 22.
+  and added Appendix A item 22; the ruling change of 2026-12-20 (Appendix A item 23) and the boundary it adds were
+  written against `888d449`, and the new sentences that describe code say so and are re-pointed when that code
+  lands.
   Roadmap item: D6e (blocks D9, D10, D11, D12, and every later write).
 Authority: `ROADMAP.md` D6e/D6f/D9–D12, `SPEC.md` "Privilege boundary and threat model", "Apply", "Pipeline",
   "Testing", "TUI", and `AGENTS.md:108` (`Privilege-security gates`).
@@ -118,6 +120,11 @@ One child does not read the environment, and it does not inherit it either: `/us
    `the_write_proof_is_minted_only_in_the_verifier` (`src/verify.rs:627`) refuses a second mint site anywhere in
    `src/`.
    D25 closed that before D11a wired the writer in (PR #43).
+9. **The root TUI path spawns nothing after its write, and the ruling below changes that.** `tui::run` returns to the
+   run at `src/main.rs:3344`, which prints the terminal error if any and leaves through `tui_exit`
+   (`src/main.rs:3347–3348`); no `std::process::Command` runs on that path. The `/usr/bin/apt-get update` spawn
+   `APPLY-15` now requires does not exist yet: `ROADMAP.md` D117 builds it, and no code starts before the Oracle
+   audit that ruling change names.
 
 ## 1. Assets and what root would touch
 
@@ -196,8 +203,9 @@ Every value below reaches the one process that writes as root, because discovery
   which takes no arguments (`src/tui.rs:164-168`) | The user, and anything that can inject bytes into the TTY |
   Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
   is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
-  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `y`, `r` and `?`, and `y` alone
-  authorizes a write, and only on the confirmation. Its panel
+  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`, and `Enter` on the
+  confirmation is the one key that authorizes a write, its repeats from the press that opened that dialog being
+  drained before it can act (B7; the flow is `ROADMAP.md` D117, not built yet). Its panel
   and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection kind and
   reason — so mirror-controlled text
   reaches the terminal with no control character |
@@ -419,9 +427,11 @@ Existing: `src/tui.rs` imports no `apply`, `plan` or `sources` item — the crat
 and, in the test module, `:2312` — and it reaches the
 writer only through `trait Driver` (`src/tui.rs:164-168`), which `src/main.rs` implements, and `commit()`
 takes no arguments, so a key has nothing to pass it. The key match is `fn route` (`src/tui.rs:1933`):
-`q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `y`, `r`, `?` and a resize,
-everything else ignored; `y` is the only key that reaches `commit()`, and only from the confirmation
-dialog. The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed
+`q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r`, `?` and a resize,
+everything else ignored, `y` among the ignored keys; `Enter` in the confirmation dialog is the only key that
+reaches `commit()`. TUI-10 now makes that `Enter` the confirming key and drops `y` from the dialog, and
+drains the queued terminal events when the dialog opens so its own press cannot confirm it; that flow does
+not exist yet (`ROADMAP.md` D117). The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed
 80x24 fallback, so building the terminal calls no `backend.size()` and therefore never resolves `tput`
 through `PATH`.
 
@@ -439,10 +449,12 @@ What the design imposes now so D13 does not have to revisit it:
   number from before it would tick one mirror and prepare another (TUI-15, ADR-0016). A URI is never
   minted from anything the screen holds: the plan takes the probed entry that identity resolves to.
 - TUI-10 restates A10 rather than bending it: the plan is built, validated and **shown** before the
-  confirmation, so `y` on the dialog writes a plan that already exists and is already on screen, and
-  `Enter` there acts on nothing: the key that opens the dialog is never the key that confirms it, so no
-  held or repeated key can carry a plan through.
-  The keystroke still carries no data — `y` confirms, it passes nothing — and the bytes the writer
+  confirmation, so `Enter` on the dialog writes a plan that already exists and is already on screen.
+  The press that opens the dialog is still never the press that confirms it, and the mechanism is a drain:
+  opening that dialog must discard the terminal events that were already queued, so the repeats of a held
+  `Enter` are dropped and the confirming press is one that arrived after the dialog was drawn (TUI-10,
+  ADR-0016); the drain and the `Enter` confirmation do not exist yet (`ROADMAP.md` D117).
+  The keystroke still carries no data — `Enter` confirms, it passes nothing — and the bytes the writer
   receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
   (`primary_and_alternatives`), dereferenced into the probed entry, and that `Probed` is what
@@ -476,6 +488,9 @@ What the design imposes now so D13 does not have to revisit it:
   The four paths are the report (`src/main.rs:774–776`), the closing line of a write, which interpolates the
   selected URI (`:2602`), a rejected entry echoed in a note (`rejected_note` at `:3339`, printed at `:3373`), and
   error or warning text that carries a URL (`:2318`, `:3549`).
+  The fifth is the post-exit refresh report `APPLY-15` requires, which prints the output of `/usr/bin/apt-get
+  update` as root and must replace every control character in it; it does not exist yet (`ROADMAP.md` D117), and
+  the `root-write` capture `TEST-11` names is where that path is proven in a container, under `--network none`.
   Unit tests cover most of these sites: the helper, the report rows, the detail block, the recommendation, the
   closing line, the rejected note and sections, the verbose rejection line, the AS note, the geolocation note, the
   fallback warning, the inventory section and the error line. The six call sites D92 lists are escaped and not
@@ -741,6 +756,10 @@ Two forms, and only one is compatible with the ruling:
   runs no external process, invokes no shell, and resolves no command through `PATH`.
   Amended 2026-11-12 by the user (via the parent orchestrator) with the final CLI ruling: the two-step plan split
   flags are removed from the product (7.2) because the feature is one action, and the plan is internal (section 5).
+  Amended 2026-12-20 by the user with the TUI confirmation ruling: a root TUI run that landed a write runs
+  `/usr/bin/apt-get update` itself once the user has left the TUI, by fixed absolute path, with a cleared
+  environment and a bound (section 5, `APPLY-15`); the write itself still spawns nothing, and the plain run and
+  `--restore` keep the suggestion only.
   The option choice itself — no self-reexec, one binary — is unchanged.
 
 Reasoning, in order of weight:
@@ -777,7 +796,7 @@ Reasoning, in order of weight:
 
 ## 5. Write validation (in-process)
 
-The program is one process and one code path.
+The program writes from one process and one code path.
   Discovery, verification, ranking, rewrite planning and the confirmation produce a plan in memory; the plan is
   validated against the closed target enumeration and the current on-disk state; only then does the first byte change.
   No plan leaves the process, so there is no wire format to decode, no producer metadata to check and no transport to
@@ -843,6 +862,25 @@ What the write validates before its first byte, and why each check exists:
   read-only binary mount and no other mount — a property of the container, not a proof of the absence.
   Verification runs earlier in the same run through the fixed `/usr/bin/gpgv` with a cleared environment (D6c,
   docs/spec/non-functional.md).
+- **A root TUI run spawns one process after the write has returned, and it is not part of the write.**
+  `docs/spec/apply.md`, `APPLY-15`, as ruled on 2026-12-20, requires a root TUI run that landed a write to run
+  `/usr/bin/apt-get update` itself once the user has left the TUI; it must run only as root, only after a write that
+  landed, and only once the TUI has returned the terminal, and the spawn does not exist yet (`ROADMAP.md` D117
+  builds it after the Oracle ruling-change audit that task records).
+  It must be invoked the way `gpgv` and `dpkg` are: the fixed absolute path `/usr/bin/apt-get` with the single
+  argument `update`, no shell and no lookup through `PATH`, a cleared environment carrying only `LC_ALL=C`,
+  `DEBIAN_FRONTEND=noninteractive` and `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as the working directory, and
+  standard input from `/dev/null`.
+  It must be bounded — a 120-second timeout and a 64 KiB cap on the output the run captures — and every control
+  character of that output must be replaced before it reaches the terminal, because the command quotes mirror
+  hosts and prints them as root (B7, docs/spec/output.md `OUT-12`).
+  A refresh that fails, is killed or cannot start must be reported with its reason and must not change the exit
+  code of the run: the write already landed, so that run still exits 0 (docs/spec/non-functional.md `NFR-4`).
+  What keeps it outside this section's validation is what it cannot do: it writes no apt file, it holds no plan, it
+  validates nothing, and it runs after `apply::apply` has returned, so S14 stays the assertion about the write path
+  and the grep proof above is unchanged.
+  The seam is `src/main.rs:3344`: the spawn belongs after `tui::run` returns, never inside `Driver::commit`, which
+  runs while the alternate screen is still live.
 
 **`--restore` reaches the restore reader, and the flags that would run the mirror pipeline are refused before it.**
   The derive is `restore::build` (`src/restore.rs:71`), which calls `build_as` (`src/restore.rs:80`) — the only place
@@ -1413,6 +1451,28 @@ State of every delta the rulings in sections 7 and 8 require.
     `MirrorId`s, and the indices those resolve to are what the write path reads.
     No ruling in sections 7 or 8 moves and no S1–S17 assertion changes: `y` is the originating key for a
     confirmation the record already ruled on, and the backup path describes code the SPEC already required.
+
+23. **APPLIED — `docs/spec/apply.md`, `APPLY-15`; `docs/spec/tui.md`, `TUI-6`, `TUI-7`, `TUI-9`, `TUI-10` and
+    `TUI-14`; `docs/spec/non-functional.md`, `NFR-4`; `docs/spec/output.md`, `OUT-12`; `docs/spec/testing.md`,
+    `TEST-11`; `SPEC.md`, the requirement index rows those ids carry and its "Privilege boundary and threat model"
+    bullet on the write path's children; `GLOSSARY.md`, "Zero-effort flow" and "Package list refresh".**
+    The ruling change of 2026-12-20, recorded as
+    [ADR-0018](decisions/0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) and carried by `ROADMAP.md`
+    D117: the TUI confirms on a second `Enter` with `y` dropped from the dialog, and a root TUI run that landed a
+    write runs `/usr/bin/apt-get update` itself once the user has left the TUI, while the plain run, a non-root
+    TUI run and `--restore` keep the suggestion.
+    `TUI-10` states how one physical press cannot open and confirm: opening the confirmation dialog drains the
+    terminal events already queued, so the repeats of a held `Enter` are discarded and the confirming press is one
+    that arrived after the dialog was on screen.
+    `APPLY-15` carries the invocation this record's section 5 owns: the fixed absolute path, the single argument
+    `update`, a cleared environment with the three named variables, `/` as working directory, standard input from
+    `/dev/null`, no shell and no `PATH` lookup, a 120-second timeout, a 64 KiB output cap, every control character
+    replaced in what it prints, and an exit code a failed refresh cannot move.
+    The record's own description moved in the same change: 4.5's ruling and section 5's opening line now name the
+    one child, section 5 carries the boundary and its bound, B7 and A10 carry `Enter` as the confirming key and the
+    drain, and section 0 records that the spawn does not exist yet.
+    No S1–S17 assertion is weakened: S14 stays the assertion about `apply::apply`, and the refresh runs after that
+    function has returned.
 
 
 ---

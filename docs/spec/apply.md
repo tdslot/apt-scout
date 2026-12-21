@@ -168,10 +168,26 @@
   userinfo, and not resolve to a private, loopback or link-local address: the list is untrusted data
   partly fetched over plain HTTP (ADR-0006).
   Results from the `mirrors.ubuntu.com` fallback MUST be marked unverified in the output.
-- `APPLY-15` After an apply the run MUST suggest `sudo apt update` and MUST NOT run it.
+- `APPLY-15` After an apply the run MUST suggest `sudo apt update` and MUST NOT run it, except in the
+  TUI path, where a root run that landed a write runs `/usr/bin/apt-get update` itself once the user
+  has left the TUI.
   The run that wrote was a root run under `sudo` and has exited by the time the sentence is read, so
   a hint that named a bare `apt update` would tell the reader to run, from their own shell, a
   command that fails there.
   The sentence is written for that common case: a shell that is already root and has no `sudo`
   installed is not served by it, and telling the two apart would mean deciding a hint from the
   environment, which this spec does not allow as a decision input.
+  The refresh runs in that one path and nowhere else: only as root, only after a write that landed,
+  and only once the TUI has returned the terminal, so no keystroke can reach it and a plan that was
+  refused or never confirmed runs nothing.
+  The run MUST invoke the fixed absolute path `/usr/bin/apt-get` with the single argument `update`, a
+  cleared environment carrying only `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and
+  `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as its working directory, and standard input from
+  `/dev/null`, with no shell and no lookup through `PATH`.
+  The refresh MUST be bounded: a 120-second timeout and a 64 KiB cap on the output the run captures,
+  and a run that hit either MUST say so rather than report what it read as the whole of it.
+  The run MUST report what the refresh did, as a block printed after the TUI has exited: the command
+  it ran, the exit status, and the output with every control character replaced (Output).
+  A refresh that fails, is killed or cannot be started MUST be reported with its reason and MUST NOT
+  change the exit code of the run: the write already landed, so that run still exits 0.
+  A non-TUI run, a non-root TUI run and `--restore` keep the suggestion and run nothing.
