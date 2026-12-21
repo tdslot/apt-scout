@@ -1330,7 +1330,7 @@ fn box_inner(width: u16) -> u16 {
 /// How many rows a dialog needs for these lines at this width: every plan line wrapped to the box's
 /// inner width, the box's two border rows and the one row of its key footer (docs/spec/tui.md,
 /// TUI-14 and TUI-16).
-fn plan_rows(lines: &[String], width: u16) -> u16 {
+pub(crate) fn plan_rows(lines: &[String], width: u16) -> u16 {
     let inner = usize::from(box_inner(width)).max(1);
     let body: usize = lines.iter().map(|line| wrapped(line, inner).len()).sum();
     u16::try_from(body.saturating_add(3)).unwrap_or(u16::MAX)
@@ -1338,7 +1338,7 @@ fn plan_rows(lines: &[String], width: u16) -> u16 {
 
 /// Whether the terminal can draw every line of this plan, wrapped, with the dialog's frame and its
 /// footer: the question TUI-14 makes the confirmation open on.
-fn plan_fits(lines: &[String], area: Rect) -> bool {
+pub(crate) fn plan_fits(lines: &[String], area: Rect) -> bool {
     plan_rows(lines, area.width) <= area.height
 }
 
