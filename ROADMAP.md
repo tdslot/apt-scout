@@ -897,13 +897,13 @@ A merged slice is not a completed user inspection.
   0 — `TUI-DEMO 16 checks, 16 PASS, 0 FAIL, 13 captures` in `/tmp/apt-scout-captures/f647eb0-dirty`, manifest
   revision `f647eb0` (`/tmp/d118-demo-final.log`, `5bc91c5031e55945`).
   Docker matrix: `src/`, the tests, the fixtures and `scripts/docker-test.sh` are byte-identical between
-  `5144d3a` and `f647eb0`, so the matrix ran on `5144d3a`. `timeout 420 bash scripts/docker-test.sh` reached W24
-  and was cut by the 420-second bound at 51 PASS, 0 FAIL (`/tmp/d118-docker4.log`, `60c10abee01ee1c5`): this host
-  (Docker 27.5.1, a 2-vCPU VM running the amd64 image emulated) needs about eight minutes for the 63-check
-  suite, and the bound was not raised. `timeout 420 bash scripts/docker-test.sh --write-only` on the same head
-  printed `SUITE 36 PASS, 0 FAIL, 0 SKIP`, exit 0 (`/tmp/d118-docker-w.log`, `98528711198afd75`); together the
-  two bounded runs cover every check (all read-only cases and W1–W24 in the cut run, W1–W36 in the write-only
-  run) with no FAIL.
+  `5144d3a` and `f647eb0`, so the matrix ran on `5144d3a`. `timeout 420 bash scripts/docker-test.sh` on `5144d3a`
+  reached W24 and was cut by the 420-second bound at 51 PASS, 0 FAIL (`/tmp/d118-docker4.log`, `60c10abee01ee1c5`):
+  this host (Docker 27.5.1, a 2-vCPU VM running the amd64 image emulated) needs about eight minutes for the
+  63-check suite, and the bound was not raised. `timeout 420 bash scripts/docker-test.sh --write-only` on
+  `5144d3a` printed `SUITE 36 PASS, 0 FAIL, 0 SKIP`, exit 0 (`/tmp/d118-docker-w.log`, `98528711198afd75`);
+  together the two bounded runs cover every check (all read-only cases and W1–W24 in the cut run, W1–W36 in the
+  write-only run) with no FAIL.
   CI on #215: `changes`, `check`, `deny`, `docs-and-conventions`, `musl-build` and `pr-title` all pass.
   Verdicts naming `f647eb0`, model `deepseek/deepseek-flash` (no `model:` passed; the reviewer override in the
   machine's settings did not take effect in this runtime, as for D117): review OK WITH NOTES on the delta and
