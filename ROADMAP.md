@@ -709,9 +709,9 @@ A merged slice is not a completed user inspection.
   line), PASS WITH NOTES on `510fb5f`; security PASS WITH NOTES on `c476f21` (plan bytes not bound) and
   `301498e` (cap untested), PASS on `510fb5f`. [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 
-- [ ] **D117 — READY; the Oracle fifth-round re-audit approved this head (ruling below).** The TUI confirms with a
+- [x] **D117 — DONE as [#213](https://github.com/tdslot/apt-scout/pull/213) (`51dcffb`).** The TUI confirms with a
   second `Enter`, and a root TUI run that landed a write refreshes the package lists itself after the user leaves
-  the TUI. The human settled both on 2026-12-20; this branch carries the docs delta before any code, and
+  the TUI. The human settled both on 2026-12-20; the docs delta landed before any code in the same PR, and
   [ADR-0018](docs/decisions/0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) records why.
   The rulings, as the interview settled them: the TUI screen as built is the approved mockup and only the
   confirmation flow and the post-exit refresh move; the confirmation dialog takes `Enter` and drops `y`, so
@@ -802,9 +802,30 @@ A merged slice is not a completed user inspection.
   repeat residual) unchanged; implementation per this plan on this head is authorized. No additional human decision
   is needed; the remaining notes are non-blocking (plan header's head reference predates the ROADMAP commit, one
   pre-existing sentence-wrap style instance in `docs/spec/tui.md:88`, and keeping the unarmed redraw ordering on
-  Bound/Failed drains). The approval is recorded here before any code starts.
+  Bound/Failed drains). The approval was recorded here before any code started.
+  Merged as [#213](https://github.com/tdslot/apt-scout/pull/213) on 2026-12-21T09:15:00Z: the tested head is
+  `1579e8b2b7e6b88cb95c9a1a0f90d13488fe3e4a`, the base `888d449`, the squash merge
+  `51dcffb17028fbc7005854877ea04779bd8f761d`; the Oracle approval names `4f0a3cb` and the plan SHA-256
+  `9b745bce…`, and `1579e8b` is the head every gate, the CI and both verdicts below name.
+  Gates on `1579e8b`: fmt 0, clippy 0, `cargo test --locked` 487 passed and 1 ignored, `tests/cli.rs` 7 passed,
+  clippy under the write-harness cfg 0, `cargo deny check` 0, `bash -n scripts/docker-test.sh` 0,
+  `bash -n scripts/tui-demo.sh` 0, `scripts/tui-demo.sh --check` 0, `scripts/check-c-surface.sh` 0,
+  `python3 scripts/check-docs.py origin/develop` 0 (126 rows, 17 files, 0 failures), `git diff --check` 0,
+  `scripts/tui-demo.sh --smoke` 0, and `scripts/tui-demo.sh --capture-all` 0 (`TUI-DEMO 10 checks, 10 PASS, 0 FAIL`)
+  with the seven captures in `/tmp/apt-scout-captures/1579e8b-dirty` inspected by the lead. Full Docker matrix on the
+  same head, detached `bash scripts/docker-test.sh`: `SUITE 63 PASS, 0 FAIL, 0 SKIP` (log
+  `/tmp/d117-gates3-docker.log`, SHA-256 `391f35e054b0dfff960e3dd6265e22f9be44eb6b026fafd6fd4c226b6819e6ba`).
+  CI on #213: `changes`, `docs-and-conventions`, `check`, `deny`, `musl-build` and `pr-title` all pass.
+  Verdicts naming `1579e8b`, model `deepseek/deepseek-flash`: review OK with notes and security PASS WITH NOTES,
+  no P0, P1 or P2; the P3 notes are that `Step::WaitFailed`'s call site is not exercised by a unit test and that one
+  man-page line is exactly 80 bytes. Findings closed before merge: `man/apt-scout.1:105` mandoc `STYLE`, fixed on
+  `1579e8b`, and the `unsafe extern "C"` SAFETY comment with `wait_for_readers`' `need` 0→2, fixed in `1bf7766`;
+  the stale present-tense `docs/threat-model.md` sentences that described this code as not built close in the record
+  commit that marks this item DONE.
   What it does not do: no visual acceptance (`D16` stays the human's, and the fresh captures serve that inspection),
   and `D97`, `D98`, `D99`, `D107`, `D115` and `D16` are untouched.
+  Next: `D16`, the human's visual inspection on the captures of this head, and `D108`, the human `chore:`; no
+  delivery task is READY.
   [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,
   docs/spec/testing.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.

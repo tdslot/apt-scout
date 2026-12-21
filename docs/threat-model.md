@@ -20,8 +20,8 @@ Base: `origin/develop` with `8bbfa72` (D6f, PR #29) merged into `docs/d6e-threat
   the definition the sentence names, which is the re-check section 6 now states the rule for; the A10 and B7
   citations were last re-pointed at `a051efb`, in the docs PR that reconciled those two passages with D16c's merge
   and added Appendix A item 22; the ruling change of 2026-12-20 (Appendix A item 23) and the boundary it adds were
-  written against `888d449`, and the new sentences that describe code say so and are re-pointed when that code
-  lands.
+  written against `888d449`, and the code they describe landed as PR #213 (`51dcffb`), against which the sentences
+  that stated it as not built state it as shipped.
   Roadmap item: D6e (blocks D9, D10, D11, D12, and every later write).
 Authority: `ROADMAP.md` D6e/D6f/D9–D12, `SPEC.md` "Privilege boundary and threat model", "Apply", "Pipeline",
   "Testing", "TUI", and `AGENTS.md:108` (`Privilege-security gates`).
@@ -120,15 +120,17 @@ One child does not read the environment, and it does not inherit it either: `/us
    `the_write_proof_is_minted_only_in_the_verifier` (`src/verify.rs:627`) refuses a second mint site anywhere in
    `src/`.
    D25 closed that before D11a wired the writer in (PR #43).
-9. **The root TUI path spawns nothing after its write, and the ruling below changes that.** `tui::run` returns to the
-   run at `src/main.rs:3344`, which prints the terminal error if any and leaves through `tui_exit`
-   (`src/main.rs:3347–3348`); no `std::process::Command` runs on that path.
-   `Ended` carries `landed` and nothing about the Result screen or the restoration (`src/tui.rs:2541–2546`), and
-   `restore` discards every terminal error (`src/tui.rs:2286–2294`, `:2352–2358`), so the gate `APPLY-15` states
-   has neither fact to read yet.
-   The `/usr/bin/apt-get update` spawn `APPLY-15` now requires does not exist yet: `ROADMAP.md` D117 builds it, and
-   no code starts before the Oracle ruling-change audit that task records returns an approval on the revised
-   design.
+9. **The root TUI path spawns one process after its write, and the ruling below gives it.** `tui::run` returns to
+   the run at `src/main.rs:3359`, which prints the terminal error if any (`:3360–3362`), takes the exit code
+   through `tui_exit` (`:3363`), and then reads the five facts `should_refresh` gates the refresh on
+   (`:3365–3371`, `src/main.rs:3815`): the refresh call at `:3372` or the skipped-refresh line at `:3373–3381`.
+   `Ended` carries those facts — `landed`, `result_shown`, `result_exited` and `restored`
+   (`src/tui.rs:2580–2592`) — and `restore` attempts all three cleanup steps, answering `Confirmed` only when each
+   succeeded (`src/tui.rs:2294`, `:2317`).
+   The `/usr/bin/apt-get update` spawn `APPLY-15` requires is `run_refresh` (`src/main.rs:4264`) over
+   `refresh_command` (`:3876`), built from `APT_GET` `:3860`, the 120-second limit `:3861`, the one 64 KiB budget
+   `:3863` and the three-variable environment `:3864–3868`.
+   It landed as PR #213 (`51dcffb`), the code the Oracle ruling-change audit `ROADMAP.md` D117 records approved.
 
 ## 1. Assets and what root would touch
 
@@ -155,10 +157,10 @@ One child does not read the environment, and it does not inherit it either: `/us
 | The user's environment (`PATH`, `HOME`, `TMPDIR`, `XDG_*`, `http_proxy`) | A root process that resolves a
   command or a path through the environment executes attacker-chosen code | Must be cleared to a fixed minimum |
   Three reads, none of them a decision: `TMPDIR` (`src/verify.rs:133`), `NO_COLOR` (`src/main.rs:862`) and
-  `COLORTERM` (`:872`); `PATH`/`HOME` never read. **Cleared for the children that exist today**: `/usr/bin/dpkg
-  --print-architecture` (`src/main.rs:2741`) and `/usr/bin/gpgv` (`src/verify.rs:235–237`) run with the
-  environment cleared, so `LD_PRELOAD`/`LD_AUDIT` reach neither; the refresh child `APPLY-15` plans takes a
-  constructed three-variable environment when it lands (`ROADMAP.md` D117, not built yet) |
+  `COLORTERM` (`:872`); `PATH`/`HOME` never read. **Cleared for all three children**: `/usr/bin/dpkg
+  --print-architecture` (`src/main.rs:3740`) and `/usr/bin/gpgv` (`src/verify.rs:235–237`) run with the
+  environment cleared, so `LD_PRELOAD`/`LD_AUDIT` reach neither, and the refresh child `APPLY-15` builds its own
+  three-variable environment (`src/main.rs:3864–3868`, `ROADMAP.md` D117, PR #213) |
 | The user's own apt sources being *read* as root | Whatever root reads becomes what root writes back; a local
   user who can write a file under `/etc/apt` chooses its content | Re-read and compare against the plan | Read by
   name with `std::fs::read` (`src/sources.rs:663`) |
@@ -167,8 +169,9 @@ One child does not read the environment, and it does not inherit it either: `/us
   `gpgv` runs as the invoking uid today (`src/probe.rs:99`) |
 | APT-managed state, `/etc/apt/apt.conf.d`, the administrator's APT hooks | The refresh runs apt's own update as
   root: it writes APT state, reads the site's APT configuration, contacts every enabled repository and runs the
-  configured helpers and hooks | A root TUI run after a landed write: the refresh (`APPLY-15`) | Not built yet
-  (`ROADMAP.md` D117); the operation is APT's, outside the source writer and outside S14 (section 5) |
+  configured helpers and hooks | A root TUI run after a landed write: the refresh (`APPLY-15`) | Shipped as
+  PR #213 (`ROADMAP.md` D117, `src/main.rs:4264`); the operation is APT's, outside the source writer and outside
+  S14 (section 5) |
 
 ## 2. Attack surface of the write
 
@@ -212,10 +215,10 @@ Every value below reaches the one process that writes as root, because discovery
   which takes no arguments (`src/tui.rs:178-182`) | The user, and anything that can inject bytes into the TTY |
   Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
   is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
-  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`; today `y` on the
-  confirmation dialog is the one key that authorizes a write. `TUI-10` plans `Enter` as that key, with the
-  dialog armed only after its own frame was drawn and the terminal queue drained to empty, and a repeat
-  arriving after that armed draw counts as the confirming press (B7; `ROADMAP.md` D117, not built yet).
+  `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`; `Enter` on the
+  confirmation dialog is the one key that authorizes a write, and `y` there does nothing (`src/tui.rs:2500–2529`).
+  The dialog is armed only after its own frame was drawn and the terminal queue drained to empty, and a repeat
+  arriving after that armed draw counts as the confirming press (B7; `TUI-10`; `ROADMAP.md` D117, PR #213).
   Its panel and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection
   kind and reason — so mirror-controlled text
   reaches the terminal with no control character |
@@ -264,8 +267,8 @@ Existing:
 - Architecture and country are validated in preflight before geolocation or HTTP (`src/main.rs:618–633`).
 - Unknown options are hard errors (`src/main.rs:135`).
 - `gpgv` runs with `env_clear()` plus `LC_ALL=C` (`src/verify.rs:235–237`), and so does `dpkg --print-architecture`
-  (`src/main.rs:2740`), so A2 cannot reach either of the two children that exist today; the refresh child
-  `APPLY-15` plans takes a constructed three-variable environment when it lands (`ROADMAP.md` D117, not built).
+  (`src/main.rs:3740`), so A2 cannot reach either of the two cleared children; the third, the refresh child
+  `APPLY-15` builds, sets its own three variables (`src/main.rs:3864–3868`, `ROADMAP.md` D117, PR #213).
 
 Missing:
 - No `geteuid` check and no exit-3 path, so nothing today distinguishes a privileged run.
@@ -274,8 +277,8 @@ Missing:
   docs/spec/non-functional.md claims "a private 0700 temporary directory"; the directory is private, the parent is
   untrusted.
   Already recorded as a D6f P2.
-- Nothing clears the environment for the *program*, only for the two children it starts today; the refresh child
-  `APPLY-15` adds must take a constructed environment too (`ROADMAP.md` D117, not built).
+- Nothing clears the environment for the *program*, only for the three children it starts; the refresh child
+  `APPLY-15` runs on its own three variables and no inherited one (`src/main.rs:3864–3868`).
   A root run must build its own minimal environment rather than inherit one, with three exceptions that change no
   decision: the display-only `NO_COLOR` read, the `COLORTERM` read that picks the accent fallback, both made once at
   startup before any apt file is opened (docs/spec/output.md, Appendix A item 14), and the display-only locale read of
@@ -441,10 +444,11 @@ writer only through `trait Driver` (`src/tui.rs:178-182`), which `src/main.rs` i
 takes no arguments, so a key has nothing to pass it.
 The key match is `fn route` (`src/tui.rs:2379`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
 `Space`, `Enter`, `r`, `?` and a resize, everything else ignored.
-Today `y` in the confirmation dialog is the one key that reaches `commit()`, and `Enter` there does nothing.
-`ROADMAP.md` D117 plans to make `Enter` that key and drop `y`: the dialog would be armed only after its own
-frame was drawn successfully and the terminal queue had then been drained to empty, so input queued before or
-during the draw cannot confirm it; that flow does not exist yet.
+`Enter` in the confirmation dialog is the one key that reaches `commit()`, and `y` there does nothing
+(`src/tui.rs:2500–2529`).
+The dialog is armed only after its own frame was drawn successfully and the terminal queue has then been drained
+to empty, so input queued before or during the draw cannot confirm it (`src/tui.rs:2717`, `:2747`);
+`ROADMAP.md` D117 shipped that flow as PR #213.
 The area comes from `window_size()` (`src/tui.rs:21`, `:1888`) with a fixed 80x24 fallback, so building the
 terminal calls no `backend.size()` and therefore never resolves `tput` through `PATH`.
 
@@ -477,7 +481,6 @@ What the design imposes now so D13 does not have to revisit it:
   press and counts as the confirming press.
   The human accepted that residual on 2026-12-21, and Appendix B records it; the plan written is still the plan
   the dialog printed and the writer validated, and the key carries no data.
-  The arming drain and the `Enter` confirmation do not exist yet (`ROADMAP.md` D117).
   The keystroke still carries no data — `Enter` confirms, it passes nothing — and the bytes the writer
   receives came from the plan builder, not from the key.
   The path from a key to a byte is fixed and must stay so: the mirror is chosen by an **index**
@@ -512,9 +515,10 @@ What the design imposes now so D13 does not have to revisit it:
   The four paths are the report (`src/main.rs:774–776`), the closing line of a write, which interpolates the
   selected URI (`:2602`), a rejected entry echoed in a note (`rejected_note` at `:3339`, printed at `:3373`), and
   error or warning text that carries a URL (`:2318`, `:3549`).
-  The fifth is the post-exit refresh report `APPLY-15` requires, which prints the output of `/usr/bin/apt-get
-  update` as root and must replace every control character in it; it does not exist yet (`ROADMAP.md` D117), and
-  the `root-write` capture `TEST-11` names is where that path is proven in a container, under `--network none`.
+  The fifth is the post-exit refresh report `APPLY-15` requires: `refresh_report` (`src/main.rs:4285`) composes
+  the output of `/usr/bin/apt-get update` as root with every control character replaced, and the `root-write`
+  capture `TEST-11` names is where that path is proven in a container, under `--network none`
+  (`ROADMAP.md` D117, PR #213).
   Unit tests cover most of these sites: the helper, the report rows, the detail block, the recommendation, the
   closing line, the rejected note and sections, the verbose rejection line, the AS note, the geolocation note, the
   fallback warning, the inventory section and the error line. The six call sites D92 lists are escaped and not
@@ -898,8 +902,9 @@ What the write validates before its first byte, and why each check exists:
   A restoration is confirmed only when every cleanup step succeeded: disabling raw mode, leaving the alternate
   screen with bracketed paste disabled, and showing the cursor, each attempted whatever an earlier one returned
   (`TUI-11`); any single failure makes it unconfirmed and suppresses the refresh.
-  The spawn does not exist yet: `ROADMAP.md` D117 builds it, and the Oracle ruling-change audit returned CHANGES
-  REQUIRED on the plan, so no code starts until the re-audit of the corrected plan approves it.
+  The spawn exists: `run_refresh` (`src/main.rs:4264`) over `refresh_command` (`:3876`), through the bounded
+  runner (`:4116`), gated by `should_refresh` (`:3815`) and reported by `report_refresh` (`:4351`); it landed as
+  PR #213 (`ROADMAP.md` D117) after the Oracle ruling-change audit approved the plan.
   It must be invoked the way `gpgv` and `dpkg` are: the fixed absolute path `/usr/bin/apt-get` with the single
   argument `update`, a cleared environment carrying only `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and
   `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as the working directory, and standard input from `/dev/null`.
@@ -1524,7 +1529,8 @@ State of every delta the rulings in sections 7 and 8 require.
     replaced in what it prints, and an exit code a failed refresh cannot move.
     The record's own description moved in the same change: 4.5's ruling and section 5's opening line now name the
     one child, section 5 carries the boundary, its trust assumptions and its bound, B7 and A10 carry `Enter` as the
-    confirming key, the armed dialog and its drain limit, and section 0 records that the spawn does not exist yet.
+    confirming key, the armed dialog and its drain limit, and section 0 records the spawn and its five-fact
+    gate; the code landed as PR #213 (`51dcffb`).
     No S1–S17 assertion is weakened: S14 stays the assertion about `apply::apply`, and the refresh runs after that
     function has returned.
 
@@ -1580,4 +1586,4 @@ Recorded so nothing here is dropped silently; none of these is an open decision.
   report are the controls on what reaches the terminal; none of them extends S14 to the child.
   The process-group bound covers the original group only: a descendant that deliberately leaves that group is
   outside what it can end, and APT's own helpers remain the administrator's trust assumption above.
-  Owner: `APPLY-15` in docs/spec, and D117 builds the code.
+  Owner: `APPLY-15` in docs/spec; the code landed as PR #213 (`ROADMAP.md` D117).
