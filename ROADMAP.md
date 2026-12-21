@@ -909,18 +909,21 @@ A merged slice is not a completed user inspection.
   evidence only), so recording a cut run plus a write-only run as the Docker gate breached that policy. #215
   merged without a green full matrix on its tested head; that gate was skipped, and this paragraph corrects
   the record.
-  Docker matrix, post-merge and complete: after #215 and #216 merged, `bash scripts/docker-test.sh` ran to
-  completion on `bf88b9d` as a detached, unbounded job over the 420-second ceiling. Its log ends with
-  `SUITE 63 PASS, 0 FAIL, 0 SKIP` — every check of the matrix, no FAIL and no SKIP
+  Docker matrix, post-merge and complete: after #215 and #216 merged, `bash scripts/docker-test.sh` was run to
+  completion in the primary checkout at `bf88b9d`, reported as a detached, unbounded job, and its log ends
+  with `SUITE 63 PASS, 0 FAIL, 0 SKIP` — every check of the matrix, no FAIL and no SKIP
   (`/tmp/d118-docker-final.log`, 73 lines, 63 PASS lines, SHA-256
-  `cc9ad9f6b3e7ea86bdeb7f1f264da9b25b2f6ec82410d27529f5b518fd52561a`); its file times are 20:16:42 to
-  20:25:48 +0100 on 2026-12-21, about 9 min 6 s (`stat -f '%SB %Sm'`). The log names no revision and no
-  invocation: the tree is `bf88b9d` (tree `24852a3`) because the run was launched in the primary checkout,
-  whose reflog reads `bf88b9d HEAD@{2026-12-21 20:16:26 +0100}: pull --ff-only` — 16 seconds before the log
-  was created — with no later movement. `bf88b9d` is the merged `da242d2` plus `ROADMAP.md` alone
-  (`git diff --name-only da242d2 bf88b9d` names that one path), so the code, tests, fixtures and script bytes
-  the matrix tested are `da242d2`'s. D118's code is unchanged by this correction; only this ledger paragraph
-  changed.
+  `cc9ad9f6b3e7ea86bdeb7f1f264da9b25b2f6ec82410d27529f5b518fd52561a`). The log carries no revision, no command
+  and no start time — itself a deviation from `.pi/agents/apt-scout-lead.md:159`, which requires a gate log
+  to name the candidate SHA and the command — so the checkout, the job mode and the tested revision are the
+  producing run's report, not proven by the log; what the artefacts themselves show is that content and the
+  file times 20:16:42 to 20:25:48 +0100 on 2026-12-21, about 9 min 6 s (`stat -f '%SB %Sm'`), past the
+  420-second ceiling. Corroborating the report: the primary checkout's reflog reads `bf88b9d
+  HEAD@{2026-12-21 20:16:26 +0100}: pull --ff-only`, 16 seconds before the log was created, with no later
+  movement and HEAD still `bf88b9d`; and `bf88b9d`'s tree `24852a3` is the merged `da242d2` plus `ROADMAP.md`
+  alone (`git diff --name-only da242d2 bf88b9d` names that one path), so the code, tests, fixtures and script
+  bytes the matrix tested would be `da242d2`'s. D118's code is unchanged by this correction; only this ledger
+  paragraph changed.
   CI on #215: `changes`, `check`, `deny`, `docs-and-conventions`, `musl-build` and `pr-title` all pass.
   Verdicts naming `f647eb0`, model `deepseek/deepseek-flash` (no `model:` passed; the reviewer override in the
   machine's settings did not take effect in this runtime, as for D117): review OK WITH NOTES on the delta and
