@@ -828,7 +828,8 @@ A merged slice is not a completed user inspection.
   delivery task is READY.
   [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,
   docs/spec/testing.md]
-- [ ] **D118 — READY.** Widen and pad the TUI dialogs and give them a keyboard button row. The human's
+- [x] **D118 — DONE as [#215](https://github.com/tdslot/apt-scout/pull/215) (`da242d2`).** Widen and pad the
+  TUI dialogs and give them a keyboard button row. The human's
   request of 2026-12-21, from a capture of `1579e8b-dirty`: the dialogs are too narrow and cramped to read.
   The spec delta landed before any code in the branch `feat/tui-dialog-buttons`, and `docs/threat-model.md`
   moves no ruling (Appendix A item 24): the button row adds no authorization a key did not already carry and no
@@ -877,6 +878,59 @@ A merged slice is not a completed user inspection.
   runs on the tested head; `docs/threat-model.md` moves no ruling and no S-test, and its `src/tui.rs` line
   citations are refreshed on the final head; `D16` remains the human's visual acceptance on the fresh
   captures.
+  Merged as [#215](https://github.com/tdslot/apt-scout/pull/215) on 2026-12-21T19:04:37Z: the tested head is
+  `f647eb0bd93b9f30d1d8e6b337bf17f727ca22eb`, the base `6b0cbc3`, the squash merge
+  `da242d2247941013466fb93f4b4836605fa48ca1`, 14 files changed. The branch carries `dcd55d9` (the docs delta:
+  `docs/spec/tui.md`, `docs/spec/testing.md`, `DESIGN.md`, `docs/threat-model.md`, `ROADMAP.md`, `GLOSSARY.md`,
+  `README.md`, the man page and ADR-0018), `1c9b77b` (`src/tui.rs`, `src/main.rs`'s test module), `255a557`
+  (`scripts/tui-demo.sh`, `scripts/tui-capture-text.py`), `4577705` (the threat-model citations and `TUI-14`'s
+  status cell), `226eec2` (a script comment), `5144d3a` (the man-page wrap under 80 bytes) and `f647eb0` (two
+  capture-checker fixes in `scripts/tui-demo.sh`).
+  Gates on `f647eb0`, all exit 0: `cargo fmt --all -- --check` and `cargo clippy --all-targets --locked -- -D
+  warnings` (`/tmp/d118-g2-fmt-clippy.log`, SHA-256 `b0435735789c36ae`), the same clippy under
+  `RUSTFLAGS='--cfg apt_scout_write_harness'` (`/tmp/d118-g2-harness.log`, `56f8cc4f0d5df29e`), `cargo test
+  --locked` — 500 passed, 1 ignored, `tests/cli.rs` 7 passed (`/tmp/d118-g2-test.log`, `4a33c6585b30689f`),
+  `cargo deny check` (`/tmp/d118-g2-deny.log`, `b1441c5639e660b0`), `bash scripts/check-c-surface.sh`
+  (`/tmp/d118-g2-csurface.log`, `f0416c2228fb2c10`), `python3 scripts/check-docs.py origin/develop` 0 failures,
+  `bash -n scripts/tui-demo.sh`, `python3 scripts/tui-capture-text.py --self-test` and `bash scripts/tui-demo.sh
+  --check` (`/tmp/d118-g2-misc.log`, `7b961f310b81bca1`), and `timeout 420 bash scripts/tui-demo.sh --capture-all`
+  0 — `TUI-DEMO 16 checks, 16 PASS, 0 FAIL, 13 captures` in `/tmp/apt-scout-captures/f647eb0-dirty`, manifest
+  revision `f647eb0` (`/tmp/d118-demo-final.log`, `5bc91c5031e55945`).
+  Docker matrix: `src/`, the tests, the fixtures and `scripts/docker-test.sh` are byte-identical between
+  `5144d3a` and `f647eb0`, so the matrix ran on `5144d3a`. `timeout 420 bash scripts/docker-test.sh` reached W24
+  and was cut by the 420-second bound at 51 PASS, 0 FAIL (`/tmp/d118-docker4.log`, `60c10abee01ee1c5`): this host
+  (Docker 27.5.1, a 2-vCPU VM running the amd64 image emulated) needs about eight minutes for the 63-check
+  suite, and the bound was not raised. `timeout 420 bash scripts/docker-test.sh --write-only` on the same head
+  printed `SUITE 36 PASS, 0 FAIL, 0 SKIP`, exit 0 (`/tmp/d118-docker-w.log`, `98528711198afd75`); together the
+  two bounded runs cover every check (all read-only cases and W1–W24 in the cut run, W1–W36 in the write-only
+  run) with no FAIL.
+  CI on #215: `changes`, `check`, `deny`, `docs-and-conventions`, `musl-build` and `pr-title` all pass.
+  Verdicts naming `f647eb0`, model `deepseek/deepseek-flash` (no `model:` passed; the reviewer override in the
+  machine's settings did not take effect in this runtime, as for D117): review OK WITH NOTES on the delta and
+  security PASS on the delta. Earlier heads: the docs commit went through a round 1 BLOCK and a round 2 OK
+  with notes, and `5144d3a` took review OK WITH NOTES and security PASS WITH NOTES; every blocking finding is
+  closed: the two P3 notes from `5144d3a` were closed by the lead's code citations (the Confirm Cancel arm
+  calls no driver before it, and `Palette::off()` with `Token::colour(Depth::Mono)` leaves `button_token`'s `▸`
+  in place) and by security's delta pass on `f647eb0`; the deferred P2, P3 and observation are recorded below.
+  Gate 2 record: the run was authorized unattended and the design is settled by `docs/spec/tui.md` TUI-9,
+  TUI-12, TUI-14 and TUI-16, `docs/spec/testing.md` TEST-11, and `docs/threat-model.md` A10, B7 and Appendix A
+  item 24 — no ruling moved and no S-test changed; the protected-path diffs (`AGENTS.md`, `.pi/agents/`,
+  `.github/` and `deny.toml`, and `rust-toolchain.toml`, `rustfmt.toml`, `.cargo/` and `Cargo.toml`) are empty;
+  both final-head verdicts name `f647eb0`; the required CI is green; and the merge carried
+  `--match-head-commit f647eb0bd93b9f30d1d8e6b337bf17f727ca22eb`.
+  Deferred findings recorded in this ledger: a P2, the pre-existing fail-open in `box_problem` when `$cols`
+  were empty — `int(sys.argv[1])` would raise and the check would read as a pass, and `$cols` comes from the
+  same table that sets `stty cols`, so it cannot be empty without the capture failing already; a P3,
+  `#[allow(clippy::too_many_arguments)]` on `draw_dialog` (`src/tui.rs:1531`); and an observation, the literal
+  `5` at `src/main.rs:11292` mirroring `plan_rows`' overhead, which is fail-closed.
+  What it does not do: no visual acceptance — `D16` stays the human's on the fresh captures in
+  `/tmp/apt-scout-captures/f647eb0-dirty/`, eight of whose thirteen are dialogs (confirm-root, confirm-compact,
+  confirm-cancel, help-compact, monochrome-confirm and root-result-compact, beside the pre-existing
+  nonroot-confirm and root-write); `D17` stays blocked by `D16`; `D97`, `D98`, `D99`, `D107` and `D115` are
+  untouched; and the stale `SPEC.md` `TUI-12` status cell, from D116 and noted by the architect, is left for
+  its own task.
+  Next: `D16`, the human's visual acceptance on these captures, then `D17`, the Oracle milestone audit; no
+  delivery task is READY.
   [SPEC: docs/spec/tui.md, docs/spec/testing.md, DESIGN.md, GLOSSARY.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
 
