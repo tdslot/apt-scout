@@ -63,13 +63,14 @@ demo_cfg='--cfg apt_scout_offline_demo'
 # delay; a run that is slower would keep the keys and fail its own assertions here, loudly.
 keys_delay=4
 
-# The seven captures, in the order `--capture-all` takes them: name|rows|cols|uid|extra args|keys|exit.
+# The captures, in the order `--capture-all` takes them: name|rows|cols|uid|extra args|keys|exit.
 # The keys are printf escapes and reach the run through the pty, which is the only thing the run
 # reads (a pipe on standard input would not be the terminal it draws on). A case's keys are a
 # comma-separated token list: `feed_keys` writes one token, sleeps `key_gap` seconds, and writes the
 # next, because a key that arrives while the confirmation frame is being drawn, or is still queued
 # when the arming drain runs, is discarded (TEST-11; TUI-10). `\x1b[B` stays one token, so an arrow
-# is never split across a sleep.
+# is never split across a sleep. The six dialog captures end with Ctrl-C while the dialog is on
+# screen, so no write happens in any of them: a person inspecting them sees the dialog itself.
 cases='
 wide|50|160|1000||\x1b|0
 medium|40|120|1000||\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b|0
@@ -78,7 +79,15 @@ undersized|8|30|1000||\r,\r,\x1b,\x1b|0
 monochrome|30|100|1000|--no-color|\x1b|0
 nonroot-confirm|40|120|1000||\x1b[B,\r,\r,\r,\r|3
 root-write|40|120|0||\r,\r,\r,\r|0
+confirm-root|40|120|0||\r,\r,\x03|0
+confirm-compact|24|80|1000||\r,\r,\x03|0
+confirm-cancel|40|120|0||\r,\r,\x1b[C,\x03|0
+help-compact|24|80|1000||?,\x03|0
+monochrome-confirm|30|100|1000|--no-color|\r,\r,\x03|0
+root-result-compact|24|80|0||\r,\r,\r,\r|0
 '
+# The count the checklist prints comes from the table itself, never from a second copy of it.
+case_count=$(printf '%s\n' "$cases" | grep -c '|')
 # What each capture's key script means, for the manifest a reader sees beside the picture.
 key_legend() {
   case $1 in
@@ -87,6 +96,11 @@ key_legend() {
     undersized) echo 'Enter x2 then Esc x2 (the plan does not fit, so no dialog)' ;;
     nonroot-confirm) echo 'Down, Enter, Enter, Enter, Enter (warning, dialog, sudo line, quit)' ;;
     root-write) echo 'Enter, Enter, Enter, Enter (warning, dialog, write, quit)' ;;
+    confirm-root|confirm-compact) echo 'Enter, Enter, Ctrl-C (warning, dialog, leave without writing)' ;;
+    confirm-cancel) echo 'Enter, Enter, Right, Ctrl-C (warning, dialog, focus Cancel, leave)' ;;
+    help-compact) echo '? then Ctrl-C (help, leave)' ;;
+    monochrome-confirm) echo 'Enter, Enter, Ctrl-C (warning, dialog, leave without writing)' ;;
+    root-result-compact) echo 'Enter x4 (warning, dialog, write, leave from the Result)' ;;
   esac
 }
 
@@ -105,17 +119,17 @@ The scene (tests/fixtures/tui/launchpad.html and src/demo.rs): a long host, a wi
 country, a control-character country, six accepted mirrors and four refused ones. Geolocation
 answers a failure on purpose, so the table's AS column and the panel's ip:/as: read unknown.
 
---capture-all would take these seven captures, in one run each, under /tmp/apt-scout-captures/<rev>/:
+--capture-all would take these $case_count captures, in one run each, under /tmp/apt-scout-captures/<rev>/:
 EOF
   # Read from the table that drives the run, never from a copy of it. The copy this block used to carry
   # named three sizes and three key scripts the run no longer took: undersized as 40x14, where the plan
   # fits and no refusal line is drawn, and both confirmation cases at a size where the plan does not fit
   # and Enter is inert. A checklist a person reads before a visual inspection is the last place to keep a
   # second copy of the run's parameters (review of #196).
-  printf '  %-17s %-8s %-6s %s\n' name size uid 'keys'
+  printf '  %-21s %-8s %-6s %s\n' name size uid 'keys'
   while IFS='|' read -r cname crows ccols cuid cextra _; do
     [ -n "$cname" ] || continue
-    printf '  %-17s %-8s %-6s %s%s\n' "$cname" "${ccols}x${crows}" "$cuid" \
+    printf '  %-21s %-8s %-6s %s%s\n' "$cname" "${ccols}x${crows}" "$cuid" \
       "$(key_legend "$cname")" "${cextra:+ with $cextra}"
   done <<< "$cases"
   cat <<'EOF'
@@ -392,6 +406,12 @@ screen() {
   python3 "$here/tui-capture-text.py" "$1"
 }
 
+# The same picture cut at the alternate-screen leave: what the dialog showed before the run exited
+# and the normal screen printed the refresh report and the harness markers.
+screen_before_exit() {
+  python3 "$here/tui-capture-text.py" "$1" --before-exit
+}
+
 # The refresh report is printed on the normal screen after the alternate screen exits: the stream
 # past the last `?1049l` switch is where a reader sees it, and only the report's shape is asserted
 # there, never apt-get's exit code: with `--network none` APT can report fetch warnings and exit 0 or
@@ -452,6 +472,33 @@ missing() {
         return 0
       fi
     fi
+  done
+  return 0
+}
+
+# The last screen a capture drew, or with `--before-exit` the picture cut at the alternate-screen
+# leave: `missing` reads the glyphs the run drew at any time, while a focus mark or a focused-button
+# footer can only be asserted on one picture, so the two questions have separate readers.
+screen_has() {          # [--before-exit] name pattern...
+  local reader=screen
+  if [ "$1" = --before-exit ]; then reader=screen_before_exit; shift; fi
+  local name=$1; shift
+  local text; text=$($reader "$dir/$name.ansi" 2>/dev/null || true)
+  for pattern in "$@"; do
+    grep -a -q -F -- "$pattern" <<<"$text" \
+      || { printf '%s' "the last screen does not show '$pattern'"; return 0; }
+  done
+  return 0
+}
+
+screen_missing() {      # [--before-exit] name pattern...
+  local reader=screen
+  if [ "$1" = --before-exit ]; then reader=screen_before_exit; shift; fi
+  local name=$1; shift
+  local text; text=$($reader "$dir/$name.ansi" 2>/dev/null || true)
+  for pattern in "$@"; do
+    grep -a -q -F -- "$pattern" <<<"$text" \
+      && { printf '%s' "the last screen shows '$pattern', which it must not"; return 0; }
   done
   return 0
 }
@@ -556,12 +603,16 @@ print(problem, end="")
 '
 }
 
-# A dialog capture draws a centred box over the table frame: the title rides the box's top border, the
-# key row sits inside its border, and the frame is still drawn outside the box on each side. A dialog
-# that fills the frame fails (docs/spec/testing.md, TEST-11; docs/spec/tui.md, TUI-16).
+# A dialog capture draws a centred box over the table frame: the title rides the box's top border,
+# two blank cells of padding sit on each side of every interior row, the button row is above the
+# footer, the key row sits inside its border as the last row, and the frame is still drawn outside
+# the box on each side. A dialog that fills the frame fails, and so does one without the padding or
+# the button row (docs/spec/testing.md, TEST-11; docs/spec/tui.md, TUI-16).
 box_problem() {
+  local reader=screen
+  if [ "$1" = --before-exit ]; then reader=screen_before_exit; shift; fi
   local file="$dir/$1.ansi"
-  screen "$file" 2>/dev/null | python3 -c '
+  $reader "$file" 2>/dev/null | python3 -c '
 import sys
 
 TITLES = (" Help ", " Before you confirm ", " Apply changes? ", " Quit? ", " Result ")
@@ -581,15 +632,37 @@ for index, row in enumerate(rows):
     else:
         bottom = next(
             (below for below in range(index + 1, len(rows))
-             if rows[below][left:left + 1] == "\u2514" and rows[below][right:right + 1] == "\u2518"),
+             if len(rows[below]) > right
+             and rows[below][left:left + 1] == "\u2514" and rows[below][right:right + 1] == "\u2518"),
             None,
         )
         if bottom is None:
             problem = "the box has no bottom border"
-        elif not rows[bottom - 1][left + 1:right].strip():
-            problem = "the box carries no key row inside its border"
         else:
-            problem = ""
+            padding = ""
+            for inside in range(index + 1, bottom):
+                line = rows[inside]
+                for column in (left + 1, left + 2, right - 2, right - 1):
+                    if column >= len(line) or line[column] != " ":
+                        padding = (
+                            "the box does not pad two blank cells on each side: row %d, column %d"
+                            % (inside, column)
+                        )
+                        break
+                if padding:
+                    break
+            if padding:
+                problem = padding
+            elif len(rows) <= bottom or bottom - 2 <= index:
+                problem = "the box carries no button row above its footer"
+            elif not rows[bottom - 2][left + 1:right].strip():
+                problem = "the box carries no button row above its footer"
+            elif "[" not in rows[bottom - 2][left + 1:right] or "]" not in rows[bottom - 2][left + 1:right]:
+                problem = "the button row carries no brackets"
+            elif not rows[bottom - 1][left + 1:right].strip():
+                problem = "the box carries no key row inside its border"
+            else:
+                problem = ""
     break
 print(problem, end="")
 '
@@ -643,6 +716,41 @@ while IFS='|' read -r name rows cols run_uid extra keys want_text; do
           "undo: sudo apt-scout --restore" "@@EXIT 0")
         [ -n "$why" ] || why=$(box_problem root-write)
         [ -n "$why" ] || why=$(refresh_report_problem root-write) ;;
+      confirm-root)
+        why=$(missing confirm-root "Before you confirm" "Apply changes?" "Enter write")
+        [ -n "$why" ] || why=$(screen_has --before-exit confirm-root "Apply changes?" \
+          "▸ [ OK ]" "[ Cancel ]" "Enter write" "Esc back" "←→/Tab focus")
+        [ -n "$why" ] || why=$(screen_missing --before-exit confirm-root \
+          "Enter print sudo line" "Enter cancel")
+        [ -n "$why" ] || why=$(box_problem --before-exit confirm-root) ;;
+      confirm-compact)
+        why=$(screen_has --before-exit confirm-compact "Apply changes?" "▸ [ OK ]" \
+          "[ Cancel ]" "Enter print sudo line" "Esc back" "←→/Tab focus")
+        [ -n "$why" ] || why=$(missing confirm-compact -- "Enter write" "Enter cancel")
+        [ -n "$why" ] || why=$(box_problem --before-exit confirm-compact) ;;
+      confirm-cancel)
+        why=$(screen_has --before-exit confirm-cancel "Apply changes?" "▸ [ Cancel ]" \
+          "  [ OK ]" "Enter cancel" "Esc back" "←→/Tab focus")
+        [ -n "$why" ] || why=$(screen_missing --before-exit confirm-cancel "Enter write")
+        [ -n "$why" ] || why=$(box_problem --before-exit confirm-cancel) ;;
+      help-compact)
+        why=$(screen_has --before-exit help-compact "Help" "▸ [ Close ]" \
+          "Enter close" "Esc/? close" "Ctrl-C quit")
+        [ -n "$why" ] || why=$(screen_missing --before-exit help-compact "[ OK ]" "[ Cancel ]")
+        [ -n "$why" ] || why=$(box_problem --before-exit help-compact) ;;
+      monochrome-confirm)
+        why=$(screen_has --before-exit monochrome-confirm "Apply changes?" "▸ [ OK ]" \
+          "[ Cancel ]" "Enter print sudo line")
+        [ -n "$why" ] || why=$(missing monochrome-confirm -- "Enter write")
+        [ -n "$why" ] || why=$(colour_problem monochrome-confirm)
+        [ -n "$why" ] || why=$(box_problem --before-exit monochrome-confirm) ;;
+      root-result-compact)
+        why=$(screen_has --before-exit root-result-compact "Result" "▸ [ Close ]" \
+          "Enter close" "Esc/q quit")
+        [ -n "$why" ] || why=$(screen_missing --before-exit root-result-compact "refresh:")
+        [ -n "$why" ] || why=$(box_problem --before-exit root-result-compact)
+        [ -n "$why" ] || why=$(missing root-result-compact "/usr/bin/apt-get update" "@@EXIT 0")
+        [ -n "$why" ] || why=$(refresh_report_problem root-result-compact) ;;
     esac
   fi
   if [ -z "$why" ]; then
@@ -666,7 +774,7 @@ else
 fi
 
 # The counters hold every check this run made, and the marker and the reader's self-test are checks
-# rather than captures, so the two counts are reported apart instead of calling ten things seven.
+# rather than captures, so the two counts are reported apart instead of calling everything a capture.
 captures=$(grep -c '^capture ' "$manifest" 2>/dev/null || true)
 echo "TUI-DEMO $((passed + failed)) checks, $passed PASS, $failed FAIL, ${captures:-0} captures in $dir"
 echo "A capture is a picture to inspect, not visual acceptance: the acceptance is the user's."

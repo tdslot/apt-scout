@@ -6,7 +6,7 @@ position and the words of one line are not adjacent in the bytes. Reading the fi
 answers the wrong question. This reconstructs the screen the terminal would have shown, which is what
 an assertion about a capture means.
 
-Usage: tui-capture-text.py CAPTURE [--rows N] [--cols N]
+Usage: tui-capture-text.py CAPTURE [--rows N] [--cols N] [--before-exit]
 Exit status is 0 with the text on standard output; 2 when the file cannot be read.
 """
 import re
@@ -25,13 +25,16 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # draws on the alternate screen is the picture its keys acted on, so leaving keeps that picture: the
 # rows this reader reconstructs are the table the run drew, never the two screens merged.
 ALT_ENTER = {("?1049", "h"), ("?1047", "h"), ("?47", "h")}
+# Leaving it is the other half of the switch: with `--before-exit` the picture stops there, so what
+# the run printed after the alternate screen was left cannot land on the dialog's rows.
+ALT_LEAVE = {("?1049", "l"), ("?1047", "l"), ("?47", "l")}
 
 
 def width(ch):
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
 
 
-def render(data, rows, cols):
+def render(data, rows, cols, before_exit=False):
     grid = [[" "] * cols for _ in range(rows)]
     row = col = 0
     pos = 0
@@ -39,6 +42,10 @@ def render(data, rows, cols):
         match = CSI.match(data, pos)
         if match:
             args, cmd = match.group(1), match.group(2)
+            if before_exit and (args, cmd) in ALT_LEAVE:
+                # The picture the dialog had on screen when the terminal was handed back: every
+                # byte the run printed after the leave is dropped (docs/spec/testing.md, TEST-11).
+                break
             if cmd in ("H", "f"):
                 parts = (args.split(";") + ["1", "1"])[:2]
                 row = max(0, int(parts[0] or 1) - 1)
@@ -88,6 +95,9 @@ SELF_TEST_INPUT = (
 # The alternate-screen switch a full-screen TUI makes around its table: what it draws before the
 # switch is the screen before it, and leaving does not bring that screen back.
 ALT_INPUT = "main screen\x1b[?1049halt screen\x1b[?1049l"
+# What a root run prints after the alternate screen is left: the markers and the refresh report
+# land on the normal screen, never on the dialog the run drew before it.
+EXIT_INPUT = ALT_INPUT + "@@RESTORED\nrefresh: /usr/bin/apt-get update"
 
 
 def self_test():
@@ -116,6 +126,19 @@ def self_test():
         print("self-test: leaving an alternate screen lost the picture it drew", file=sys.stderr)
         return 1
     print("self-test: an alternate screen is its own picture")
+    # `--before-exit`: the cut picture keeps the dialog and drops every byte printed after the leave.
+    cut = render(EXIT_INPUT, 4, 40, before_exit=True)
+    full = render(EXIT_INPUT, 4, 40)
+    if "alt screen" not in cut:
+        print("self-test: --before-exit lost the picture drawn before the leave", file=sys.stderr)
+        return 1
+    if "refresh:" in cut or "@@RESTORED" in cut:
+        print("self-test: --before-exit kept text after the leave", file=sys.stderr)
+        return 1
+    if "refresh:" not in full:
+        print("self-test: without the flag the later text disappeared", file=sys.stderr)
+        return 1
+    print("self-test: --before-exit stops at the alternate-screen leave")
     return 0
 
 
@@ -127,10 +150,13 @@ def main(argv):
         return 2
     path = argv[0]
     rows, cols = 200, 400
+    before_exit = False
     rest = argv[1:]
     while rest:
         key = rest.pop(0)
-        if key in ("--rows", "--cols") and rest:
+        if key == "--before-exit":
+            before_exit = True
+        elif key in ("--rows", "--cols") and rest:
             value = int(rest.pop(0))
             if key == "--rows":
                 rows = value
@@ -148,7 +174,7 @@ def main(argv):
         parts = first.split()
         if len(parts) == 3:
             rows, cols = int(parts[1]), int(parts[2])
-    text = render(data, rows, cols)
+    text = render(data, rows, cols, before_exit)
     lines = [line for line in text.split("\n")]
     while lines and not lines[-1].strip():
         lines.pop()
