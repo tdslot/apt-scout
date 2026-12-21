@@ -194,7 +194,15 @@ cannot be checked. \fBEnter\fR builds the plan a write would perform and shows
 it: the files, the old URI and the new one, and the backup path the write will
 create. The dialog also names, as root, that leaving the Result screen after
 the write runs \fB/usr/bin/apt\-get update\fR, so the consequence is read
-before you confirm. As root, \fBEnter\fR on that dialog writes the plan it
+before you confirm. A dialog draws its buttons in a row: \fB[ OK ]\fR and
+\fB[ Cancel ]\fR for a decision, or \fB[ Close ]\fR for a dialog with one way
+out.
+The dialog's action button is focused when it opens: \fB[ OK ]\fR on a two\-button
+dialog and \fB[ Close ]\fR on a dialog with one way to leave. Left and Right or
+\fBTab\fR and \fBShift+Tab\fR move the focus between two buttons, \fBEnter\fR
+activates the focused button and \fBEsc\fR closes the dialog without its
+action. As root,
+\fBEnter\fR on \fB[ OK ]\fR writes the plan it
 displayed; the keys already queued when the dialog opens and during its
 drawing are dropped, so a held \fBEnter\fR that repeats while the dialog is
 being drawn writes nothing, while a repeat arriving after the dialog has been
@@ -203,7 +211,7 @@ on a terminal that reports no key release, and the plan written is the plan
 the dialog showed. The Result screen names how to undo the write with
 \fBsudo apt\-scout \-\-restore\fR and the refresh that runs when you leave it.
 As any other uid,
-\fBEnter\fR on that dialog prints the run's single \fBsudo\fR line, which
+\fBEnter\fR on \fB[ OK ]\fR prints the run's single \fBsudo\fR line, which
 repeats this run's flags, writes nothing and exits 3. It
 needs a terminal on standard output, and a run without one fails as a usage
 error with exit 2 naming that requirement; it is also refused with
@@ -701,7 +709,8 @@ TUI-8 names (warnings about an http-only or far-lagging mirror, a failed custom
 mirror, a failed write explained on screen). Besides the arrows, \fBSpace\fR and
 \fBEnter\fR, it acts on \fBTab\fR and \fBShift+Tab\fR,
 which move the focus between the table, the detail panel and the buttons and
-leave a mark on the focused one; \fBr\fR, which probes the same candidates
+leave a mark on the focused one, and between the two buttons of an open dialog;
+\fBr\fR, which probes the same candidates
 again, rebuilds the table from the new result and discards every plan built
 before it; \fB?\fR, which opens the key map itself; and \fBEsc\fR, which asks
 before it drops a selection that was changed and leaves at once when none was.

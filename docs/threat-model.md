@@ -216,7 +216,9 @@ Every value below reaches the one process that writes as root, because discovery
   Yes, as authorization only — the TUI authorizes the confirm step and nothing it reads becomes data: the plan
   is built and validated before the dialog prints it, and a non-root run writes nothing (B7). It acts on
   `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`, `Space`, `Enter`, `r` and `?`; `Enter` on the
-  confirmation dialog is the one key that authorizes a write, and `y` there does nothing (`src/tui.rs:2500–2529`).
+  confirmation dialog's focused `[ OK ]` button is the one key that authorizes a write, `Enter` on its
+  `[ Cancel ]` button closes the dialog without writing or printing the `sudo` line, and `y` there does
+  nothing (`src/tui.rs:2500–2529`).
   The dialog is armed only after its own frame was drawn and the terminal queue drained to empty, and a repeat
   arriving after that armed draw counts as the confirming press (B7; `TUI-10`; `ROADMAP.md` D117, PR #213).
   Its panel and its refused rows render the run's own escaped strings — URL, country, AS name, host, rejection
@@ -444,7 +446,8 @@ writer only through `trait Driver` (`src/tui.rs:178-182`), which `src/main.rs` i
 takes no arguments, so a key has nothing to pass it.
 The key match is `fn route` (`src/tui.rs:2379`): `q`, `Esc`, Ctrl-C, the arrows, `j`, `k`, `Tab`, `BackTab`,
 `Space`, `Enter`, `r`, `?` and a resize, everything else ignored.
-`Enter` in the confirmation dialog is the one key that reaches `commit()`, and `y` there does nothing
+`Enter` on the confirmation dialog's focused `[ OK ]` button is the one key that reaches `commit()`, `Enter` on
+its `[ Cancel ]` button closes the dialog and never reaches it, and `y` there does nothing
 (`src/tui.rs:2500–2529`).
 The dialog is armed only after its own frame was drawn successfully and the terminal queue has then been drained
 to empty, so input queued before or during the draw cannot confirm it (`src/tui.rs:2717`, `:2747`);
@@ -1534,6 +1537,30 @@ State of every delta the rulings in sections 7 and 8 require.
     No S1–S17 assertion is weakened: S14 stays the assertion about `apply::apply`, and the refresh runs after that
     function has returned.
 
+24. **APPLIED — `docs/spec/tui.md`, `TUI-6`, `TUI-7`, `TUI-9`, `TUI-10`, `TUI-12`, `TUI-14` and `TUI-16`;
+    `docs/spec/testing.md`, `TEST-11`; `DESIGN.md`, the token roles, glyph alphabet, dialog geometry and
+    density rules; `GLOSSARY.md`, "Dialog button".**
+    The delta written before the code for the human's 2026-12-21 dialog request, carried by `ROADMAP.md` D118:
+    dialogs draw a wider padded box, wrap their content, and show a button row of `[ OK ]` and `[ Cancel ]`
+    (`[ Close ]` on a dialog with one way to leave), with the dialog's action button focused when it opens —
+    `[ OK ]` on a two-button dialog and `[ Close ]` on a single-button one — `←`/`→` and
+    `Tab`/`Shift+Tab` moving the focus between two buttons, `Enter` activating the focused button, and `Esc`
+    closing the dialog as before.
+    `TEST-11` carries the six dialog captures of `scripts/tui-demo.sh` that show the button row, the
+    compact sizes and the monochrome `▸` mark.
+    The button row adds no authorization a key did not already carry and no mouse path: the TUI enables no mouse
+    capture, `Enter` on the confirmation's focused `[ OK ]` button is still the one key that authorizes or
+    reaches a write, `Enter` on `[ Cancel ]` neither calls `commit()` nor prints the `sudo` line, and
+    `Driver::commit()` still takes no arguments, so a keystroke carries no data.
+    `TUI-10` keeps every D117 arming rule and states that arming keys on `Enter` alone: an unarmed `Enter` is
+    discarded whichever button is focused, moving the focus confirms nothing and changes no arming state by
+    itself, and the redraw a focus key causes arms only through the same draw-and-drain rule.
+    The record's own description moved in the same change: A10 and B7 now say `Enter` on the confirmation's
+    focused `[ OK ]` button is the one key that authorizes or reaches a write and `Enter` on `[ Cancel ]`
+    never does.
+    No ruling in sections 7 or 8 moves and no S1–S17 assertion changes: the button row reaches only the
+    confirmation, warning, quit, help and result dialogs the record already rules on, through the same writer
+    and the same no-argument commit.
 
 ---
 
