@@ -3891,6 +3891,10 @@ fn refresh_command() -> std::process::Command {
 }
 
 #[cfg(unix)]
+// SAFETY: the declaration matches the POSIX `kill(2)` libc signature and C ABI — two `i32`
+// arguments, returning `i32` — and touches no Rust-managed memory, so no argument or result can
+// violate a Rust invariant. It exists only on unix, and only `kill_group` calls it, while the
+// child's leader is still unreaped.
 unsafe extern "C" {
     /// POSIX `kill(2)`: with a negative `pid` it signals every process in that process group.
     fn kill(pid: i32, sig: i32) -> i32;
@@ -4236,7 +4240,7 @@ fn run_bounded(command: &mut std::process::Command, timeout: Duration, cap: usiz
             // The wait cannot say whether the leader was already reaped, so the group is NOT
             // signalled: its ID may name another process. The readers are bounded and a still-blocked
             // one detached; the bytes captured so far survive (APPLY-15).
-            let _ = wait_for_readers(&done_rx, 0, Instant::now() + Duration::from_secs(1));
+            let _ = wait_for_readers(&done_rx, 2, Instant::now() + Duration::from_secs(1));
             let (output, cut) = snapshot(&captured);
             Bounded::WaitFailed {
                 message: wait_error
@@ -11642,6 +11646,21 @@ mod tests {
         assert!(
             started.elapsed() >= Duration::from_millis(50),
             "one signal must still wait for the second until the deadline: {:?}",
+            started.elapsed()
+        );
+        // A dropped sender with a signal already buffered counts that signal and returns at once:
+        // `WaitFailed` waits for both readers so a finished one is counted, not waited out.
+        let (tx4, rx4) = mpsc::channel::<()>();
+        tx4.send(()).expect("send");
+        drop(tx4);
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_readers(&rx4, 2, started + Duration::from_secs(1)),
+            1
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "a dropped sender must not hold the wait until the deadline: {:?}",
             started.elapsed()
         );
     }
