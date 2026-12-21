@@ -196,15 +196,16 @@ it: the files, the old URI and the new one, and the backup path the write will
 create. The dialog also names, as root, that leaving the Result screen after
 the write runs \fB/usr/bin/apt\-get update\fR, so the consequence is read
 before you confirm. As root, \fBEnter\fR on that dialog writes the plan it
-displayed; the keys already queued when the dialog opens are dropped, so a
-held \fBEnter\fR that repeats while the dialog is being drawn writes nothing,
-while a repeat arriving after the dialog was drawn counts as the second press
+displayed; the keys already queued when the dialog opens and during its
+drawing are dropped, so a held \fBEnter\fR that repeats while the dialog is
+being drawn writes nothing, while a repeat arriving after the dialog has been
+drawn and armed counts as the second press
 on a terminal that reports no key release, and the plan written is the plan
 the dialog showed. The Result screen names how to undo the write with
 \fBsudo apt\-scout \-\-restore\fR and the refresh that runs when you leave it.
 As any other uid,
-\fBEnter\fR on that dialog prints the \fBsudo apt-scout \-\-tui\fR
-line, writes nothing and exits 3. It
+\fBEnter\fR on that dialog prints the run's single \fBsudo\fR line, which
+repeats this run's flags, writes nothing and exits 3. It
 needs a terminal on standard output, and a run without one fails as a usage
 error with exit 2 naming that requirement; it is also refused with
 \fB\-\-list\fR, which prints the planned change instead. Leave it with

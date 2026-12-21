@@ -195,11 +195,21 @@
   The refresh MUST run in its own process group so a 120-second limit reaches the child and every
   descendant it leaves, and the run MUST NOT wait on a pipe reader without a bound after that group
   is ended, so a descendant holding a pipe cannot hold the run open.
+  The limit covers that original process group only: a descendant that deliberately leaves the group
+  is outside what the bound can end.
+  The run MUST NOT reap the child before its cleanup is decided, so the group is never signalled
+  after its leader has been reaped.
+  A child that exits while a descendant still holds a pipe MUST still end as a timeout after the
+  bounded group cleanup, never as an ordinary exit.
   The 64 KiB capture budget MUST be one budget shared across standard output and standard error
   together, not a separate limit per pipe; the run MUST keep draining the child or end it so it
   cannot block on a full pipe, and MUST say when the output was cut.
   Output captured before the limit expires or before a failure MUST still be reported, with the
   reason the run stopped.
+  Every outcome after the child started MUST retain the bytes captured so far and whether they were
+  cut, including a run whose wait failed.
+  An unterminated final fragment of output MUST be reported rather than discarded, and writing the
+  report MUST NOT abort the run when the output stream fails.
   The run MUST report what the refresh did, as a block printed after the TUI has exited: the command
   it ran, the exit status, and the output with every control character replaced (Output).
   A refresh that fails, is killed or cannot be started MUST be reported with its reason and MUST NOT

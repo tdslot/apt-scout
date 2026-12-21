@@ -734,15 +734,19 @@ A merged slice is not a completed user inspection.
   administrator configured, operations outside apt-scout's source writer and its S14 assertion (threat-model
   section 5, Appendix B); apt-scout invokes no shell and performs no `PATH` lookup for it, which does not
   describe what APT's own helpers do.
-  The two-`Enter` flow keeps the event that opened the dialog and the input queued before the dialog was drawn
-  from confirming it by draining the terminal events already queued when the dialog opens, the way a re-probe
+  The two-`Enter` flow keeps the event that opened the dialog, the input queued before the dialog was drawn and
+  any event that arrived while that frame was being drawn from confirming it: the dialog is armed only after its
+  own frame has been drawn successfully and the terminal queue has then been drained to empty, the way a re-probe
   drains them (`TUI-10`).
+  A queued resize is honoured and redrawn before arming; a drain that reaches its fixed bound or a poll or read
+  failure leaves the dialog unarmed and fails closed until a later draw and drain observes an empty queue.
   The human accepted the residual on 2026-12-21 (interview answer, via supervisor; Option A): only queued events
   are discarded, and on a terminal that reports no key release a repeat of a held `Enter` arriving after the
-  dialog was drawn counts as the second press; the plan written is still the validated plan the dialog printed,
-  the key carries no data, and A10 holds for the bytes. `docs/threat-model.md` Appendix B records the accepted
-  risk and the tests that keep it honest (queued-repeat discard, drain flood bound, delayed repeat).
-  The docs delta: `docs/spec/tui.md` (`TUI-6`, `TUI-7`, `TUI-9`, `TUI-10`, `TUI-14`), `docs/spec/apply.md`
+  dialog was drawn and armed counts as the second press; the plan written is still the validated plan the dialog
+  printed, the key carries no data, and A10 holds for the bytes. `docs/threat-model.md` Appendix B records the
+  accepted risk and the tests that keep it honest (queued and during-draw discards, the unarmed flood and
+  drain-error cases, the queued-resize redraw before arming, and the delayed repeat after arming).
+  The docs delta: `docs/spec/tui.md` (`TUI-6`, `TUI-7`, `TUI-9`, `TUI-10`, `TUI-11`, `TUI-14`), `docs/spec/apply.md`
   (`APPLY-15`), `docs/spec/output.md` (`OUT-12`), `docs/spec/non-functional.md` (`NFR-4`), `docs/spec/testing.md`
   (`TEST-11` and the `nonroot-confirm`/`root-write` captures), `SPEC.md` (those rows, the privilege-boundary
   bullets on the write and on root, and the out-of-scope line), `GLOSSARY.md`, `README.md`, `man/apt-scout.1`,
@@ -756,8 +760,17 @@ A merged slice is not a completed user inspection.
   revised design is audited.” The changed design answers with Option A, the confirmed-restoration gate, the APT
   boundary text, the process-group bound and one shared capture budget, and the reviewed wording of `TUI-7`,
   `TUI-10`, `APPLY-15`, `NFR-4`, `TEST-11`, ADR-0018 and the man page and README.
+  Oracle ruling-change re-audit on `bdd2aab`: **CHANGES REQUIRED** — “Oracle D117 ruling-change re-audit —
+  CHANGES REQUIRED on bdd2aab8f648cf365aa8f4776366db2ffec4f791 against
+  888d449227a5af53c26135a25b2308274014f6f9: the human-approved Option A residual and post-exit APT boundary are
+  accepted in principle; implementation remains unauthorized until the plan closes pre-draw and exhausted-queue
+  confirmation, independent terminal cleanup, early-exiting process-group leader handling, and failure-output
+  preservation.” No human decision is needed: the re-audit accepted the product ruling and found the defects in
+  the implementation plan (`plans/d117-plan.md`, untracked), so the third pass closes them in the plan and the
+  `TUI-7`/`TUI-10`/`TUI-11` and threat-model wording; the accepted post-draw repeat residual of 2026-12-21 is
+  unchanged.
   Oracle re-audit approval: pending — the approval is to be pasted here verbatim after the re-audit of the
-  revised head, and no code starts before it.
+  corrected plan and head, and no code starts before it.
   What it does not do: no visual acceptance (`D16` stays the human's, and the fresh captures serve that inspection),
   and `D97`, `D98`, `D99`, `D107`, `D115` and `D16` are untouched.
   [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,

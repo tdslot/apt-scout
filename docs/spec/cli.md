@@ -43,7 +43,7 @@ Command, uid, and whether apt sources change:
 | `CLI-14` | `apt-scout` | non-root | A non-root `apt-scout` run MUST NOT write apt sources: discovery, ranking, the recommendation with its reason, the one line `sudo apt-scout`, exit 3. |
 | `CLI-15` | `sudo apt-scout` | root | A root `sudo apt-scout` run MUST write apt sources: the same discovery and recommendation, one confirmation (`--yes` skips it), the write. |
 | `CLI-16` | `apt-scout --list` | any | `apt-scout --list` MUST NOT write apt sources, whatever the uid: the ranked table and the change a write would make, exit 0. |
-| `CLI-17` | `apt-scout --tui` | any | `apt-scout --tui` MUST write only through the confirmation TUI-7 and TUI-10 define: a root run writes the plan the dialog displayed, and a non-root run writes nothing, prints the `sudo apt-scout --tui` line and exits 3. |
+| `CLI-17` | `apt-scout --tui` | any | `apt-scout --tui` MUST write only through the confirmation TUI-7 and TUI-10 define: a root run writes the plan the dialog displayed, and a non-root run writes nothing, prints the run's single `sudo` line, including its repeated flags, and exits 3. |
 | `CLI-18` | `apt-scout --restore` | non-root | A non-root `apt-scout --restore` run MUST NOT write apt sources: the one line `sudo apt-scout --restore`, exit 3. |
 | `CLI-19` | `sudo apt-scout --restore` | root | A root `sudo apt-scout --restore` run MUST write apt sources: the newest backup, after one confirmation (`--yes` skips it). |
 

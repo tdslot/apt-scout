@@ -87,7 +87,7 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   - `Space`: toggle checkbox on the highlighted mirror.
   - `Enter`: confirm the current step or dialog (accept, yes). On the mirror table it builds the plan
     and opens the confirmation dialog, and in that dialog it confirms the plan it shows and writes it;
-    in a non-root run the dialog's `Enter` prints the `sudo apt-scout --tui` line and writes nothing.
+    in a non-root run the dialog's `Enter` prints the run's single `sudo` line and writes nothing.
   - `Esc`: cancel the current action or close a dialog; on the main screen, quit without changes
     (asks to confirm if the selection was changed).
   - `Insert` (implemented in the last milestone): add an entry: opens an input dialog for a
@@ -116,24 +116,28 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   Base path (3 steps):
   1. Mirror table with the `Recommended` mirror pre-checked and a one-line summary of what will
      change; `Enter` continues.
-  2. Confirmation dialog `Apply changes? [Yes]`: lists the files to change, old URI -> new URI,
-     alternatives, the backup path, and — as root only — a line naming the refresh the run performs
-     after the write lands; `Yes` focused.
+  2. Confirmation dialog titled `Apply changes?`, drawn as TUI-16's box: its plan lines are the files
+     to change, old URI -> new URI, the alternatives, the backup path, and — as root only — the line
+     naming the refresh the run performs after the write lands; its footer names only the keys TUI-9
+     gives it.
+     The dialog has no focused control and no `[Yes]` button: `Enter` is the key its footer names.
      That line is measured with the plan by the fit rule below, so a terminal too small for the
      whole box can confirm nothing.
      As root, `Enter` validates the plan and writes it, so the dialog is the confirmation and
      `--yes` is not needed.
-     As a non-root uid, `Enter` prints the one line `sudo apt-scout --tui` and exits 3; the TUI
+     As a non-root uid, `Enter` prints the run's single `sudo` line — the command that repeats this
+     run's own flags, of which `sudo apt-scout --tui` is the unflagged form — and exits 3; the TUI
      writes nothing.
   3. Result screen: as root, the files the write changed and the mirror they now point at, the
      backup path the write created, how to undo (`sudo apt-scout --restore`), and a note that leaving
      the screen runs `/usr/bin/apt-get update` to refresh the package lists (Apply); the root Result
-     MUST NOT name `sudo apt update`; as a non-root uid the one line `sudo apt-scout --tui` and
-     nothing else, exit 3.
+     MUST NOT name `sudo apt update`; as a non-root uid the run's single `sudo` line and nothing
+     else, exit 3.
      `Enter` exits.
   The refresh runs only when the run is root, a write landed, the Result screen was drawn and
-  exited, and the terminal restoration was confirmed; a terminal failure after a landed write MUST
-  report the skipped refresh with its reason and keep the exit status of the landed write (Apply).
+  exited, and the terminal restoration was confirmed (TUI-11); a terminal failure after a landed
+  write MUST report the skipped refresh with its reason and keep the exit status of the landed write
+  (Apply).
 - `TUI-8` (partial: the warnings step and the failed-write screen ship; the custom-mirror and
   no-fresh-mirror cases arrive with the flows that can reach them) Extra steps MUST appear only when the user
   must be informed or decide: selection has warnings, a custom mirror failed its probe, no fresh mirror
@@ -151,21 +155,30 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   MUST do nothing there.
 - `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
-  the `sudo apt-scout --tui` line.
+  the run's single `sudo` line, including its repeated flags.
   The write MUST be authorized by `Enter` pressed on the confirmation dialog and by nothing else.
-  Confirmation MUST NOT accept the event that opened the dialog or input queued before the
-  confirmation was drawn.
+  The confirmation MUST be armed before an `Enter` can confirm it, and the dialog MUST be armed only
+  after its own frame has been drawn successfully and the terminal queue has then been drained to
+  empty.
+  An `Enter` that arrived while that frame was being drawn, or that the drain read, MUST be discarded
+  and MUST NOT confirm the dialog.
+  A resize among the drained events MUST be honoured: the area is adopted and the dialog redrawn
+  before the dialog can be armed.
+  When the drain reaches its fixed bound or a poll or read fails, the dialog MUST stay unarmed and
+  fail closed: `Enter` MUST NOT confirm it until a later draw followed by a drain observes an empty
+  queue.
   A queue drain alone cannot distinguish subsequent terminal autorepeats from a new physical
   press.
-  Opening the dialog MUST therefore drain the terminal events already queued, the way a re-probe
-  drains them, so the repeats of a held `Enter` that the terminal had already delivered are
-  discarded and the confirming press is one that arrived after the dialog was drawn.
   Only queued events are discarded: on a terminal that reports no key release, a repeat of a held
-  `Enter` that arrives after the dialog was drawn counts as the second press.
+  `Enter` that arrives after the dialog was drawn and armed counts as the second press.
   The plan written MUST still be the plan the dialog printed and the writer validated, and the key
   carries no data (`docs/threat-model.md`, A10).
   Every other Apply rule below holds unchanged.
 - `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
+  Restoration MUST attempt every cleanup step whatever an earlier step returned: disabling raw mode,
+  leaving the alternate screen with bracketed paste disabled, and showing the cursor.
+  Any step that fails MUST leave the restoration unconfirmed, and an unconfirmed restoration MUST
+  suppress the post-exit refresh while the landed write keeps its exit status (`APPLY-15`, `TUI-7`).
 - `TUI-12` The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the
   only signal: every tinted row also carries the same fact in a word in the same frame, so a
   terminal without colour loses nothing.
