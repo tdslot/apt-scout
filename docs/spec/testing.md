@@ -142,8 +142,9 @@ Network answers in automated tests are otherwise injected from fixtures.
   MUST fail rather than pass when the plan stops fitting it.
   Keys MUST be pressed only once the table exists: a run drops the input queued before it started working
   (TUI-10), so a capture that writes its keys at launch proves only that the run ignores them.
-  The confirming `Enter` MUST arrive after the confirmation dialog is on screen: opening that dialog drains the
-  events already queued (TUI-10), so a capture that writes both presses in one burst proves only that the second one
+  The confirming `Enter` MUST arrive after the confirmation dialog is on screen: drawing that dialog drains the
+  events already queued and drops an `Enter` that arrives while the frame is drawn, because the dialog arms only
+  on an empty queue (TUI-10), so a capture that writes both presses in one burst proves only that the second one
   was dropped.
   Each capture MUST be taken on a pseudo-terminal whose size was set with `stty` and recorded beside it, and `stty -g`
   MUST be recorded before the launch and after it exits, so the two equal strings are what prove the terminal was
