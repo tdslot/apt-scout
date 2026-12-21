@@ -69,8 +69,11 @@ keys_delay=4
 # comma-separated token list: `feed_keys` writes one token, sleeps `key_gap` seconds, and writes the
 # next, because a key that arrives while the confirmation frame is being drawn, or is still queued
 # when the arming drain runs, is discarded (TEST-11; TUI-10). `\x1b[B` stays one token, so an arrow
-# is never split across a sleep. The six dialog captures end with Ctrl-C while the dialog is on
-# screen, so no write happens in any of them: a person inspecting them sees the dialog itself.
+# is never split across a sleep. The five dialog captures (confirm-root, confirm-compact,
+# confirm-cancel, help-compact, monochrome-confirm) end with Ctrl-C while the dialog is on screen,
+# so no write happens in any of them: a person inspecting them sees the dialog itself.
+# root-result-compact is the one root capture that writes, once, in its disposable container, and
+# leaves through the Result dialog rather than Ctrl-C.
 cases='
 wide|50|160|1000||\x1b|0
 medium|40|120|1000||\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b[B,\x1b|0
