@@ -127,13 +127,25 @@ Network answers in automated tests are otherwise injected from fixtures.
   `scripts/tui-demo.sh --capture-all` MUST write every capture in one run, under
   `/tmp/apt-scout-captures/<revision>/`: `wide` at 160x50, `medium` at 120x40, `compact` at 80x24, `monochrome` at
   100x30 with `--no-color`, `undersized` at 30x8, which MUST show the line TUI-14 requires instead of the dialog,
-  `nonroot-confirm` at 120x40, where `y` prints the `sudo` line and the run exits 3, and `root-write` at 120x40, where
-  `y` writes and the capture shows the backup directory the write created.
+  `nonroot-confirm` at 120x40, where `Enter` on the confirmation prints the `sudo` line and the run exits 3, and
+  `root-write` at 120x40, where `Enter` writes, the capture shows the backup directory the write created, and the
+  refresh report block — the command, its status and its output — appears after the alternate screen has exited,
+  with the run still exiting 0 (Apply).
+  The `nonroot-confirm` capture MUST carry no refresh report, because a non-root run never refreshes.
+  The `root-write` capture MUST NOT assume that `apt-get` exits non-zero under `--network none`, because APT can
+  report fetch warnings and exit 0; it asserts the report block's shape and its position after the alternate
+  screen exits.
+  The failure policy of a failed refresh MUST be proven by unit tests with a synthetic outcome and a harmless
+  failing fixed-path program, never by a live `apt-get`.
   The confirm captures MUST be taken on a terminal tall enough for the whole plan, because a plan the frame cannot
-  hold is exactly what makes `y` inert (TUI-14); the size of that frame is a property of the scene, so the check
+  hold is exactly what makes `Enter` inert (TUI-14); the size of that frame is a property of the scene, so the check
   MUST fail rather than pass when the plan stops fitting it.
   Keys MUST be pressed only once the table exists: a run drops the input queued before it started working
   (TUI-10), so a capture that writes its keys at launch proves only that the run ignores them.
+  The confirming `Enter` MUST arrive after the confirmation dialog is on screen: drawing that dialog drains the
+  events already queued and drops an `Enter` that arrives while the frame is drawn, because the dialog arms only
+  on an empty queue (TUI-10), so a capture that writes both presses in one burst proves only that the second one
+  was dropped.
   Each capture MUST be taken on a pseudo-terminal whose size was set with `stty` and recorded beside it, and `stty -g`
   MUST be recorded before the launch and after it exits, so the two equal strings are what prove the terminal was
   restored (TUI-11).

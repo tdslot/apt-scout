@@ -168,10 +168,51 @@
   userinfo, and not resolve to a private, loopback or link-local address: the list is untrusted data
   partly fetched over plain HTTP (ADR-0006).
   Results from the `mirrors.ubuntu.com` fallback MUST be marked unverified in the output.
-- `APPLY-15` After an apply the run MUST suggest `sudo apt update` and MUST NOT run it.
+- `APPLY-15` After an apply the run MUST suggest `sudo apt update` and MUST NOT run it, except in the
+  TUI path, where a root run that landed a write runs `/usr/bin/apt-get update` itself once the user
+  has left the TUI.
   The run that wrote was a root run under `sudo` and has exited by the time the sentence is read, so
   a hint that named a bare `apt update` would tell the reader to run, from their own shell, a
   command that fails there.
   The sentence is written for that common case: a shell that is already root and has no `sudo`
   installed is not served by it, and telling the two apart would mean deciding a hint from the
   environment, which this spec does not allow as a decision input.
+  The refresh runs in that one path and nowhere else: only as root, only after a write that landed,
+  only after the Result screen was drawn and exited, and only once the terminal restoration was
+  confirmed; a terminal failure after a landed write MUST report the refresh as skipped with its
+  reason and MUST keep the exit status of the landed write.
+  The run MUST invoke the fixed absolute path `/usr/bin/apt-get` with the single argument `update`, a
+  cleared environment carrying only `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and
+  `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as its working directory, and standard input from
+  `/dev/null`, with no shell and no lookup through `PATH`.
+  apt-scout invokes no shell for it and performs no `PATH` lookup; that describes apt-scout's own
+  spawn and not the helpers and methods the APT child runs.
+  The refresh receives no apt-scout plan or caller-controlled arguments.
+  It runs after the source writer returns and may update APT-managed state, contact every enabled
+  repository and execute helpers or hooks configured by the administrator.
+  Those operations are outside apt-scout's source writer and its rule that the write makes no
+  network request of its own (Apply, bullet 1).
+  The refresh MUST run in its own process group so a 120-second limit reaches the child and every
+  descendant it leaves, and the run MUST NOT wait on a pipe reader without a bound after that group
+  is ended, so a descendant holding a pipe cannot hold the run open.
+  The limit covers that original process group only: a descendant that deliberately leaves the group
+  is outside what the bound can end.
+  The run MUST NOT reap the child before its cleanup is decided, so the group is never signalled
+  after its leader has been reaped.
+  A child that exits while a descendant still holds a pipe MUST still end as a timeout after the
+  bounded group cleanup, never as an ordinary exit.
+  The 64 KiB capture budget MUST be one budget shared across standard output and standard error
+  together, not a separate limit per pipe; the run MUST keep draining the child or end it so it
+  cannot block on a full pipe, and MUST say when the output was cut.
+  Output captured before the limit expires or before a failure MUST still be reported, with the
+  reason the run stopped.
+  Every outcome after the child started MUST retain the bytes captured so far and whether they were
+  cut, including a run whose wait failed.
+  An unterminated final fragment of output MUST be reported rather than discarded, and writing the
+  report MUST NOT abort the run when the output stream fails.
+  The run MUST report what the refresh did, as a block printed after the TUI has exited: the command
+  it ran, the exit status, and the output with every control character replaced (Output).
+  A refresh that fails, is killed or cannot be started MUST be reported with its reason and MUST NOT
+  change the exit code of the run: the write already landed, so that run still exits 0.
+  The plain root run that wrote prints the `sudo apt update` suggestion and runs nothing; a non-root
+  run prints no update suggestion, and `--restore` runs no refresh and prints no update hint.

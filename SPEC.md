@@ -53,7 +53,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `APPLY-12` | `docs/spec/apply.md` | A custom URL (`Insert`) MUST use the scheme `http` or `https` only, and the run MUST reject userinfo, whitespace, `file:`, and loopback/private/link-local addresses; it MUST probe the URL like any candidate and MUST show a warning before apt is pointed at a user-supplied host. | implemented |
 | `APPLY-13` | `docs/spec/apply.md` | The run MUST say so before any probing when no URI is rewritable (for example arm64, or a system already using a third-party mirror): scan the sources first, print every file inspected and why each entry was skipped. | implemented |
 | `APPLY-14` | `docs/spec/apply.md` | Candidate hygiene: every candidate from any list source MUST be `http`/`https`, have no userinfo, and not resolve to a private, loopback or link-local address: the list is untrusted data partly fetched over plain HTTP (ADR-0006). | implemented |
-| `APPLY-15` | `docs/spec/apply.md` | After an apply the run MUST suggest `sudo apt update` and MUST NOT run it. | implemented |
+| `APPLY-15` | `docs/spec/apply.md` | After an apply the run MUST suggest `sudo apt update` and MUST NOT run it, except in the TUI path, where a root run that landed a write runs `/usr/bin/apt-get update` itself once the user has left the TUI. | partial: the TUI's post-exit refresh is not built yet |
 | `CLI-1` | `docs/spec/cli.md` | The run MUST accept `-c`, `--country <CC>` as an ISO 3166 alpha-2 override, which always wins over detection. | implemented |
 | `CLI-2` | `docs/spec/cli.md` | `-a`, `--any` MUST make the run ignore the detected and the given country: it considers the mirrors the list names for every country and ranks them together. | implemented |
 | `CLI-3` | `docs/spec/cli.md` | A run given `--refresh` MUST fail as an unknown option (exit 2), as a run given the `-R` reserved for it does (ADR-0012). | planned |
@@ -70,7 +70,7 @@ and `partial:` with what is missing where it implements only part of it.
 | `CLI-14` | `docs/spec/cli.md` | A non-root `apt-scout` run MUST NOT write apt sources: discovery, ranking, the recommendation with its reason, the one line `sudo apt-scout`, exit 3. | implemented |
 | `CLI-15` | `docs/spec/cli.md` | A root `sudo apt-scout` run MUST write apt sources: the same discovery and recommendation, one confirmation (`--yes` skips it), the write. | implemented |
 | `CLI-16` | `docs/spec/cli.md` | `apt-scout --list` MUST NOT write apt sources, whatever the uid: the ranked table and the change a write would make, exit 0. | implemented |
-| `CLI-17` | `docs/spec/cli.md` | `apt-scout --tui` MUST write only through the confirmation TUI-7 and TUI-10 define: a root run writes the plan the dialog displayed, and a non-root run writes nothing, prints the `sudo apt-scout --tui` line and exits 3. | implemented |
+| `CLI-17` | `docs/spec/cli.md` | `apt-scout --tui` MUST write only through the confirmation TUI-7 and TUI-10 define: a root run writes the plan the dialog displayed, and a non-root run writes nothing, prints the run's single `sudo` line, including its repeated flags, and exits 3. | implemented |
 | `CLI-18` | `docs/spec/cli.md` | A non-root `apt-scout --restore` run MUST NOT write apt sources: the one line `sudo apt-scout --restore`, exit 3. | implemented |
 | `CLI-19` | `docs/spec/cli.md` | A root `sudo apt-scout --restore` run MUST write apt sources: the newest backup, after one confirmation (`--yes` skips it). | implemented |
 | `CLI-20` | `docs/spec/cli.md` | Every run of the mirror pipeline MUST print the ranked table, then the recommendation and its reason: host, the mirror's own country, how far `behind` it is, speed, `latency` and signature status. | implemented |
@@ -147,17 +147,17 @@ and `partial:` with what is missing where it implements only part of it.
 | `TEST-8` | `docs/spec/testing.md` | Man-page verification MUST check `man/apt-scout.1` formatting (for example with `mandoc -Tlint`) and MUST confirm `man apt-scout` renders in a disposable Ubuntu container. | planned |
 | `TEST-9` | `docs/spec/testing.md` | Every call site that rewrites a control character MUST be pinned by a test, and the count of those sites MUST be asserted by a test rather than stated in prose, so a new site fails the suite until it is either covered or recorded as carrying no text the run did not author. | implemented |
 | `TEST-10` | `docs/spec/testing.md` | A container case MUST prove that a control character in a mirror URL reaches the terminal as visible text: a `--cfg apt_scout_write_harness` build MUST serve a list whose URL carries one, print what the run says about it, and the case MUST fail on a raw control byte in that output. | implemented |
-| `TEST-11` | `docs/spec/testing.md` | A fixture launch MUST render its scene through the production renderer, and one command MUST reproduce every capture of it. | partial: the capture check still expects the `\x1b` spelling and no banner rows on dialog captures |
+| `TEST-11` | `docs/spec/testing.md` | A fixture launch MUST render its scene through the production renderer, and one command MUST reproduce every capture of it. | partial: the capture check still expects the `\x1b` spelling and no banner rows on dialog captures; the `root-write` capture does not show the refresh report yet |
 | `TUI-1` | `docs/spec/tui.md` | The TUI MUST show a ranked mirror table (left/top), a detail panel for the highlighted mirror, and a footer with the active keys. | partial: the 80x24 panel still cuts three facts with `… 3 more` |
 | `TUI-2` | `docs/spec/tui.md` | The table MUST carry these columns: checkbox, rank, host, country, scheme, latency, throughput, lag (updates), AS match, signature, `Recommended` badge. | partial: wide table shows scheme, AS number and verification; AS match is in the panel, not the AS cell |
 | `TUI-3` | `docs/spec/tui.md` | The detail panel MUST show, in this order, the mirror's URL, its country and resolved IP, its AS number and name, the pocket row, the pocket's `Date` and `Behind` lag, the `InRelease` subject and signature, the recommendation on the recommended row, and the mirror list source with the suite. | partial: the panel is a field list without label/value columns; the 80x24 compact form and the control-character placeholder are missing |
 | `TUI-4` | `docs/spec/tui.md` | The best-ranked mirror MUST be pre-checked and MUST carry the `Recommended` badge. | implemented |
 | `TUI-5` | `docs/spec/tui.md` | The user MUST be able to check several mirrors. | implemented |
-| `TUI-6` | `docs/spec/tui.md` | The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted). | partial: move, toggle, `y`, quit, focus, help and re-probe ship; discard confirmation and the custom operations remain |
-| `TUI-7` | `docs/spec/tui.md` | Zero-effort flow: defaults MUST be right, so `Enter` on the table and one `y` on the confirmation MUST save the best fresh mirror among the existing candidates. | partial: the plan prints its backup path and its alternatives; the non-root result shows only the command |
+| `TUI-6` | `docs/spec/tui.md` | The TUI MUST implement these keys (arrows are primary; `j/k` MAY be omitted). | partial: move, toggle, quit, focus, help and re-probe ship; the `Enter` confirmation, discard confirmation and the custom operations remain |
+| `TUI-7` | `docs/spec/tui.md` | Zero-effort flow: defaults MUST be right, so `Enter` on the table and one `Enter` on the confirmation MUST save the best fresh mirror among the existing candidates. | partial: the plan prints its backup path and its alternatives; the non-root result shows only the command; the two-`Enter` confirmation is not built yet |
 | `TUI-8` | `docs/spec/tui.md` | Extra steps MUST appear only when the user must be informed or decide: selection has warnings, a custom mirror failed its probe, no fresh mirror found, the write failed (show the reason and the state of the backup, which is untouched). | partial: the warnings step and the failed-write screen ship; the custom-mirror and no-fresh-mirror cases arrive with the flows that can reach them |
-| `TUI-9` | `docs/spec/tui.md` | Every dialog MUST show its available keys in a footer bar, naming only the keys that act on it and what each one does in this run. | implemented |
-| `TUI-10` | `docs/spec/tui.md` | Applying from the TUI MUST use the same writer as the default run: as root, `y` on the confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints the `sudo apt-scout --tui` line. | implemented |
+| `TUI-9` | `docs/spec/tui.md` | Every dialog MUST show its available keys in a footer bar, naming only the keys that act on it and what each one does in this run. | partial: the confirmation footer still names `y`; the `Enter` confirmation is not built yet |
+| `TUI-10` | `docs/spec/tui.md` | Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints the run's single `sudo` line, including its repeated flags. | partial: `Enter` on the confirmation still acts on nothing; the two-`Enter` flow with the queue drain is not built yet |
 | `TUI-11` | `docs/spec/tui.md` | The TUI MUST restore the terminal state on exit, panic or Ctrl-C. | implemented |
 | `TUI-12` | `docs/spec/tui.md` | The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the only signal: every tinted row also carries the same fact in a word in the same frame, so a terminal without colour loses nothing. | partial: the palette still carries `Ice` and uses `Mint` outside the recommended row and verified signature |
 | `TUI-13` | `docs/spec/tui.md` | A `--tui` run MUST draw the work it is doing before it draws the ranking: the phase the run is in, the count of mirrors probed against the number found when the phase has one, a bar, and the lines that have already settled, each with a mark that matches its colour. | implemented |
@@ -183,14 +183,26 @@ where the two disagree, `ROADMAP.md` wins.
   `InRelease` verifies and the internal plan validates against the on-disk state.
   A two-process split that keeps the network phase out of root is future work and is not a supported
   flag in v1.
-- The write path must use fixed executables/paths and a minimal controlled environment; it must
+- The write must use fixed executables/paths and a minimal controlled environment; it must
   not invoke a shell and must not resolve a command through `PATH`, and after verification it spawns
   no external process.
+  One child is spawned after a write has landed, and it is not the write: the refresh a root TUI run
+  performs once the TUI has exited and the terminal restoration is confirmed (`docs/spec/apply.md`,
+  `APPLY-15`), invoked by its fixed absolute path with a cleared environment, no shell, no `PATH`
+  lookup and a bound.
+  apt-scout invokes no shell and performs no `PATH` lookup for it; that describes apt-scout's own
+  spawn and not the helpers and methods APT itself runs.
+  The refresh receives no apt-scout plan or caller-controlled arguments.
+  It runs after the source writer returns and may update APT-managed state, contact every enabled
+  repository and execute helpers or hooks configured by the administrator.
+  Those operations are outside apt-scout's source writer and its S14 assertion
+  (`docs/threat-model.md` section 5, Appendix B).
   Validate file type, ownership/mode policy, path containment, and symlink/TOCTOU behavior at the
   point of use; fail closed on any mismatch.
 - The program never re-execs itself privileged, never invokes `sudo`, and is never installed setuid.
   Privilege is obtained only by the user running the program as root.
-  A root run is the same binary with the same code; the only thing that changes is that it may write.
+  A root run is the same binary with the same code; the difference is that it may write, and that a
+  root TUI run refreshes the package lists after a landed write (`APPLY-15`).
   Security review reduces risk but is not a guarantee of absolute immunity.
 - What a write is bound to: the bytes it writes are the bytes its own validation passed, over a
   disk state that still matches the digests it computed.
@@ -231,4 +243,5 @@ The program must keep working when they do.
 
 ## Out of scope (v1)
 
-Debian, Fedora/other package managers, running `apt update`, scheduling, GUI, PPA mirrors.
+Debian, Fedora/other package managers, running `apt update` in any run but the TUI refresh
+`APPLY-15` owns, scheduling, GUI, PPA mirrors.

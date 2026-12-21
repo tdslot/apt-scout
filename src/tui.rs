@@ -1227,15 +1227,14 @@ enum Tone {
     Plain,
 }
 
-/// The confirmation's footer: the one key that writes, or — in a run that may not write — the one
-/// key that prints the `sudo` line, and `Esc`. It names no write in a non-root run and no `Enter` in
-/// either, because `Enter` is the key that opened the dialog and acts on nothing here
-/// (docs/spec/tui.md, TUI-6, TUI-9 and TUI-10).
+/// The confirmation's footer: `Enter`, the one key that writes, or — in a run that may not write —
+/// the one key that prints the `sudo` line, and `Esc`. It names no write in a non-root run, and no
+/// `y` anywhere: `y` does nothing on any screen (docs/spec/tui.md, TUI-6, TUI-9 and TUI-10).
 fn confirm_keys(root: bool) -> &'static str {
     if root {
-        "y write  ·  Esc back"
+        "Enter write  ·  Esc back"
     } else {
-        "y print sudo line  ·  Esc back"
+        "Enter print sudo line  ·  Esc back"
     }
 }
 
@@ -1254,8 +1253,7 @@ fn help_lines() -> Vec<String> {
         "Left / Right     switch the -updates / -security pocket",
         "Tab / Shift+Tab  focus: mirror table, detail panel, buttons",
         "Space            check the mirror under the cursor",
-        "Enter            confirm the current step; not the plan dialog",
-        "y                write the plan, in the confirmation dialog only",
+        "Enter            confirm the step or dialog, and write the plan in its dialog",
         "Esc              close a dialog, or quit (asks after a change)",
         "r                re-probe the same candidates",
         "?                this help",
@@ -1332,7 +1330,7 @@ fn box_inner(width: u16) -> u16 {
 /// How many rows a dialog needs for these lines at this width: every plan line wrapped to the box's
 /// inner width, the box's two border rows and the one row of its key footer (docs/spec/tui.md,
 /// TUI-14 and TUI-16).
-fn plan_rows(lines: &[String], width: u16) -> u16 {
+pub(crate) fn plan_rows(lines: &[String], width: u16) -> u16 {
     let inner = usize::from(box_inner(width)).max(1);
     let body: usize = lines.iter().map(|line| wrapped(line, inner).len()).sum();
     u16::try_from(body.saturating_add(3)).unwrap_or(u16::MAX)
@@ -1340,7 +1338,7 @@ fn plan_rows(lines: &[String], width: u16) -> u16 {
 
 /// Whether the terminal can draw every line of this plan, wrapped, with the dialog's frame and its
 /// footer: the question TUI-14 makes the confirmation open on.
-fn plan_fits(lines: &[String], area: Rect) -> bool {
+pub(crate) fn plan_fits(lines: &[String], area: Rect) -> bool {
     plan_rows(lines, area.width) <= area.height
 }
 
@@ -2283,14 +2281,58 @@ fn panel_lines(
     out
 }
 
-fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) {
-    let _ = disable_raw_mode();
-    let _ = execute!(
-        terminal.backend_mut(),
-        DisableBracketedPaste,
-        LeaveAlternateScreen
-    );
-    let _ = terminal.show_cursor();
+/// Whether every cleanup step succeeded: the one answer the refresh gate reads (docs/spec/tui.md,
+/// TUI-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restored {
+    Confirmed,
+    Unconfirmed,
+}
+
+/// The restoration's own answer, from the three steps' results: confirmed only when all three
+/// succeeded (TUI-11).
+fn combine(raw: io::Result<()>, screen: io::Result<()>, cursor: io::Result<()>) -> Restored {
+    if raw.is_ok() && screen.is_ok() && cursor.is_ok() {
+        Restored::Confirmed
+    } else {
+        Restored::Unconfirmed
+    }
+}
+
+/// Every cleanup step is attempted whatever an earlier one returned: a failure of one is not a
+/// licence to leave the terminal the other two still control (TUI-11). The terminal is a parameter
+/// and not a capture, so a test can pass a stand-in and inject each step's answer.
+fn restore_with<T>(
+    terminal: &mut T,
+    raw: impl FnOnce() -> io::Result<()>,
+    screen: impl FnOnce(&mut T) -> io::Result<()>,
+    cursor: impl FnOnce(&mut T) -> io::Result<()>,
+) -> Restored {
+    let raw = raw();
+    let screen = screen(terminal);
+    let cursor = cursor(terminal);
+    combine(raw, screen, cursor)
+}
+
+fn restore(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Restored {
+    restore_with(
+        terminal,
+        disable_raw_mode,
+        |t| execute!(t.backend_mut(), DisableBracketedPaste, LeaveAlternateScreen),
+        |t| t.show_cursor(),
+    )
+}
+
+/// The one answer a restoration gives: the first call records it, and a later call returns that
+/// record without attempting a step again (TUI-11). Split out so the once-only rule is a unit test
+/// without a terminal.
+fn restore_once(outcome: &mut Option<Restored>, restore: impl FnOnce() -> Restored) -> Restored {
+    if let Some(answer) = *outcome {
+        return answer;
+    }
+    let answer = restore();
+    *outcome = Some(answer);
+    answer
 }
 
 /// What a terminal that gives no size is assumed to be: 80 columns by 24 rows.
@@ -2315,9 +2357,9 @@ struct Session {
     /// The cells the terminal has, as it had them when the session opened: the input loop keeps it
     /// up to date on a resize so a key is measured against the view it is pressed against.
     area: Rect,
-    /// Restoring twice is harmless, but doing it once is the contract: an explicit call
-    /// and drop must not both talk to the terminal.
-    restored: bool,
+    /// The restoration's one answer, recorded on the first call so an explicit restore and drop do
+    /// not both talk to the terminal (TUI-11).
+    outcome: Option<Restored>,
 }
 
 impl Session {
@@ -2339,7 +2381,7 @@ impl Session {
             Ok(terminal) => Ok(Self {
                 terminal,
                 area,
-                restored: false,
+                outcome: None,
             }),
             Err(error) => {
                 let _ = disable_raw_mode();
@@ -2349,18 +2391,14 @@ impl Session {
         }
     }
 
-    fn restore(&mut self) {
-        if self.restored {
-            return;
-        }
-        self.restored = true;
-        restore(&mut self.terminal);
+    fn restore(&mut self) -> Restored {
+        restore_once(&mut self.outcome, || restore(&mut self.terminal))
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.restore();
+        let _ = self.restore();
     }
 }
 
@@ -2455,15 +2493,16 @@ fn route(
             KeyCode::Char('c') if ctrl => Route::Quit,
             _ => Route::Stay(screen.clone()),
         },
-        // `y` is the one key that authorizes a write, and `Enter` is not it: the key that opened this
-        // dialog acts on nothing here, so no held or repeated key can carry a plan through
-        // (docs/spec/tui.md, TUI-10). Any other key, `Enter` included, leaves the screen as it is.
+        // `Enter` is the one key that authorizes a write, and only on the dialog that already shows
+        // the plan it writes: the key that opened the dialog is consumed by `unarmed_enter` until
+        // the dialog has armed (docs/spec/tui.md, TUI-10). Any other key, `y` included, leaves the
+        // screen as it is.
         Screen::Confirm { lines } => match key {
-            // A view too small to show the whole plan cannot confirm it: the footer says why and `y`
-            // does nothing. Growing the terminal back restores this same plan with no second build
-            // (docs/spec/tui.md, TUI-14; ADR-0016).
-            KeyCode::Char('y') if !ctrl && !plan_fits(lines, area) => Route::Stay(screen.clone()),
-            KeyCode::Char('y') if !ctrl => {
+            // A view too small to show the whole plan cannot confirm it: the footer says why and
+            // `Enter` does nothing. Growing the terminal back restores this same plan with no second
+            // build (docs/spec/tui.md, TUI-14; ADR-0016).
+            KeyCode::Enter if !ctrl && !plan_fits(lines, area) => Route::Stay(screen.clone()),
+            KeyCode::Enter if !ctrl => {
                 let committed = if driver.root() {
                     driver.commit()
                 } else {
@@ -2543,6 +2582,13 @@ pub struct Ended {
     pub error: Option<io::Error>,
     /// A write landed before the terminal failed, if it failed at all.
     pub landed: bool,
+    /// The Result screen reporting a landed write was drawn and the draw succeeded.
+    pub result_shown: bool,
+    /// The loop left through a key pressed on that Result screen (its quit path, Ctrl-C included).
+    pub result_exited: bool,
+    /// Every terminal cleanup step succeeded: raw mode off, the alternate screen left with
+    /// bracketed paste disabled, and the cursor shown (TUI-11).
+    pub restored: bool,
 }
 
 /// The model a re-probe replaced, owned by the run because it outlives the call that produced it.
@@ -2592,32 +2638,126 @@ fn install_reprobe(screen: &Screen, state: &mut State, answer: Option<Reprobed>)
 /// than this is already a flood.
 const DRAIN_LIMIT: usize = 64;
 
+/// How one drain ended. `Empty` is the only outcome that proves the terminal had nothing left to
+/// hand over: `Bound` means `DRAIN_LIMIT` events were consumed without ever observing an empty
+/// queue, and `Failed` means a poll or read error ended the drain (TUI-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drain {
+    Empty,
+    Bound,
+    Failed,
+}
+
 /// Discard everything the terminal queued while the run was working: a key pressed then was aimed at a
 /// screen that no longer exists, so the first `Enter` after a re-probe reviews the rebuilt table and
-/// writes nothing (docs/spec/tui.md, TUI-15; ADR-0016). A resize is not such a key: it is the size the
-/// next frame is drawn at, so it updates the measured `area` instead of being dropped, or the plan
-/// would be measured against a terminal that is no longer there and open on a view that cannot draw it
-/// (TUI-14). A poll error ends the drain rather than passing as an empty queue, and a read error ends
-/// it because the next read would fail the same way; what a residue can still do after one is at worst
-/// press `Enter` on the rebuilt table, where `open_plan` only opens a plan and writes nothing. The
-/// three inputs are arguments, so all of this is asserted without a terminal.
+/// writes nothing (docs/spec/tui.md, TUI-15; ADR-0016), and an `Enter` queued while the confirmation
+/// frame was drawn cannot confirm the dialog it opened (TUI-10). A resize is not such a key: it is
+/// the size the next frame is drawn at, so it updates the measured `area` instead of being dropped,
+/// or the plan would be measured against a terminal that is no longer there and open on a view that
+/// cannot draw it (TUI-14).
+///
+/// The second answer says whether the drain consumed any `Event::Resize`, whatever size it measured
+/// and whether the final area differs from the starting one: the confirmation's arming step redraws
+/// on that report before it may arm (TUI-10). A poll error ends the drain as `Failed` rather than
+/// passing as an empty queue, and a read error ends it the same way because the next read would fail
+/// the same way; what a residue there can still do is at worst press `Enter` on the rebuilt table,
+/// where `open_plan` only opens a plan and writes nothing, or on the unarmed dialog, where
+/// `unarmed_enter` consumes it. The three inputs are arguments, so all of this is asserted without a
+/// terminal.
 fn drain_queued(
     mut pending: impl FnMut() -> io::Result<bool>,
     mut take: impl FnMut() -> io::Result<Event>,
     area: &mut Rect,
-) {
+) -> (Drain, bool) {
+    let mut resized = false;
     for _ in 0..DRAIN_LIMIT {
         match pending() {
             Ok(true) => {}
-            Ok(false) | Err(_) => break,
+            Ok(false) => return (Drain::Empty, resized),
+            Err(_) => return (Drain::Failed, resized),
         }
         match take() {
             // The one queued event that outlives the screen it was aimed at: the size.
-            Ok(Event::Resize(width, height)) => *area = Rect::new(0, 0, width, height),
+            Ok(Event::Resize(width, height)) => {
+                *area = Rect::new(0, 0, width, height);
+                resized = true;
+            }
             Ok(_) => {}
-            Err(_) => break,
+            Err(_) => return (Drain::Failed, resized),
         }
     }
+    (Drain::Bound, resized)
+}
+
+/// Whether `next` is the transition that has just opened the confirmation dialog, so the dialog is
+/// not armed yet and the next post-draw step drains the queue for it (TUI-10).
+fn opens_confirmation(prev: &Screen, next: &Screen) -> bool {
+    matches!(next, Screen::Confirm { .. }) && !matches!(prev, Screen::Confirm { .. })
+}
+
+/// The one post-draw decision and transition for the confirmation dialog (TUI-10), called from
+/// exactly two places: `run`, right after a frame was drawn successfully, and the `confirm_flow`
+/// tests. It does nothing and answers `false` unless the drawn frame is the confirmation and the
+/// dialog is not armed. Otherwise it drains what the terminal queued while the frame was drawn,
+/// adopts the size a consumed `Event::Resize` measured, and updates `*area` and `*armed`:
+/// - an empty drain that consumed no `Event::Resize` arms the dialog (`*armed = true`) and answers
+///   `false`;
+/// - an empty drain that consumed one — whatever the measured size, so a resize to the current
+///   area counts, and whether `adopt_area` accepts it or keeps the current area (TUI-14) — leaves
+///   the dialog unarmed, stores the adopted (or kept) area in `*area`, and answers `true`: the
+///   caller MUST redraw at `*area` before the dialog can arm, so a resize among the drained events
+///   is always honoured and arming never happens while the old-area frame is still on screen
+///   (TUI-10);
+/// - `Drain::Bound` and `Drain::Failed` leave the dialog unarmed and answer `false`, so the
+///   blocking read below fails closed until a later draw and clean drain (TUI-10).
+///
+/// The redraw itself is the caller's: this function never draws and never loops. Whether to redraw
+/// is `drain_queued`'s own resize report and never a comparison of the final drained size with the
+/// current area, so a queued same-size resize cannot arm the dialog without that redraw.
+fn post_draw_confirm(
+    screen: &Screen,
+    area: &mut Rect,
+    armed: &mut bool,
+    pending: impl FnMut() -> io::Result<bool>,
+    take: impl FnMut() -> io::Result<Event>,
+    resize: impl FnOnce(Rect) -> io::Result<()>,
+) -> bool {
+    if !matches!(screen, Screen::Confirm { .. }) || *armed {
+        return false;
+    }
+    let mut measured = *area;
+    let (outcome, resized) = drain_queued(pending, take, &mut measured);
+    if resized {
+        *area = adopt_area(*area, measured, resize);
+    }
+    match outcome {
+        Drain::Empty if resized => true,
+        Drain::Empty => {
+            *armed = true;
+            false
+        }
+        Drain::Bound | Drain::Failed => false,
+    }
+}
+
+/// Whether a key on the confirmation dialog is consumed and ignored because the dialog is not
+/// armed yet: any `Enter` while unarmed — `Ctrl+Enter` included — confirms nothing and closes
+/// nothing (TUI-9, TUI-10). There is no modifier escape here: the terminal's modifiers are not the
+/// dialog's arming state.
+fn unarmed_enter(screen: &Screen, code: KeyCode, armed: bool) -> bool {
+    matches!(screen, Screen::Confirm { .. }) && !armed && code == KeyCode::Enter
+}
+
+/// Whether a successful draw of this screen records that the landed Result was shown: true only for a
+/// drawn `Result` screen whose write landed (TUI-7, APPLY-15).
+fn records_result_shown(screen: &Screen, drawn: bool) -> bool {
+    drawn && matches!(screen, Screen::Result { landed: true, .. })
+}
+
+/// Whether a key that quit the run records that the landed Result was left: true only for a quit
+/// pressed on a `Result` screen whose write landed (TUI-7, APPLY-15).
+fn records_result_exited(screen: &Screen, quit: bool) -> bool {
+    quit && matches!(screen, Screen::Result { landed: true, .. })
 }
 
 /// The size the key gate measures after the terminal was asked for `measured`: `measured` when the
@@ -2646,6 +2786,9 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
                 exit: 1,
                 error: Some(error),
                 landed: false,
+                result_shown: false,
+                result_exited: false,
+                restored: false,
             };
         }
     };
@@ -2663,6 +2806,9 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
     let mut exit = 0;
     let mut landed = false;
     let mut error: Option<io::Error> = None;
+    let mut confirm_armed = false;
+    let mut result_shown = false;
+    let mut result_exited = false;
     loop {
         // What the frame draws: the run's first model, or the one a re-probe replaced it with
         // (docs/spec/tui.md, TUI-15).
@@ -2682,11 +2828,37 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
             error = Some(draw_error);
             break;
         }
+        // The Result fact is read from the draw that succeeded, never from the key that landed the
+        // write: a draw or read failure after `landed` was set must not claim the screen was shown
+        // (TUI-7, APPLY-15).
+        if records_result_shown(&screen, true) {
+            result_shown = true;
+        }
+        // The post-draw step for the confirmation dialog (TUI-10): `true` means the drain consumed a
+        // resize, so the loop goes back to the draw at `area` before anything can arm.
+        if post_draw_confirm(
+            &screen,
+            &mut area,
+            &mut confirm_armed,
+            || event::poll(std::time::Duration::ZERO),
+            event::read,
+            |size| session.terminal.resize(size),
+        ) {
+            continue;
+        }
         let quit = match event::read() {
             Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                match route(&screen, key.code, ctrl, &view, &mut state, driver, area) {
-                    Route::Stay(next) => {
+                let routed = if unarmed_enter(&screen, key.code, confirm_armed) {
+                    None
+                } else {
+                    Some(route(
+                        &screen, key.code, ctrl, &view, &mut state, driver, area,
+                    ))
+                };
+                match routed {
+                    None => false,
+                    Some(Route::Stay(next)) => {
                         if let Screen::Result {
                             exit: code,
                             landed: wrote,
@@ -2696,11 +2868,21 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
                             exit = *code;
                             landed = *wrote;
                         }
+                        // The flag lives only while the armed frame is the one on screen: opening
+                        // the dialog or leaving it (a key that stays on Confirm keeps it) clears it.
+                        if opens_confirmation(&screen, &next)
+                            || !matches!(next, Screen::Confirm { .. })
+                        {
+                            confirm_armed = false;
+                        }
                         screen = next;
                         false
                     }
-                    Route::Quit => true,
-                    Route::Reprobe => {
+                    Some(Route::Quit) => {
+                        result_exited = records_result_exited(&screen, true);
+                        true
+                    }
+                    Some(Route::Reprobe) => {
                         let answer = {
                             // The screen that owns the terminal draws the re-probe's work, so it
                             // reports the same phases and counts the first probe did (TUI-13,
@@ -2709,7 +2891,7 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
                             driver.reprobe(&mut work)
                         };
                         let mut drained = area;
-                        drain_queued(
+                        let _ = drain_queued(
                             || event::poll(std::time::Duration::ZERO),
                             event::read,
                             &mut drained,
@@ -2728,6 +2910,9 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
             Ok(Event::Resize(width, height)) => {
                 let measured = Rect::new(0, 0, width, height);
                 area = adopt_area(area, measured, |size| session.terminal.resize(size));
+                // An armed frame was drawn at the old size: the dialog must be redrawn at the new
+                // one and drained again before it can arm (TUI-10).
+                confirm_armed = false;
                 false
             }
             Ok(_) => false,
@@ -2740,23 +2925,28 @@ pub fn run(model: &Model<'_>, info: &RunInfo, driver: &mut dyn Driver, palette: 
             break;
         }
     }
-    session.restore();
+    let restored = session.restore() == Restored::Confirmed;
     Ended {
         exit,
         error,
         landed,
+        result_shown,
+        result_exited,
+        restored,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Committed, DRAIN_LIMIT, Depth, Driver, Entry, FALLBACK_AREA, Focus, INSPECTOR_WIDTH,
+        Committed, DRAIN_LIMIT, Depth, Drain, Driver, Entry, FALLBACK_AREA, Focus, INSPECTOR_WIDTH,
         LiveView, Model, NEAR_LAG_SECS, Palette, Pocket, Prepared, RejectedRow, Reporter, Reprobed,
-        Route, RunInfo, Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area, area_of,
-        badge_words, clip, confirm_keys, counted_cut, drain_queued, draw, draw_dialog, escaped,
-        fact_line, install_reprobe, key_bar_text, lag_cell, letter, live_frame, plan_fits,
-        plan_rows, primary_and_alternatives, progress_bar, route, speed_bar, split_stage, visible,
+        Restored, Route, RunInfo, Screen, State, Token, Tone, TooSmall, WORDMARK, adopt_area,
+        area_of, badge_words, clip, combine, confirm_keys, counted_cut, drain_queued, draw,
+        draw_dialog, escaped, fact_line, install_reprobe, key_bar_text, lag_cell, letter,
+        live_frame, opens_confirmation, plan_fits, plan_rows, post_draw_confirm,
+        primary_and_alternatives, progress_bar, records_result_exited, records_result_shown,
+        restore_once, restore_with, route, speed_bar, split_stage, unarmed_enter, visible,
         wordmark_lines, wrapped,
     };
     use crate::DetailFacts;
@@ -2764,7 +2954,7 @@ mod tests {
     use crate::Role;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     use ratatui::crossterm::terminal::WindowSize;
     use ratatui::layout::Rect;
     use std::cell::{Cell, RefCell};
@@ -3565,6 +3755,90 @@ mod tests {
         }
     }
 
+    /// One pass is one iteration of `run`'s loop: the draw at `area` (recorded), the same
+    /// `post_draw_confirm` call, then — only when that answered `false` — one key from `keys`, with
+    /// `unarmed_enter` applied before `route` and the flag cleared the way the loop clears it.
+    /// Returns the areas drawn, the sizes passed to `resize`, the area at which the dialog armed,
+    /// how many times the driver committed, and the screen the flow ended on. No redraw or arming
+    /// rule is repeated here: `continue` is this loop's own, exactly as in `run`.
+    #[allow(clippy::too_many_arguments)]
+    fn confirm_flow(
+        root: bool,
+        mut screen: Screen,
+        mut area: Rect,
+        mut armed: bool,
+        queued: &RefCell<VecDeque<Event>>,
+        keys: &mut VecDeque<Event>,
+        driver: &mut FakeDriver,
+        mut resize: impl FnMut(Rect) -> std::io::Result<()>,
+    ) -> (Vec<Rect>, Vec<Rect>, Option<Rect>, usize, Screen) {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root,
+        };
+        let mut state = State::new(&model);
+        let mut drawn = Vec::new();
+        let mut resized = Vec::new();
+        let mut armed_at = None;
+        loop {
+            drawn.push(area);
+            let was_armed = armed;
+            if post_draw_confirm(
+                &screen,
+                &mut area,
+                &mut armed,
+                || Ok(!queued.borrow().is_empty()),
+                || next_event(queued),
+                |size| {
+                    resized.push(size);
+                    resize(size)
+                },
+            ) {
+                continue;
+            }
+            if armed && !was_armed && armed_at.is_none() {
+                armed_at = Some(area);
+            }
+            let Some(event) = keys.pop_front() else {
+                break;
+            };
+            match event {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                    let routed = if unarmed_enter(&screen, key.code, armed) {
+                        Route::Stay(screen.clone())
+                    } else {
+                        route(&screen, key.code, ctrl, &model, &mut state, driver, area)
+                    };
+                    match routed {
+                        Route::Stay(next) => {
+                            if opens_confirmation(&screen, &next)
+                                || !matches!(next, Screen::Confirm { .. })
+                            {
+                                armed = false;
+                            }
+                            screen = next;
+                        }
+                        Route::Quit => break,
+                        Route::Reprobe => {}
+                    }
+                }
+                Event::Resize(width, height) => {
+                    area = adopt_area(area, Rect::new(0, 0, width, height), |size| {
+                        resized.push(size);
+                        resize(size)
+                    });
+                    armed = false;
+                }
+                _ => {}
+            }
+        }
+        (drawn, resized, armed_at, driver.commits, screen)
+    }
+
     /// `Enter` on the table asks the driver to build a plan for exactly the checked rows, in rank
     /// order, and the screen that follows is the confirmation (docs/spec/tui.md, TUI-7).
     #[test]
@@ -3600,9 +3874,9 @@ mod tests {
         }
     }
 
-    /// A non-root uid confirms the same plan with `y` and writes nothing: the writer is never called,
-    /// the screen prints the line that runs the same mode under `sudo`, and the run leaves with the
-    /// plain run's exit code for it (docs/spec/tui.md, TUI-7 step 2 and TUI-10).
+    /// A non-root uid confirms the same plan with `Enter` and writes nothing: the writer is never
+    /// called, the screen prints the line that runs the same mode under `sudo`, and the run leaves
+    /// with the plain run's exit code for it (docs/spec/tui.md, TUI-7 step 2 and TUI-10).
     #[test]
     fn a_non_root_confirmation_never_calls_the_writer() {
         let (entries, facts, rejected) = fixture();
@@ -3619,19 +3893,24 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
             &mut driver,
             SCREEN,
         ) {
-            Route::Stay(Screen::Result { lines, exit, .. }) => {
+            Route::Stay(Screen::Result {
+                lines,
+                exit,
+                landed,
+            }) => {
                 assert_eq!(lines, vec![String::from("sudo apt-scout --tui")]);
                 assert_eq!(
                     exit, 3,
                     "a non-root confirmation exits as the plain run does"
                 );
+                assert!(!landed, "a non-root confirmation wrote nothing");
             }
             _ => panic!("a confirmation must land on the result screen"),
         }
@@ -3641,11 +3920,11 @@ mod tests {
         );
     }
 
-    /// A physically held `Enter` cannot authorize a write: the key that opened the dialog acts on
-    /// nothing there, so the opening press and every autorepeat after it leave the run on the
-    /// confirmation with nothing committed (docs/spec/tui.md, TUI-10).
+    /// A physically held `Enter` that opened the dialog is drained before the dialog can confirm:
+    /// the presses that queued while the confirmation frame was drawn are discarded, so only a
+    /// fresh `Enter` after the dialog armed writes (docs/spec/tui.md, TUI-10).
     #[test]
-    fn a_held_enter_cannot_authorize_a_write() {
+    fn a_held_enter_that_opened_the_dialog_is_drained_before_it_can_confirm() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -3668,54 +3947,66 @@ mod tests {
             Route::Stay(screen @ Screen::Confirm { .. }) => screen,
             _ => panic!("Enter on the table must open the confirmation"),
         };
-        // ...and two more from the same held key, which is what autorepeat queues.
-        let mut screen = opened;
-        for _ in 0..2 {
-            screen = match route(
-                &screen,
-                KeyCode::Enter,
-                false,
-                &model,
-                &mut state,
-                &mut driver,
-                SCREEN,
-            ) {
-                Route::Stay(next) => next,
-                Route::Quit => panic!("Enter on the confirmation left the run"),
-                Route::Reprobe => panic!("Enter on the confirmation asked for a re-probe"),
-            };
-            assert_eq!(
-                screen_name(&screen),
-                "the confirmation",
-                "a held Enter moved off the confirmation"
-            );
-        }
+        // ...and two more from the same held key, which is what autorepeat queues while the
+        // confirmation frame is drawn.
+        let queued = RefCell::new(VecDeque::from([
+            press(KeyCode::Enter),
+            press(KeyCode::Enter),
+        ]));
+        let mut no_keys = VecDeque::new();
+        let (drawn, _, armed_at, commits, screen) = confirm_flow(
+            true,
+            opened,
+            SCREEN,
+            false,
+            &queued,
+            &mut no_keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(drawn, vec![SCREEN], "the dialog redrew for an empty drain");
+        assert!(
+            queued.borrow().is_empty(),
+            "a queued repeat survived the arming drain"
+        );
+        assert_eq!(commits, 0, "a queued Enter confirmed the dialog it opened");
         assert_eq!(
-            driver.commits, 0,
-            "a held key authorized a write it never confirmed"
+            armed_at,
+            Some(SCREEN),
+            "the dialog armed only after the drain"
         );
         assert_eq!(screen_name(&screen), "the confirmation");
-        // And the same for the key a terminal reports as `Ctrl-y`: it is not `y`.
+        // `y` and `Ctrl-y` remain inert on the dialog...
+        for (code, ctrl) in [(KeyCode::Char('y'), false), (KeyCode::Char('y'), true)] {
+            match route(&screen, code, ctrl, &model, &mut state, &mut driver, SCREEN) {
+                Route::Stay(next) => {
+                    assert_eq!(screen_name(&next), "the confirmation");
+                    assert_eq!(driver.commits, 0, "{code:?} confirmed the dialog");
+                }
+                _ => panic!("{code:?} left the confirmation"),
+            }
+        }
+        // ...and one fresh `Enter` on the armed dialog writes exactly once.
         match route(
             &screen,
-            KeyCode::Char('y'),
-            true,
+            KeyCode::Enter,
+            false,
             &model,
             &mut state,
             &mut driver,
             SCREEN,
         ) {
-            Route::Stay(next) => assert_eq!(screen_name(&next), "the confirmation"),
-            _ => panic!("Ctrl-y left the confirmation"),
+            Route::Stay(next) => assert_eq!(screen_name(&next), "the result"),
+            _ => panic!("a fresh Enter on the armed dialog must confirm it"),
         }
-        assert_eq!(driver.commits, 0, "Ctrl-y authorized a write");
+        assert_eq!(driver.commits, 1);
     }
 
-    /// `y` is the one key that writes, and it writes once: a second `y` on the result screen, and
-    /// `y` on the table and on the warnings screen, reach nothing (docs/spec/tui.md, TUI-6, TUI-9 and
-    /// TUI-10).
+    /// `Enter` is the one key that writes, and it writes once: a second `Enter` on the result
+    /// screen quits, and `Enter` on the table only opens the dialog (docs/spec/tui.md, TUI-6, TUI-7,
+    /// TUI-9 and TUI-10). `y` is inert on every screen, the dialog included.
     #[test]
-    fn y_in_the_confirmation_writes_once() {
+    fn enter_in_the_confirmation_writes_once() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -3730,7 +4021,7 @@ mod tests {
         };
         let result = match route(
             &confirm,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
@@ -3738,17 +4029,34 @@ mod tests {
             SCREEN,
         ) {
             Route::Stay(screen @ Screen::Result { .. }) => screen,
-            _ => panic!("y on the confirmation must land on the result screen"),
+            _ => panic!("Enter on the confirmation must land on the result screen"),
         };
-        assert_eq!(driver.commits, 1, "y must reach the writer exactly once");
-        // `y` anywhere else is not a second confirmation: the table, the warnings and the result
-        // screen each ignore it, and the screen they end on is the screen they were on.
+        assert_eq!(
+            driver.commits, 1,
+            "Enter must reach the writer exactly once"
+        );
+        match route(
+            &result,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Quit => {}
+            _ => panic!("a second Enter on the result screen must quit"),
+        }
+        assert_eq!(driver.commits, 1, "Enter on the result screen wrote again");
+        // `y` anywhere else is not a confirmation: the table, the warnings, the dialog and the
+        // result screen each ignore it, and the screen they end on is the screen they were on.
         let elsewhere = [
             Screen::Table,
             Screen::Warnings {
                 lines: driver.plan.clone(),
                 warnings: vec![String::from("mirror.example is served over http")],
             },
+            confirm,
             result,
         ];
         for screen in &elsewhere {
@@ -3766,12 +4074,26 @@ mod tests {
             }
         }
         assert_eq!(driver.commits, 1, "y outside the confirmation wrote again");
+        // `Enter` on the table only opens the dialog; it writes nothing on its own.
+        match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(Screen::Confirm { .. }) => {}
+            _ => panic!("Enter on the table must open the confirmation"),
+        }
+        assert_eq!(driver.commits, 1, "Enter on the table wrote a plan");
     }
 
     /// A failed write's screen carries the writer's own sentence, and the run does not claim a write
     /// landed (docs/spec/tui.md, TUI-8).
     #[test]
-    fn a_refused_write_shows_the_writer_sentence_and_claims_no_write() {
+    fn a_refused_write_is_never_a_landed_write() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -3792,7 +4114,7 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
@@ -3858,9 +4180,9 @@ mod tests {
         }
     }
 
-    /// A dialog acts only on the keys its footer names: `r`, `?` and `Space` leave every dialog where
-    /// it is, because a plan built once may not change under the key that confirms it
-    /// (docs/spec/tui.md, TUI-6).
+    /// A dialog acts only on the keys its footer names: `r`, `?`, `Space` and `y` leave every dialog
+    /// where it is, because a plan built once may not change under the key that confirms it and `y`
+    /// confirms nothing (docs/spec/tui.md, TUI-6 and TUI-10).
     #[test]
     fn no_dialog_acts_on_a_key_its_footer_does_not_name() {
         let (entries, facts, rejected) = fixture();
@@ -3892,7 +4214,12 @@ mod tests {
             },
         ];
         for dialog in &dialogs {
-            for key in [KeyCode::Char('r'), KeyCode::Char('?'), KeyCode::Char(' ')] {
+            for key in [
+                KeyCode::Char('r'),
+                KeyCode::Char('?'),
+                KeyCode::Char(' '),
+                KeyCode::Char('y'),
+            ] {
                 match route(dialog, key, false, &model, &mut state, &mut driver, SCREEN) {
                     Route::Stay(next) => assert_eq!(
                         screen_name(&next),
@@ -3906,6 +4233,7 @@ mod tests {
         }
         assert_eq!(driver.reprobes, 0, "a dialog started a re-probe");
         assert_eq!(driver.prepares, 0, "a dialog built a plan");
+        assert_eq!(driver.commits, 0, "a dialog key confirmed a plan");
         assert_eq!(state.checked, checked_before, "a dialog changed a check");
     }
 
@@ -3934,38 +4262,40 @@ mod tests {
             }
         }
         assert!(text.contains("Apply changes?"), "{text}");
-        assert!(text.contains("y write"), "{text}");
+        assert!(text.contains("Enter write"), "{text}");
         assert!(text.contains("Esc back"), "{text}");
         assert!(
-            !text.contains("Enter"),
-            "the footer offered the key that opened the dialog: {text}"
+            !text.contains("y write") && !text.contains("y print"),
+            "the footer still named `y`: {text}"
         );
     }
 
-    /// The confirmation's bar names the key that writes and the key that goes back, and no `Enter`: a
-    /// bar names only the keys that act, and `Enter` there acts on nothing (docs/spec/tui.md, TUI-9
-    /// and TUI-10).
+    /// The confirmation's bar names `Enter`, the key that writes, and `Esc`, and no `y`: a bar names
+    /// only the keys that act (docs/spec/tui.md, TUI-9 and TUI-10).
     #[test]
-    fn the_confirmation_bar_names_y_and_no_enter() {
+    fn the_confirmation_bar_names_enter_and_no_y() {
         let bar = confirm_keys(true);
-        assert!(bar.contains("y write"), "{bar}");
-        assert!(bar.contains("Esc back"), "{bar}");
-        assert!(!bar.contains("Enter"), "{bar}");
+        assert_eq!(bar, "Enter write  \u{b7}  Esc back");
+        assert!(!bar.contains('y'), "{bar}");
+        assert_eq!(
+            confirm_keys(false),
+            "Enter print sudo line  \u{b7}  Esc back"
+        );
     }
 
-    /// A non-root run's confirmation promises no write, because `y` there prints the `sudo` line and
-    /// writes nothing (docs/spec/tui.md, TUI-9 and TUI-10).
+    /// A non-root run's confirmation promises no write, because `Enter` there prints the `sudo` line
+    /// and writes nothing (docs/spec/tui.md, TUI-9 and TUI-10).
     #[test]
     fn the_non_root_confirmation_bar_promises_no_write() {
         let bar = confirm_keys(false);
-        assert!(bar.contains('y'), "{bar}");
+        assert!(bar.contains("Enter"), "{bar}");
         assert!(bar.contains("sudo"), "{bar}");
         assert!(bar.contains("Esc back"), "{bar}");
         assert!(
             !bar.contains("write"),
             "a non-root bar promised a write: {bar}"
         );
-        assert!(!bar.contains("Enter"), "{bar}");
+        assert!(!bar.contains('y'), "{bar}");
     }
 
     /// Two mirrors whose escaped display URLs collide must stay two rows: checking one prepares its
@@ -4068,7 +4398,7 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
@@ -5345,17 +5675,20 @@ mod tests {
             "Left / Right",
             "Tab / Shift+Tab",
             "Space            check the mirror",
-            "Enter            confirm the current step",
-            "y                write the plan",
-            "Esc              close a dialog",
-            "re-probe the same candidates",
-            "this help",
+            "Enter            confirm the step or dialog, and write the plan in its dialog",
+            "Esc              close a dialog, or quit (asks after a change)",
+            "r                re-probe the same candidates",
+            "?                this help",
             "Insert",
             "Delete",
             "Ctrl-C",
         ] {
             assert!(text.contains(key), "{key} is missing from the map: {text}");
         }
+        assert!(
+            !text.contains("y                write"),
+            "the help still offers `y` as the write key: {text}"
+        );
         // Its own footer, not the table's: every dialog names the keys that work on it (TUI-9).
         assert!(text.contains("Esc/? close"), "{text}");
         let footer = dialog_rows(&text, " Help ")
@@ -5868,7 +6201,7 @@ mod tests {
     fn a_flood_of_queued_events_cannot_hold_the_drain_open() {
         let taken = Cell::new(0usize);
         let mut area = SCREEN;
-        drain_queued(
+        let outcome = drain_queued(
             || Ok(true),
             || {
                 taken.set(taken.get() + 1);
@@ -5877,6 +6210,11 @@ mod tests {
             &mut area,
         );
         assert_eq!(taken.get(), DRAIN_LIMIT, "the drain read past its bound");
+        assert_eq!(
+            outcome,
+            (Drain::Bound, false),
+            "a flood read as a clean drain"
+        );
         assert_eq!(area, SCREEN);
     }
 
@@ -5888,29 +6226,844 @@ mod tests {
     fn the_drain_stops_where_the_terminal_cannot_answer() {
         let mut area = SCREEN;
         let read = Cell::new(0usize);
-        drain_queued(
-            || Err(std::io::Error::other("poll failed")),
-            || {
-                read.set(read.get() + 1);
-                Ok(press(KeyCode::Char('a')))
-            },
-            &mut area,
+        assert_eq!(
+            drain_queued(
+                || Err(std::io::Error::other("poll failed")),
+                || {
+                    read.set(read.get() + 1);
+                    Ok(press(KeyCode::Char('a')))
+                },
+                &mut area,
+            ),
+            (Drain::Failed, false),
+            "a poll error read as a clean drain"
         );
         assert_eq!(read.get(), 0, "a poll error was read past");
 
         // `poll` keeps promising an event and `read` keeps failing: one attempt is all the run may
         // spend, and the measurement stays where it was.
         let reads = Cell::new(0usize);
-        drain_queued(
-            || Ok(true),
-            || {
-                reads.set(reads.get() + 1);
-                Err(std::io::Error::other("read failed"))
-            },
-            &mut area,
+        assert_eq!(
+            drain_queued(
+                || Ok(true),
+                || {
+                    reads.set(reads.get() + 1);
+                    Err(std::io::Error::other("read failed"))
+                },
+                &mut area,
+            ),
+            (Drain::Failed, false),
+            "a read error read as a clean drain"
         );
         assert_eq!(reads.get(), 1, "the drain kept reading after an error");
         assert_eq!(area, SCREEN);
+    }
+
+    /// A confirmation dialog with a plan, for the tests that only need the screen's shape.
+    fn confirm_screen() -> Screen {
+        Screen::Confirm {
+            lines: vec![String::from("a plan")],
+        }
+    }
+
+    /// The transition that opens the dialog is the one that drains for it: `Table` and `Warnings`
+    /// open it, and no move out of or within the confirmation is an opening (docs/spec/tui.md,
+    /// TUI-10).
+    #[test]
+    fn opening_the_confirmation_is_the_one_transition_that_drains() {
+        let confirm = confirm_screen();
+        let warnings = Screen::Warnings {
+            lines: vec![String::from("a plan")],
+            warnings: vec![String::from("http only")],
+        };
+        let result = Screen::Result {
+            lines: vec![String::from("a plan")],
+            exit: 0,
+            landed: true,
+        };
+        assert!(opens_confirmation(&Screen::Table, &confirm));
+        assert!(opens_confirmation(&warnings, &confirm));
+        assert!(!opens_confirmation(&confirm, &confirm));
+        assert!(!opens_confirmation(&confirm, &Screen::Table));
+        assert!(!opens_confirmation(&Screen::Table, &warnings));
+        assert!(!opens_confirmation(&Screen::Table, &Screen::Help));
+        assert!(!opens_confirmation(&confirm, &result));
+    }
+
+    /// The post-draw step arms the dialog on an empty drain and nothing else: a screen other than
+    /// the confirmation or an already-armed dialog is left untouched, and a bounded or failed drain
+    /// leaves it unarmed (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn post_draw_confirm_arms_only_on_an_empty_queue_with_no_resize() {
+        let confirm = confirm_screen();
+        let empty = RefCell::new(VecDeque::new());
+        let mut area = SCREEN;
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &Screen::Table,
+            &mut area,
+            &mut armed,
+            || Ok(!empty.borrow().is_empty()),
+            || next_event(&empty),
+            |_| Ok(()),
+        ));
+        assert!(
+            !armed,
+            "a screen other than the confirmation armed the dialog"
+        );
+        assert_eq!(area, SCREEN);
+
+        // An already-armed dialog is not drained again and keeps its arm.
+        let resize = RefCell::new(VecDeque::from([Event::Resize(80, 12)]));
+        let mut armed = true;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Ok(!resize.borrow().is_empty()),
+            || next_event(&resize),
+            |_| Ok(()),
+        ));
+        assert!(armed, "an armed dialog was disarmed by the post-draw step");
+        assert_eq!(area, SCREEN, "an armed dialog redrew for a resize");
+        assert_eq!(
+            resize.borrow().len(),
+            1,
+            "an armed dialog drained the queue"
+        );
+
+        // A clean empty drain arms.
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Ok(false),
+            || Err(std::io::Error::other("empty")),
+            |_| Ok(()),
+        ));
+        assert!(armed, "an empty drain did not arm the dialog");
+        assert_eq!(area, SCREEN);
+
+        // A bounded drain leaves the dialog unarmed and answers `false`.
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Ok(true),
+            || Ok(press(KeyCode::Char('a'))),
+            |_| Ok(()),
+        ));
+        assert!(!armed, "a bounded drain armed the dialog");
+
+        // A failed drain leaves the dialog unarmed and answers `false`.
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Err(std::io::Error::other("poll failed")),
+            || Err(std::io::Error::other("read failed")),
+            |_| Ok(()),
+        ));
+        assert!(!armed, "a failed drain armed the dialog");
+    }
+
+    /// An `Enter` that arrived while the confirmation frame was being drawn is one of the events
+    /// the arming drain consumes: the drain then observes an empty queue and arms, and only a
+    /// fresh `Enter` after that writes (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn an_enter_arriving_while_the_dialog_is_drawn_is_discarded() {
+        let confirm = confirm_screen();
+        let queued = RefCell::new(VecDeque::from([press(KeyCode::Enter)]));
+        let mut area = SCREEN;
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Ok(!queued.borrow().is_empty()),
+            || next_event(&queued),
+            |_| Ok(()),
+        ));
+        assert!(
+            queued.borrow().is_empty(),
+            "the during-draw Enter survived the arming drain"
+        );
+        assert!(armed, "the clean drain did not arm the dialog");
+
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            area,
+        ) {
+            Route::Stay(next) => assert_eq!(screen_name(&next), "the result"),
+            _ => panic!("a fresh Enter on the armed dialog must confirm it"),
+        }
+        assert_eq!(driver.commits, 1, "the fresh Enter did not commit once");
+    }
+
+    /// Event 65 of a flood is read by the blocking read while the dialog is still unarmed after a
+    /// bounded drain, so it confirms nothing; only a later, fresh `Enter` after a clean drain arms
+    /// and writes (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn event_sixty_five_keeps_the_dialog_unarmed_and_confirms_nothing() {
+        let confirm = confirm_screen();
+        let queued = RefCell::new(
+            (0..DRAIN_LIMIT)
+                .map(|_| press(KeyCode::Char('a')))
+                .collect::<VecDeque<_>>(),
+        );
+        // Event 65 is the one the blocking read takes after the drain hit its bound.
+        let mut keys = VecDeque::from([press(KeyCode::Enter)]);
+        let mut driver = fake(true);
+        let (drawn, _, armed_at, commits, screen) = confirm_flow(
+            true,
+            confirm,
+            SCREEN,
+            false,
+            &queued,
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(drawn, vec![SCREEN, SCREEN]);
+        assert_eq!(
+            commits, 0,
+            "the 65th event confirmed a dialog that was never armed"
+        );
+        assert_eq!(
+            armed_at,
+            Some(SCREEN),
+            "the clean drain after the bound must arm the dialog"
+        );
+        assert_eq!(screen_name(&screen), "the confirmation");
+        assert_eq!(driver.commits, 0);
+
+        // One later, fresh `Enter` on the armed dialog commits once.
+        let mut fresh = VecDeque::from([press(KeyCode::Enter)]);
+        let (_, _, _, commits, screen) = confirm_flow(
+            true,
+            screen,
+            SCREEN,
+            true,
+            &RefCell::new(VecDeque::new()),
+            &mut fresh,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(commits, 1, "a fresh Enter on the armed dialog must commit");
+        assert_eq!(screen_name(&screen), "the result");
+    }
+
+    /// A terminal that cannot answer leaves the dialog unarmed and confirms nothing: the failed
+    /// drain answers `false`, an `Enter` read now commits nothing, and a clean drain afterwards arms
+    /// it so a fresh `Enter` commits once (docs/spec/tui.md, TUI-10; TUI-15).
+    #[test]
+    fn a_poll_or_read_error_during_the_arming_drain_fails_closed() {
+        let confirm = confirm_screen();
+        for poll_failed in [true, false] {
+            let mut area = SCREEN;
+            let mut armed = false;
+            let answer = if poll_failed {
+                post_draw_confirm(
+                    &confirm,
+                    &mut area,
+                    &mut armed,
+                    || Err(std::io::Error::other("poll failed")),
+                    || panic!("a poll error must not be read past"),
+                    |_| panic!("a failed drain must not resize"),
+                )
+            } else {
+                post_draw_confirm(
+                    &confirm,
+                    &mut area,
+                    &mut armed,
+                    || Ok(true),
+                    || Err(std::io::Error::other("read failed")),
+                    |_| panic!("a failed drain must not resize"),
+                )
+            };
+            assert!(!answer, "a failed drain asked for a redraw");
+            assert!(!armed, "a failed drain armed the dialog");
+
+            // The dialog is unarmed, so the loop's key arm consumes the next `Enter` through
+            // `unarmed_enter` and never calls `route`.
+            assert!(unarmed_enter(&confirm, KeyCode::Enter, armed));
+            let (entries, facts, rejected) = fixture();
+            let model = Model {
+                entries: &entries,
+                facts: &facts,
+                rejected: &rejected,
+                root: true,
+            };
+            let mut state = State::new(&model);
+            let mut driver = fake(true);
+            let routed = if unarmed_enter(&confirm, KeyCode::Enter, armed) {
+                None
+            } else {
+                Some(route(
+                    &confirm,
+                    KeyCode::Enter,
+                    false,
+                    &model,
+                    &mut state,
+                    &mut driver,
+                    area,
+                ))
+            };
+            assert!(
+                routed.is_none(),
+                "an Enter on the unarmed dialog was routed"
+            );
+            assert_eq!(driver.commits, 0, "an Enter on an unarmed dialog wrote");
+
+            // A clean drain afterwards arms, and a fresh `Enter` commits once.
+            let mut fresh = VecDeque::from([press(KeyCode::Enter)]);
+            let (_, _, armed_at, commits, screen) = confirm_flow(
+                true,
+                confirm.clone(),
+                area,
+                armed,
+                &RefCell::new(VecDeque::new()),
+                &mut fresh,
+                &mut driver,
+                |_| Ok(()),
+            );
+            assert_eq!(armed_at, Some(SCREEN), "a clean drain did not arm");
+            assert_eq!(commits, 1, "a fresh Enter after arming did not commit");
+            assert_eq!(screen_name(&screen), "the result");
+        }
+    }
+
+    /// A resize among the drained events is adopted and the frame is redrawn at the new area before
+    /// the dialog can arm; a refused resize still redraws at the kept area before arming
+    /// (docs/spec/tui.md, TUI-10 and TUI-14).
+    #[test]
+    fn a_queued_resize_is_adopted_and_redrawn_before_the_dialog_arms() {
+        let confirm = confirm_screen();
+        let shrunk = Rect::new(0, 0, 80, 12);
+        let mut driver = fake(true);
+        let queued = RefCell::new(VecDeque::from([Event::Resize(80, 12)]));
+        let (drawn, resized, armed_at, commits, _) = confirm_flow(
+            true,
+            confirm.clone(),
+            SCREEN,
+            false,
+            &queued,
+            &mut VecDeque::new(),
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(
+            drawn,
+            vec![SCREEN, shrunk],
+            "the dialog armed before the resized frame was drawn"
+        );
+        assert_eq!(resized, vec![shrunk]);
+        assert_eq!(armed_at, Some(shrunk));
+        assert_eq!(commits, 0);
+
+        // A resize the terminal refuses keeps the current area, but the consumed resize still
+        // forces a redraw at the kept area before the dialog arms.
+        let queued = RefCell::new(VecDeque::from([Event::Resize(80, 12)]));
+        let (drawn, resized, armed_at, commits, _) = confirm_flow(
+            true,
+            confirm,
+            SCREEN,
+            false,
+            &queued,
+            &mut VecDeque::new(),
+            &mut driver,
+            |_| Err(std::io::Error::other("refused")),
+        );
+        assert_eq!(drawn, vec![SCREEN, SCREEN]);
+        assert_eq!(resized, vec![shrunk]);
+        assert_eq!(armed_at, Some(SCREEN));
+        assert_eq!(commits, 0);
+    }
+
+    /// A queued resize that reports the size the screen already has still counts as a consumed
+    /// resize: the redraw happens because the drain consumed one, not because the final area differs
+    /// from the starting one (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn a_same_size_queued_resize_still_redraws_before_the_dialog_arms() {
+        let confirm = confirm_screen();
+        let mut driver = fake(true);
+        let queued = RefCell::new(VecDeque::from([Event::Resize(SCREEN.width, SCREEN.height)]));
+        let (drawn, resized, armed_at, commits, _) = confirm_flow(
+            true,
+            confirm,
+            SCREEN,
+            false,
+            &queued,
+            &mut VecDeque::new(),
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(
+            drawn,
+            vec![SCREEN, SCREEN],
+            "a same-size resize did not redraw before arming"
+        );
+        assert_eq!(resized, vec![SCREEN]);
+        assert_eq!(armed_at, Some(SCREEN));
+        assert_eq!(commits, 0);
+    }
+
+    /// `Ctrl+Enter` confirms nothing, unarmed or armed: while unarmed `unarmed_enter` consumes it
+    /// regardless of modifiers, and on an armed dialog it matches neither `Enter` guard of the
+    /// confirmation (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn a_ctrl_enter_confirms_nothing_unarmed_or_armed() {
+        let confirm = confirm_screen();
+        // Unarmed: the loop's `unarmed_enter` consumes any `Enter`, modifiers or not.
+        assert!(unarmed_enter(&confirm, KeyCode::Enter, false));
+        assert!(!unarmed_enter(&confirm, KeyCode::Enter, true));
+        assert!(!unarmed_enter(&Screen::Table, KeyCode::Enter, false));
+
+        // Armed: the key reaches `route(Confirm, Enter, ctrl = true, ..)` and is inert.
+        let mut driver = fake(true);
+        let ctrl_enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        let mut keys = VecDeque::from([ctrl_enter]);
+        let (_, _, armed_at, commits, screen) = confirm_flow(
+            true,
+            confirm.clone(),
+            SCREEN,
+            false,
+            &RefCell::new(VecDeque::new()),
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(armed_at, Some(SCREEN), "the dialog never armed");
+        assert_eq!(commits, 0, "Ctrl+Enter confirmed the armed dialog");
+        assert_eq!(screen_name(&screen), "the confirmation");
+
+        // A plain `Enter` on the same armed dialog commits once, so the test cannot pass on an
+        // inert dialog.
+        let mut keys = VecDeque::from([press(KeyCode::Enter)]);
+        let (_, _, _, commits, screen) = confirm_flow(
+            true,
+            screen,
+            SCREEN,
+            true,
+            &RefCell::new(VecDeque::new()),
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(commits, 1);
+        assert_eq!(screen_name(&screen), "the result");
+    }
+
+    /// `Esc` still closes an unarmed dialog: `unarmed_enter` only consumes `Enter`, so the dialog
+    /// goes back to the table and nothing commits (docs/spec/tui.md, TUI-10).
+    #[test]
+    fn esc_still_closes_an_unarmed_dialog() {
+        let confirm = confirm_screen();
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let mut area = SCREEN;
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Err(std::io::Error::other("poll failed")),
+            || Err(std::io::Error::other("read failed")),
+            |_| Ok(()),
+        ));
+        assert!(!armed);
+        assert!(!unarmed_enter(&confirm, KeyCode::Esc, armed));
+        match route(
+            &confirm,
+            KeyCode::Esc,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            area,
+        ) {
+            Route::Stay(Screen::Table) => {}
+            _ => panic!("Esc on an unarmed dialog must go back to the table"),
+        }
+        assert_eq!(driver.commits, 0, "Esc on an unarmed dialog wrote");
+    }
+
+    /// The loop's own `Event::Resize` arm adopts the area and clears the arm, so the dialog must be
+    /// redrawn at the new area and drained cleanly before an `Enter` can commit (docs/spec/tui.md,
+    /// TUI-10 and TUI-14).
+    #[test]
+    fn a_resize_while_unarmed_adopts_the_area_and_disarms() {
+        let confirm = confirm_screen();
+        let shrunk = Rect::new(0, 0, 80, 12);
+
+        // The helper's key queue runs the loop's resize arm: the armed dialog is disarmed, the area
+        // is adopted, and the next pass redraws at the new area before a clean drain arms it.
+        let mut driver = fake(true);
+        let mut keys = VecDeque::from([Event::Resize(80, 12)]);
+        let (drawn, resized, armed_at, commits, _) = confirm_flow(
+            true,
+            confirm.clone(),
+            SCREEN,
+            true,
+            &RefCell::new(VecDeque::new()),
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(drawn, vec![SCREEN, shrunk]);
+        assert_eq!(resized, vec![shrunk]);
+        assert_eq!(
+            armed_at,
+            Some(shrunk),
+            "the dialog re-armed at the old area after a resize"
+        );
+        assert_eq!(commits, 0);
+
+        // Once the resize arm has cleared the flag, an `Enter` read before the re-arming drain is
+        // consumed by `unarmed_enter` and commits nothing.
+        let mut armed = true;
+        assert!(!unarmed_enter(&confirm, KeyCode::Enter, armed));
+        armed = false;
+        assert!(
+            unarmed_enter(&confirm, KeyCode::Enter, armed),
+            "an Enter after a disarming resize must be consumed while unarmed"
+        );
+
+        // At the adopted area the redraw comes first, then the clean drain arms, then a fresh Enter
+        // commits once.
+        let mut keys = VecDeque::from([press(KeyCode::Enter)]);
+        let (drawn, _, armed_at, commits, screen) = confirm_flow(
+            true,
+            confirm,
+            shrunk,
+            armed,
+            &RefCell::new(VecDeque::new()),
+            &mut keys,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(
+            drawn,
+            vec![shrunk, shrunk],
+            "the confirmation and then its result must draw at the adopted area"
+        );
+        assert_eq!(armed_at, Some(shrunk));
+        assert_eq!(commits, 1);
+        assert_eq!(screen_name(&screen), "the result");
+    }
+
+    /// The accepted residual (docs/threat-model.md Appendix B; the human acceptance of 2026-12-21):
+    /// once the dialog has armed on a clean drain, an autorepeat that arrives afterwards is a fresh
+    /// key and confirms it. The test records that behaviour so it is not mistaken for a control the
+    /// code has: there is no timer, no sleep and no release wait.
+    #[test]
+    fn a_repeat_arriving_after_the_dialog_armed_commits_once() {
+        let confirm = confirm_screen();
+        let mut area = SCREEN;
+        let mut armed = false;
+        assert!(!post_draw_confirm(
+            &confirm,
+            &mut area,
+            &mut armed,
+            || Ok(false),
+            || Err(std::io::Error::other("empty")),
+            |_| Ok(()),
+        ));
+        assert!(armed, "a clean drain must arm the dialog");
+
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        let result = match route(
+            &confirm,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            area,
+        ) {
+            Route::Stay(screen @ Screen::Result { .. }) => screen,
+            _ => panic!("a repeat after arming must land on the result screen"),
+        };
+        assert_eq!(
+            driver.commits, 1,
+            "a repeat after arming must confirm the dialog once"
+        );
+        match route(
+            &result,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            area,
+        ) {
+            Route::Quit => {}
+            _ => panic!("a repeat on the result screen must only quit"),
+        }
+        assert_eq!(driver.commits, 1, "the repeat on the result wrote again");
+    }
+
+    /// A held `Enter` cannot reach the dialog through the warnings step: the repeats queued while
+    /// the confirmation frame draws are drained before the dialog arms, and only a fresh `Enter`
+    /// after that writes (docs/spec/tui.md, TUI-8 and TUI-10).
+    #[test]
+    fn a_held_enter_cannot_reach_the_dialog_and_commit_through_the_warnings_step() {
+        let (entries, facts, rejected) = fixture();
+        let model = Model {
+            entries: &entries,
+            facts: &facts,
+            rejected: &rejected,
+            root: true,
+        };
+        let mut state = State::new(&model);
+        let mut driver = fake(true);
+        driver.warnings = vec![String::from("mirror.example is served over http")];
+        let warnings = match route(
+            &Screen::Table,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(screen @ Screen::Warnings { .. }) => screen,
+            _ => panic!("a plan with a warning must show it first"),
+        };
+        let confirm = match route(
+            &warnings,
+            KeyCode::Enter,
+            false,
+            &model,
+            &mut state,
+            &mut driver,
+            SCREEN,
+        ) {
+            Route::Stay(screen @ Screen::Confirm { .. }) => screen,
+            _ => panic!("Enter on the warning must continue to the confirmation"),
+        };
+        assert_eq!(driver.commits, 0, "Enter on the warning wrote a plan");
+        let queued = RefCell::new(VecDeque::from([
+            press(KeyCode::Enter),
+            press(KeyCode::Enter),
+        ]));
+        let (drawn, _, armed_at, commits, screen) = confirm_flow(
+            true,
+            confirm,
+            SCREEN,
+            false,
+            &queued,
+            &mut VecDeque::new(),
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(drawn, vec![SCREEN]);
+        assert!(queued.borrow().is_empty());
+        assert_eq!(
+            commits, 0,
+            "a held Enter reached the dialog through the warnings step"
+        );
+        assert_eq!(armed_at, Some(SCREEN));
+        assert_eq!(screen_name(&screen), "the confirmation");
+
+        let mut fresh = VecDeque::from([press(KeyCode::Enter)]);
+        let (_, _, _, commits, screen) = confirm_flow(
+            true,
+            screen,
+            SCREEN,
+            true,
+            &RefCell::new(VecDeque::new()),
+            &mut fresh,
+            &mut driver,
+            |_| Ok(()),
+        );
+        assert_eq!(commits, 1, "a fresh Enter on the armed dialog must commit");
+        assert_eq!(screen_name(&screen), "the result");
+        assert_eq!(driver.commits, 1);
+    }
+
+    /// A Result screen whose draw failed was not shown, so the refresh gate cannot believe it was:
+    /// the fact comes from the successful draw and not from the write that landed (docs/spec/apply.md,
+    /// APPLY-15; docs/spec/tui.md, TUI-7).
+    #[test]
+    fn a_failed_result_draw_leaves_result_shown_false() {
+        let landed = Screen::Result {
+            lines: vec![String::from("a plan")],
+            exit: 0,
+            landed: true,
+        };
+        let refused = Screen::Result {
+            lines: vec![String::from("a plan")],
+            exit: 1,
+            landed: false,
+        };
+        assert!(records_result_shown(&landed, true));
+        assert!(
+            !records_result_shown(&landed, false),
+            "a failed draw recorded the Result as shown"
+        );
+        assert!(
+            !records_result_shown(&refused, true),
+            "a failed write's Result recorded a landed write"
+        );
+        assert!(!records_result_shown(&confirm_screen(), true));
+    }
+
+    /// A Result screen that was drawn but never left by a key was not exited: a read failure ends
+    /// the loop with the fact false (docs/spec/apply.md, APPLY-15; docs/spec/tui.md, TUI-7).
+    #[test]
+    fn a_read_failure_on_the_result_screen_leaves_result_exited_false() {
+        let landed = Screen::Result {
+            lines: vec![String::from("a plan")],
+            exit: 0,
+            landed: true,
+        };
+        let refused = Screen::Result {
+            lines: vec![String::from("a plan")],
+            exit: 1,
+            landed: false,
+        };
+        assert!(records_result_exited(&landed, true));
+        assert!(
+            !records_result_exited(&landed, false),
+            "a read failure recorded the Result as left"
+        );
+        assert!(
+            !records_result_exited(&refused, true),
+            "a failed write's Result recorded a quit of a landed write"
+        );
+        assert!(!records_result_exited(&confirm_screen(), true));
+    }
+
+    /// One cleanup step failing does not skip the others: every step is attempted, and the answer
+    /// is unconfirmed (docs/spec/tui.md, TUI-11).
+    #[test]
+    fn every_cleanup_step_is_attempted_when_the_first_fails() {
+        struct StandIn;
+        let mut terminal = StandIn;
+        let calls = RefCell::new(Vec::new());
+        let answer = restore_with(
+            &mut terminal,
+            || {
+                calls.borrow_mut().push("raw");
+                Err(std::io::Error::other("raw"))
+            },
+            |_: &mut StandIn| {
+                calls.borrow_mut().push("screen");
+                Ok(())
+            },
+            |_: &mut StandIn| {
+                calls.borrow_mut().push("cursor");
+                Ok(())
+            },
+        );
+        assert_eq!(
+            *calls.borrow(),
+            ["raw", "screen", "cursor"],
+            "a failing cleanup step short-circuited the rest"
+        );
+        assert_eq!(answer, Restored::Unconfirmed);
+    }
+
+    /// Any single cleanup failure leaves the restoration unconfirmed; only all three succeeding
+    /// confirms it (docs/spec/tui.md, TUI-11).
+    #[test]
+    fn each_single_cleanup_failure_leaves_the_restoration_unconfirmed() {
+        struct StandIn;
+        let run = |raw: bool, screen: bool, cursor: bool| -> Restored {
+            let mut terminal = StandIn;
+            restore_with(
+                &mut terminal,
+                || {
+                    if raw {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("raw"))
+                    }
+                },
+                |_: &mut StandIn| {
+                    if screen {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("screen"))
+                    }
+                },
+                |_: &mut StandIn| {
+                    if cursor {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("cursor"))
+                    }
+                },
+            )
+        };
+        assert_eq!(run(true, true, true), Restored::Confirmed);
+        assert_eq!(run(false, true, true), Restored::Unconfirmed);
+        assert_eq!(run(true, false, true), Restored::Unconfirmed);
+        assert_eq!(run(true, true, false), Restored::Unconfirmed);
+        assert_eq!(
+            combine(
+                Err(std::io::Error::other("raw")),
+                Err(std::io::Error::other("screen")),
+                Err(std::io::Error::other("cursor")),
+            ),
+            Restored::Unconfirmed
+        );
+    }
+
+    /// The first restoration answer is recorded and returned on every later call without attempting
+    /// any step again (docs/spec/tui.md, TUI-11).
+    #[test]
+    fn a_restore_answer_is_recorded_once_and_returned_twice() {
+        let mut record = None;
+        let calls = Cell::new(0usize);
+        let first = restore_once(&mut record, || {
+            calls.set(calls.get() + 1);
+            Restored::Unconfirmed
+        });
+        let second = restore_once(&mut record, || {
+            calls.set(calls.get() + 1);
+            Restored::Confirmed
+        });
+        assert_eq!(first, Restored::Unconfirmed);
+        assert_eq!(
+            second,
+            Restored::Unconfirmed,
+            "the second call returned a different answer"
+        );
+        assert_eq!(calls.get(), 1, "the cleanup steps ran on the second call");
     }
 
     /// A size the terminal queued while the run worked is not a stale measurement: the drain drops the
@@ -5982,10 +7135,10 @@ mod tests {
 
     /// A terminal that reports a size it then refuses to take keeps drawing at the size it had, so
     /// the gate has to measure that size rather than the one it was told about: a grow the terminal
-    /// refused leaves `y` disarmed on a plan the smaller frame cannot draw, which is the fail-closed
-    /// direction TUI-14 names (docs/spec/tui.md, TUI-14; ADR-0016).
+    /// refused leaves `Enter` disarmed on a plan the smaller frame cannot draw, which is the
+    /// fail-closed direction TUI-14 names (docs/spec/tui.md, TUI-14; ADR-0016).
     #[test]
-    fn a_refused_resize_keeps_y_off_a_plan_the_screen_cannot_draw() {
+    fn a_refused_resize_keeps_enter_off_a_plan_the_screen_cannot_draw() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -6022,7 +7175,7 @@ mod tests {
         };
         match route(
             &confirm,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
@@ -6030,7 +7183,7 @@ mod tests {
             area,
         ) {
             Route::Stay(Screen::Confirm { .. }) => {}
-            _ => panic!("a refused resize let `y` through on a view too small for the plan"),
+            _ => panic!("a refused resize let `Enter` through on a view too small for the plan"),
         }
         assert_eq!(
             driver.commits, 0,
@@ -6203,7 +7356,7 @@ mod tests {
     /// footer and makes `y` inert; growing back restores the same plan, with no second build and no
     /// second confirmation (docs/spec/tui.md, TUI-14; ADR-0016).
     #[test]
-    fn an_undersized_confirmation_keeps_its_plan_and_refuses_y() {
+    fn an_undersized_confirmation_keeps_its_plan_and_refuses_enter() {
         let (entries, facts, rejected) = fixture();
         let model = Model {
             entries: &entries,
@@ -6226,6 +7379,10 @@ mod tests {
             "the shrunk dialog does not say why: {shrunk}"
         );
         assert!(shrunk.contains("Esc back"), "{shrunk}");
+        assert!(
+            !shrunk.contains("Enter"),
+            "the shrunk footer offered Enter on a view that cannot show the plan: {shrunk}"
+        );
         // Drawing at the new size re-lays out what is held and changes nothing else: the cursor, the
         // pocket and the checked set are the same after it as before (TUI-14).
         let cursor_before = state.cursor;
@@ -6233,7 +7390,7 @@ mod tests {
         let pocket_before = state.pocket;
         match route(
             &screen,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
@@ -6260,10 +7417,11 @@ mod tests {
             "an undersized view switched the pocket"
         );
 
-        // Growing back restores `y` on the same plan: nothing is rebuilt and nothing is asked twice.
+        // Growing back restores `Enter` on the same plan: nothing is rebuilt and nothing is asked
+        // twice.
         match route(
             &screen,
-            KeyCode::Char('y'),
+            KeyCode::Enter,
             false,
             &model,
             &mut state,
@@ -6271,7 +7429,7 @@ mod tests {
             SCREEN,
         ) {
             Route::Stay(Screen::Result { exit, .. }) => assert_eq!(exit, 0),
-            _ => panic!("y must work again once the plan fits"),
+            _ => panic!("Enter must work again once the plan fits"),
         }
         assert_eq!(driver.commits, 1);
         assert_eq!(driver.prepares, 0, "growing back rebuilt the plan");
@@ -6473,6 +7631,16 @@ mod tests {
                     "(enter={allow_enter}, narrow={narrow}) footer is {cells} cells: {text}"
                 );
             }
+        }
+        // The confirmation's bar is a dialog footer like any other: it has to fit the same eighty
+        // columns.
+        for root in [true, false] {
+            let text = confirm_keys(root);
+            let cells = text.chars().count() + 4;
+            assert!(
+                cells <= 80,
+                "(root={root}) confirmation footer is {cells} cells: {text}"
+            );
         }
     }
 }

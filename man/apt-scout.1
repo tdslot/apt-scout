@@ -99,9 +99,15 @@ PPAs and third-party repositories are never touched, and a line or stanza
 carrying a \fI\-security\fR suite is left alone because \fI\-security\fR
 freshness is not checked. The one exception is Pop!_OS, where the
 \fI\-security\fR suite moves to a new file on the original mirror. After a
-write, run \fBsudo apt update\fR yourself; apt\-scout never runs it. The
-hint carries its own \fBsudo\fR because the run that wrote has exited and
-left the reader in their own unprivileged shell.
+write, run \fBsudo apt update\fR yourself; apt\-scout never runs it, except in
+\fB\-\-tui\fR, where a root run that landed a write runs \fB/usr/bin/apt\-get
+update\fR itself once the TUI has exited and the terminal is restored, and
+prints what it did. A refresh that fails, is skipped because the terminal
+failed, or cannot start is reported and leaves the exit status at 0, because the
+write already landed. A non-root run and \fB\-\-restore\fR neither suggest nor
+run an update: no package list refresh runs after a restore, and a restore
+prints no update hint. The hint carries its own \fBsudo\fR because the run that
+wrote has exited and left the reader in their own unprivileged shell.
 .SH OPTIONS
 Every flag is an override, never a step in the workflow, and no flag is
 required. A short form exists for every implemented flag except
@@ -172,7 +178,8 @@ backup is opened. \fB\-\-yes\fR skips the one confirmation, and
 \fB\-\-verbose\fR and \fB\-\-no\-color\fR are display only. A finished
 restore prints its own block under a \fBRestore\fR heading rather than the
 mirror report: the backup it put back, each file it wrote, each file it
-removed, and the backup it created for what it replaced.
+removed, and the backup it created for what it replaced. A restore runs no
+package list refresh and prints no update hint.
 .TP
 .B \-\-no\-color
 Print no colour whatever the terminal is. It is one of the two implemented
@@ -185,10 +192,19 @@ highlighted mirror, with a footer naming the keys. \fBSpace\fR checks the mirror
 under the cursor; a refused row is dimmed, carries the reason in the panel and
 cannot be checked. \fBEnter\fR builds the plan a write would perform and shows
 it: the files, the old URI and the new one, and the backup path the write will
-create. As root, \fBy\fR on that dialog writes the plan it displayed;
-\fBEnter\fR there acts on nothing, so the key that opened the dialog can never
-confirm it. As any other uid, \fBy\fR prints the \fBsudo apt-scout \-\-tui\fR
-line, writes nothing and exits 3. It
+create. The dialog also names, as root, that leaving the Result screen after
+the write runs \fB/usr/bin/apt\-get update\fR, so the consequence is read
+before you confirm. As root, \fBEnter\fR on that dialog writes the plan it
+displayed; the keys already queued when the dialog opens and during its
+drawing are dropped, so a held \fBEnter\fR that repeats while the dialog is
+being drawn writes nothing, while a repeat arriving after the dialog has been
+drawn and armed counts as the second press
+on a terminal that reports no key release, and the plan written is the plan
+the dialog showed. The Result screen names how to undo the write with
+\fBsudo apt\-scout \-\-restore\fR and the refresh that runs when you leave it.
+As any other uid,
+\fBEnter\fR on that dialog prints the run's single \fBsudo\fR line, which
+repeats this run's flags, writes nothing and exits 3. It
 needs a terminal on standard output, and a run without one fails as a usage
 error with exit 2 naming that requirement; it is also refused with
 \fB\-\-list\fR, which prints the planned change instead. Leave it with
@@ -397,8 +413,10 @@ writer already holds for every target.
 .TP
 .B 0
 Success, including a \fB\-\-list\fR run that would write, a restore the
-confirmation cancelled (nothing was written), and a root run whose sources
-already point at the chosen mirror.
+confirmation cancelled (nothing was written), a root run whose sources
+already point at the chosen mirror, and a root \fB\-\-tui\fR run whose write
+landed even when the refresh after it fails or is skipped because the terminal
+failed.
 .TP
 .B 1
 A refusal or a failure after the run started: no usable or no fresh mirror; no
@@ -529,6 +547,11 @@ package.
 .I /usr/bin/gpgv
 The verifier, named by its fixed path and never resolved through \fBPATH\fR,
 shipped by the \fBgpgv\fR package.
+.TP
+.I /usr/bin/apt-get
+The package list refresh a root \fB\-\-tui\fR run performs after a write has
+landed and the TUI has exited, named by its fixed path and never resolved
+through \fBPATH\fR.
 .SH ENVIRONMENT
 .TP
 .B COLORTERM
@@ -576,7 +599,19 @@ A non-root run cannot write: the writer refuses, and the run prints the
 \fBsudo\fR line and exits 3.
 .PP
 The write path runs no shell, resolves no command through \fBPATH\fR, makes no
-network request of its own, and reads no environment variable. The program
+network request of its own, and reads no environment variable. One child runs
+after a write in the TUI flow and is not part of the write: \fI/usr/bin/apt\-get
+update\fR, by its fixed path, with a cleared environment carrying only
+\fBLC_ALL=C\fR, \fBDEBIAN_FRONTEND=noninteractive\fR and a fixed \fBPATH\fR,
+from \fI/\fR, with no standard input inherited, run in its own process group
+under a 120-second limit, with one shared 64 KiB output budget across its two
+pipes, and what it printed before a timeout or a failure is still reported;
+its control characters are replaced before it is printed.
+Apt\-scout invokes no shell and performs no \fBPATH\fR lookup for that child,
+which says nothing about the helpers and methods APT itself runs; the refresh
+may update APT\-managed state, contact every enabled repository and run the
+helpers and hooks the administrator configured, and it receives no apt\-scout
+plan and no argument from the caller. The program
 never re-executes itself privileged, never invokes \fBsudo\fR and is never
 installed setuid: privilege comes only from the user running it as root.
 .PP
@@ -598,8 +633,9 @@ the geolocation and AS lookups, so no such provider learns the server's
 address; the mirror list still needs the network. Nothing else is uploaded
 and no telemetry is collected. The local reads are the apt sources,
 \fI/etc/os\-release\fR and, when it is absent, \fI/usr/lib/os\-release\fR,
-\fI/etc/resolv.conf\fR, the Ubuntu archive keyring, and the two programs run
-by fixed path, \fI/usr/bin/dpkg\fR and \fI/usr/bin/gpgv\fR.
+\fI/etc/resolv.conf\fR, the Ubuntu archive keyring, and the three programs run
+by fixed path, \fI/usr/bin/dpkg\fR, \fI/usr/bin/gpgv\fR and
+\fI/usr/bin/apt\-get\fR.
 .SH EXAMPLES
 .nf
 .RS 4
@@ -663,8 +699,7 @@ refused mirrors, the detail panel, the selection, the confirmation that prints
 the plan, and the write behind it. What it does not have yet is the extra steps
 TUI-8 names (warnings about an http-only or far-lagging mirror, a failed custom
 mirror, a failed write explained on screen). Besides the arrows, \fBSpace\fR and
-\fBEnter\fR, it acts on \fBy\fR, which writes the plan the confirmation dialog
-shows and does nothing on any other screen; on \fBTab\fR and \fBShift+Tab\fR,
+\fBEnter\fR, it acts on \fBTab\fR and \fBShift+Tab\fR,
 which move the focus between the table, the detail panel and the buttons and
 leave a mark on the focused one; \fBr\fR, which probes the same candidates
 again, rebuilds the table from the new result and discards every plan built

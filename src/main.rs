@@ -697,6 +697,17 @@ fn next_step_hint() -> &'static str {
     "Next: run 'sudo apt update' to refresh the package lists."
 }
 
+/// What the TUI's root Result screen says the run leaves next: the refresh the TUI runs itself
+/// after the write landed, never the plain run's `sudo apt update` suggestion (docs/spec/tui.md,
+/// TUI-7 step 3; docs/spec/apply.md, APPLY-15).
+const TUI_NEXT_STEP: &str =
+    "next: leaving runs /usr/bin/apt-get update to refresh the package lists.";
+const TUI_UNDO_LINE: &str = "undo: sudo apt-scout --restore";
+/// The line the root confirmation dialog carries so the refresh is named before consent
+/// (docs/spec/tui.md, TUI-7 step 2).
+const REFRESH_DIALOG_LINE: &str =
+    "after a write, leaving the Result screen runs /usr/bin/apt-get update";
+
 /// The path one touched target names, under `/etc/apt`. The one spelling the closing sentence is
 /// given: a sentence names files, and the verb belongs to the per-file line above it.
 fn touched_path(touched: &apply::Touched) -> String {
@@ -715,6 +726,19 @@ fn touched_line(touched: &apply::Touched) -> String {
     }
 }
 
+/// The `changed …` sentence a finished mirror write prints, built from the touched list itself and
+/// not from the per-file lines: a sentence handed `wrote <path>` is not a mistake a caller can
+/// make, and the verb stays on the per-file line above it. Separated from [`write_closing_block`]
+/// so the TUI Result can place its own undo and next-step lines without a second sentence.
+fn changed_line(touched: &[apply::Touched], uri: &str) -> String {
+    let paths: Vec<String> = touched.iter().map(touched_path).collect();
+    format!(
+        "changed {}: every eligible official archive URI in those files now points at {}.",
+        paths.join(", "),
+        escape::control_free(uri)
+    )
+}
+
 /// The closing block a finished mirror write prints: the `changed …` sentence and the next step, as
 /// the one string the write path hands to `println!`. Separated from that `println!` so a unit test
 /// can hold the line a write ends with as a whole and not the hint on its own: a test of the
@@ -724,14 +748,8 @@ fn touched_line(touched: &apply::Touched) -> String {
 /// is not a mistake a caller can make: the write path and its test hand it the same list, and a
 /// regression has to happen here, where the test looks. Handed the lines it printed `changed wrote
 /// <path>`, naming each path with a verb the sentence has no room for.
-fn write_closing_block(touched: &[apply::Touched], uri: &str) -> String {
-    let paths: Vec<String> = touched.iter().map(touched_path).collect();
-    format!(
-        "\nchanged {}: every eligible official archive URI in those files now points at {}.\n{}",
-        paths.join(", "),
-        escape::control_free(uri),
-        next_step_hint()
-    )
+fn write_closing_block(touched: &[apply::Touched], uri: &str, next: &str) -> String {
+    format!("\n{}\n{next}", changed_line(touched, uri))
 }
 
 /// Whether the report prints the no-eligible hint itself, so that no run prints it twice. A run
@@ -2156,8 +2174,13 @@ impl tui::Driver for TuiDriver<'_> {
                 };
                 // The dialog shows the plan the CLI prints, and nothing twice: `planned_change_lines`
                 // is the whole block, changes first and the backup path last (docs/spec/tui.md, TUI-7).
-                let lines =
+                let mut lines =
                     planned_change_lines(apt, self.inventory, &plan, Some(&id), Painter::plain());
+                // A root confirmation names the refresh it will run before consent, inside the same
+                // lines the fit gate measures (TUI-7 step 2, TUI-14).
+                if self.root {
+                    lines.push(String::from(REFRESH_DIALOG_LINE));
+                }
                 // Keyed exactly as the detail map is: a candidate URL carries its trailing slash, and a
                 // trimmed needle misses every key, which is how this warning was once unreachable.
                 let mirror_country = self
@@ -2198,19 +2221,11 @@ impl tui::Driver for TuiDriver<'_> {
         // own refusal, never a second name chosen after the fact (docs/spec/tui.md, TUI-7).
         match apply::apply(plan, self.baseline.as_ref(), *now) {
             Ok(outcome) => {
-                let mut lines = vec![format!(
-                    "backup: {}/{}",
-                    apply::BACKUP_ROOT,
-                    outcome.backup_id.as_str()
-                )];
-                lines.extend(outcome.touched.iter().map(touched_line));
-                if let plan::Authority::Mirror { uri, .. } = plan.authority() {
-                    lines.extend(
-                        write_closing_block(&outcome.touched, uri)
-                            .lines()
-                            .map(str::to_string),
-                    );
-                }
+                let uri = match plan.authority() {
+                    plan::Authority::Mirror { uri, .. } => Some(uri.as_str()),
+                    plan::Authority::Restore { .. } => None,
+                };
+                let lines = written_result_lines(&outcome.backup_id, &outcome.touched, uri);
                 tui::Committed::Written { lines }
             }
             Err(error) => tui::Committed::Refused {
@@ -3343,9 +3358,29 @@ fn run() -> Result<u8, (u8, String)> {
         ));
         let ended = tui::run(&model, &info, &mut driver, palette);
         if let Some(error) = &ended.error {
-            eprintln!("apt-scout: the terminal failed: {error}");
+            write_terminal_failure(error, &mut io::stderr().lock());
         }
-        return tui_exit(&ended);
+        let code = tui_exit(&ended);
+        let root = tui::Driver::root(&driver);
+        if should_refresh(
+            root,
+            ended.landed,
+            ended.result_shown,
+            ended.result_exited,
+            ended.restored,
+        ) {
+            report_refresh(&run_refresh());
+        } else if let Some(line) = refresh_skipped_line(
+            root,
+            ended.landed,
+            ended.result_shown,
+            ended.result_exited,
+            ended.restored,
+            ended.error.as_ref().map(|e| e.to_string()).as_deref(),
+        ) {
+            report_refresh(&Refresh::Skipped(line));
+        }
+        return code;
     }
     report.block({
         let mut header = vec![header_context(
@@ -3504,7 +3539,7 @@ fn run() -> Result<u8, (u8, String)> {
                 plan::Authority::Mirror { uri, .. } => {
                     println!(
                         "{}",
-                        write_closing_block(&outcome.touched, uri)
+                        write_closing_block(&outcome.touched, uri, next_step_hint())
                     )
                 }
                 // A restore plan has no mirror URI: `run_restore` prints its own block and never
@@ -3744,6 +3779,578 @@ fn architecture() -> Result<String, (u8, String)> {
             ),
         )),
     }
+}
+
+/// The lines the TUI's root Result screen carries after a landed write (docs/spec/tui.md, TUI-7
+/// step 3): the backup path, the per-file lines, the `changed …` sentence, the undo line and the
+/// refresh note, and no `sudo apt update` anywhere. Pure, so the wording is testable without a root
+/// write.
+fn written_result_lines(
+    backup_id: &manifest::BackupId,
+    touched: &[apply::Touched],
+    uri: Option<&str>,
+) -> Vec<String> {
+    let mut lines = vec![format!(
+        "backup: {}/{}",
+        apply::BACKUP_ROOT,
+        backup_id.as_str()
+    )];
+    lines.extend(touched.iter().map(touched_line));
+    if let Some(uri) = uri {
+        lines.push(changed_line(touched, uri));
+        lines.push(String::from(TUI_UNDO_LINE));
+        lines.push(String::from(TUI_NEXT_STEP));
+    }
+    lines
+}
+
+/// The post-write refresh of the package lists (docs/spec/apply.md, APPLY-15; docs/spec/tui.md,
+/// TUI-7): the pure gate, the fixed-path command, the bounded runner that reaches the child's
+/// descendants and readers within one deadline, and the report composer. Nothing here runs in a
+/// `Driver::commit`: the terminal is still the TUI's there, and the refresh runs after the source
+/// writer returned and the TUI restored the terminal.
+///
+/// Root, a landed write, a Result that was drawn and left, and a terminal that was restored:
+/// all five, and nothing else (docs/spec/apply.md, APPLY-15; docs/threat-model.md section 5, fact 9).
+fn should_refresh(
+    root: bool,
+    landed: bool,
+    result_shown: bool,
+    result_exited: bool,
+    restored: bool,
+) -> bool {
+    root && landed && result_shown && result_exited && restored
+}
+
+/// The terminal-failure line, written without panicking: a stderr that cannot be written MUST NOT
+/// abort the run before the skipped-refresh report or replace the landed write's exit 0
+/// (`APPLY-15`, `TUI-7`, `TUI-11`, `NFR-4`). `eprintln!` panics on a failed write, so it is not used.
+fn write_terminal_failure(error: &io::Error, out: &mut impl io::Write) {
+    let _ = writeln!(out, "apt-scout: the terminal failed: {error}");
+}
+
+/// The line a root run that landed a write prints instead of the refresh report when the gate
+/// refused the refresh. `None` when no refresh was owed: a non-root run, a run that wrote nothing,
+/// a refused write, or the all-five-true case that refreshes. A skip never changes the run's exit
+/// code (`APPLY-15`).
+fn refresh_skipped_line(
+    root: bool,
+    landed: bool,
+    result_shown: bool,
+    result_exited: bool,
+    restored: bool,
+    error: Option<&str>,
+) -> Option<String> {
+    if !root || !landed || should_refresh(root, landed, result_shown, result_exited, restored) {
+        return None;
+    }
+    Some(if let Some(error) = error {
+        format!(
+            "refresh: skipped — the terminal failed before the Result screen was left: {}",
+            escape::control_free(error)
+        )
+    } else if !result_shown || !result_exited {
+        String::from("refresh: skipped — the Result screen was not drawn and left")
+    } else {
+        String::from("refresh: skipped — the terminal was not restored")
+    })
+}
+
+/// The one program the refresh runs, named by its absolute path so no `PATH` lookup can choose it.
+const APT_GET: &str = "/usr/bin/apt-get";
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
+/// One shared capture budget across stdout and stderr together (docs/spec/apply.md, APPLY-15).
+const REFRESH_CAP: usize = 64 * 1024;
+const REFRESH_ENV: [(&str, &str); 3] = [
+    ("LC_ALL", "C"),
+    ("DEBIAN_FRONTEND", "noninteractive"),
+    ("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"),
+];
+const REFRESH_CWD: &str = "/";
+
+/// The refresh command: `/usr/bin/apt-get update` with the three variables APT reads, cwd `/`,
+/// its own process group, and the cleared environment and null stdin [`cleared_command`] pins.
+/// `std::process::Command` cannot be introspected for stdin, so the null stdin rests on
+/// `a_cleared_command_starts_with_no_environment`; the process group is pinned by the descendant
+/// test below, which fails if `process_group(0)` is dropped.
+fn refresh_command() -> std::process::Command {
+    let mut command = cleared_command(APT_GET);
+    command.arg("update");
+    for (key, value) in REFRESH_ENV {
+        command.env(key, value);
+    }
+    command.current_dir(REFRESH_CWD);
+    // The child leads its own process group (pgid == child pid), so the limit can reach the
+    // descendants apt-get itself spawns. std-only: `std::os::unix::process::CommandExt`.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
+#[cfg(unix)]
+// SAFETY: the declaration matches the POSIX `kill(2)` libc signature and C ABI — two `i32`
+// arguments, returning `i32` — and touches no Rust-managed memory, so no argument or result can
+// violate a Rust invariant. It exists only on unix, and only `kill_group` calls it, while the
+// child's leader is still unreaped.
+unsafe extern "C" {
+    /// POSIX `kill(2)`: with a negative `pid` it signals every process in that process group.
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+#[cfg(unix)]
+const SIGKILL: i32 = 9;
+
+/// End the child's own process group. Called only while the leader has not been reaped: a zombie
+/// still holds its pid, so the pgid still names this group and no other (APPLY-15).
+#[cfg(unix)]
+fn kill_group(pgid: i32) {
+    // SAFETY: kill takes two integers and dereferences nothing; a negative pid addresses the process
+    // group the child leads (process_group(0) made its pid the pgid), the group exists because the
+    // child has not been reaped yet, and the return value is ignored because the outcome is decided
+    // by the bounded wait that follows.
+    let _ = unsafe { kill(-pgid, SIGKILL) };
+}
+
+/// A non-unix target has no process group to signal: `child.kill()` remains the fallback there.
+#[cfg(not(unix))]
+fn kill_group(_pgid: i32) {}
+
+/// The bytes and the cut flag one run captured, shared by both readers under one lock so the
+/// 64 KiB budget is an aggregate across stdout and stderr (docs/spec/apply.md, APPLY-15).
+struct Captured {
+    bytes: Vec<u8>,
+    cut: bool,
+}
+
+/// The captured bytes and the cut flag, read under the lock: a live reader can only have added
+/// bytes since the last look.
+fn snapshot(captured: &Arc<Mutex<Captured>>) -> (Vec<u8>, bool) {
+    let guard = match captured.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    (guard.bytes.clone(), guard.cut)
+}
+
+/// Drain one pipe into the shared buffer until EOF, keeping at most `cap` bytes in total and
+/// setting `cut` once a byte is dropped. A reader never stops draining on overflow, so a full pipe
+/// can never block the child; it then signals the main thread on `done`.
+fn read_pipe(
+    mut pipe: impl io::Read,
+    captured: &Arc<Mutex<Captured>>,
+    cap: usize,
+    done: mpsc::Sender<()>,
+) {
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let mut guard = match captured.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                let room = cap.saturating_sub(guard.bytes.len());
+                let keep = n.min(room);
+                guard.bytes.extend_from_slice(&chunk[..keep]);
+                if keep < n {
+                    guard.cut = true;
+                }
+            }
+        }
+    }
+    let _ = done.send(());
+}
+
+/// Wait until `need` reader-done signals have arrived or `deadline` passes, whichever is first.
+/// Over the channel, so its bound is asserted without a spawn.
+fn wait_for_readers(ready: &mpsc::Receiver<()>, need: usize, deadline: Instant) -> usize {
+    let mut got = 0usize;
+    while got < need {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match ready.recv_timeout(remaining) {
+            Ok(()) => got += 1,
+            Err(_) => break, // Timeout, or every sender dropped
+        }
+    }
+    got
+}
+
+/// What the wait does next, from evidence that does not reap the leader (APPLY-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The leader exited and `try_wait` reaped it: the run is over, nothing is signalled.
+    Exited,
+    /// No exit yet before the deadline: keep polling.
+    Wait,
+    /// The deadline arrived with the leader unreaped: end the group, then reap and bound.
+    Cleanup,
+    /// The wait failed, so the group's identity is not trusted: signal nothing.
+    WaitFailed,
+}
+
+fn next_step(waited: Result<Option<()>, String>, now: Instant, deadline: Instant) -> Step {
+    match waited {
+        Ok(Some(())) => Step::Exited,
+        Ok(None) if now >= deadline => Step::Cleanup,
+        Ok(None) => Step::Wait,
+        Err(_) => Step::WaitFailed,
+    }
+}
+
+/// End the child's process group and reap the leader within a bound: the only caller of
+/// `kill_group`. `received` is how many reader-done signals already arrived; the rest are waited
+/// for at most one second before a still-blocked reader is detached. Returns the captured bytes
+/// and the cut flag read under the lock. Never called after `try_wait` reported an exit: a reaped
+/// leader's pid may already name another process group.
+fn end_group(
+    child: &mut std::process::Child,
+    pgid: i32,
+    received: usize,
+    done: &mpsc::Receiver<()>,
+    captured: &Arc<Mutex<Captured>>,
+) -> (Vec<u8>, bool) {
+    kill_group(pgid);
+    let _ = child.kill();
+    let reap_deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) => {
+                if Instant::now() >= reap_deadline {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    let _ = wait_for_readers(
+        done,
+        2usize.saturating_sub(received),
+        Instant::now() + Duration::from_secs(1),
+    );
+    snapshot(captured)
+}
+
+/// What one bounded run ended as: every outcome after the child started carries the captured
+/// bytes and the cut flag (docs/spec/apply.md, APPLY-15).
+enum Bounded {
+    Exited {
+        status: std::process::ExitStatus,
+        output: Vec<u8>,
+        cut: bool,
+    },
+    TimedOut {
+        output: Vec<u8>,
+        cut: bool,
+    },
+    WaitFailed {
+        message: String,
+        output: Vec<u8>,
+        cut: bool,
+    },
+    Unstartable {
+        message: String,
+    },
+}
+
+/// The refresh outcome: the bounded run's answer plus the skipped line a gate-refused run prints.
+enum Refresh {
+    Exited {
+        status: std::process::ExitStatus,
+        output: Vec<u8>,
+        cut: bool,
+    },
+    TimedOut {
+        output: Vec<u8>,
+        cut: bool,
+    },
+    WaitFailed {
+        message: String,
+        output: Vec<u8>,
+        cut: bool,
+    },
+    Unstartable {
+        message: String,
+    },
+    Skipped(String),
+}
+
+impl From<Bounded> for Refresh {
+    fn from(bounded: Bounded) -> Self {
+        match bounded {
+            Bounded::Exited {
+                status,
+                output,
+                cut,
+            } => Refresh::Exited {
+                status,
+                output,
+                cut,
+            },
+            Bounded::TimedOut { output, cut } => Refresh::TimedOut { output, cut },
+            Bounded::WaitFailed {
+                message,
+                output,
+                cut,
+            } => Refresh::WaitFailed {
+                message,
+                output,
+                cut,
+            },
+            Bounded::Unstartable { message } => Refresh::Unstartable { message },
+        }
+    }
+}
+
+/// Run `command` under one deadline that covers the child, its descendants and the readers, with
+/// one shared capture budget (docs/spec/apply.md, APPLY-15). The leader is never reaped before
+/// the cleanup decision: `try_wait` runs only once both readers finished, so a leader that exits
+/// while a descendant holds the pipes ends as an explicit timeout after the bounded cleanup.
+fn run_bounded(command: &mut std::process::Command, timeout: Duration, cap: usize) -> Bounded {
+    // Every bounded child leads its own process group so the cleanup's group kill reaches the
+    // descendants it spawns (APPLY-15); the refresh builder sets this too, and the runner enforces
+    // it for the children the bounded-runner tests build themselves.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = match command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            return Bounded::Unstartable {
+                message: format!("{error}"),
+            };
+        }
+    };
+    let pgid = child.id() as i32;
+    let captured = Arc::new(Mutex::new(Captured {
+        bytes: Vec::new(),
+        cut: false,
+    }));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let deadline = Instant::now() + timeout;
+
+    // Take both pipes and start one reader each. A pipe-take or thread-spawn failure is a
+    // `WaitFailed` with the bytes captured so far: the child already started.
+    let pipes: Vec<Box<dyn io::Read + Send>> = match (child.stdout.take(), child.stderr.take()) {
+        (Some(stdout), Some(stderr)) => vec![Box::new(stdout), Box::new(stderr)],
+        _ => Vec::new(),
+    };
+    let mut spawn_error: Option<String> = None;
+    let mut readers_started = 0usize;
+    if pipes.len() != 2 {
+        spawn_error = Some(String::from("the child's pipes were not created"));
+    } else {
+        for pipe in pipes {
+            let captured = Arc::clone(&captured);
+            let tx = done_tx.clone();
+            match thread::Builder::new().spawn(move || read_pipe(pipe, &captured, cap, tx)) {
+                Ok(_handle) => readers_started += 1,
+                Err(error) => {
+                    spawn_error = Some(format!("{error}"));
+                    break;
+                }
+            }
+        }
+    }
+    // The main thread keeps no sender, so the channel disconnects once every reader has sent and
+    // dropped its own.
+    drop(done_tx);
+    if let Some(message) = spawn_error {
+        let (output, cut) = end_group(
+            &mut child,
+            pgid,
+            2usize.saturating_sub(readers_started),
+            &done_rx,
+            &captured,
+        );
+        return Bounded::WaitFailed {
+            message,
+            output,
+            cut,
+        };
+    }
+
+    // The readers, not the child, are what the first wait is on: both finishing first means every
+    // pipe writer closed, so the leader is the only thing the wait still needs.
+    let received = wait_for_readers(&done_rx, 2, deadline);
+    if received < 2 {
+        let (output, cut) = end_group(&mut child, pgid, received, &done_rx, &captured);
+        return Bounded::TimedOut { output, cut };
+    }
+
+    let mut exited: Option<std::process::ExitStatus> = None;
+    let mut wait_error: Option<String> = None;
+    let step = loop {
+        let waited = match child.try_wait() {
+            Ok(Some(status)) => {
+                exited = Some(status);
+                Ok(Some(()))
+            }
+            Ok(None) => Ok(None),
+            Err(error) => {
+                let message = format!("{error}");
+                wait_error = Some(message.clone());
+                Err(message)
+            }
+        };
+        let step = next_step(waited, Instant::now(), deadline);
+        if step == Step::Wait {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        break step;
+    };
+    match step {
+        Step::Exited => match exited {
+            Some(status) => {
+                let (output, cut) = snapshot(&captured);
+                Bounded::Exited {
+                    status,
+                    output,
+                    cut,
+                }
+            }
+            None => {
+                let (output, cut) = snapshot(&captured);
+                Bounded::WaitFailed {
+                    message: String::from("the wait reported an exit without a status"),
+                    output,
+                    cut,
+                }
+            }
+        },
+        Step::Cleanup => {
+            let (output, cut) = end_group(&mut child, pgid, 2, &done_rx, &captured);
+            Bounded::TimedOut { output, cut }
+        }
+        Step::WaitFailed => {
+            // The wait cannot say whether the leader was already reaped, so the group is NOT
+            // signalled: its ID may name another process. The readers are bounded and a still-blocked
+            // one detached; the bytes captured so far survive (APPLY-15).
+            let _ = wait_for_readers(&done_rx, 2, Instant::now() + Duration::from_secs(1));
+            let (output, cut) = snapshot(&captured);
+            Bounded::WaitFailed {
+                message: wait_error
+                    .unwrap_or_else(|| String::from("the wait for the child failed")),
+                output,
+                cut,
+            }
+        }
+        Step::Wait => {
+            let (output, cut) = snapshot(&captured);
+            Bounded::WaitFailed {
+                message: String::from("the wait loop stopped without deciding"),
+                output,
+                cut,
+            }
+        }
+    }
+}
+
+/// The one way a run refreshes: the fixed command, the 120 s deadline and the 64 KiB total budget.
+fn run_refresh() -> Refresh {
+    Refresh::from(run_bounded(
+        &mut refresh_command(),
+        REFRESH_TIMEOUT,
+        REFRESH_CAP,
+    ))
+}
+
+/// The captured bytes as report fragments: one per `\n`-terminated fragment and one for an
+/// unterminated final fragment, which is printed rather than dropped (docs/spec/apply.md, APPLY-15).
+fn output_fragments(output: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(output);
+    text.split_inclusive('\n')
+        .map(|fragment| fragment.strip_suffix('\n').unwrap_or(fragment).to_string())
+        .collect()
+}
+
+/// The report lines one refresh outcome prints, each passed through `escape::control_free` where
+/// the line is composed (`OUT-12`, `B7`): the outcome line, the captured fragments, and the cut
+/// mark when the budget cut the output. Pure, so the wording and the escaping are testable without
+/// a spawn, and it never returns an error: a refresh cannot move the run's exit code (APPLY-15).
+fn refresh_report(outcome: &Refresh) -> Vec<String> {
+    let mut lines = Vec::new();
+    let (output, cut) = match outcome {
+        Refresh::Exited {
+            status,
+            output,
+            cut,
+        } => {
+            lines.push(format!(
+                "refresh: {APT_GET} update — {}",
+                escape::control_free(&status.to_string())
+            ));
+            (output, cut)
+        }
+        Refresh::TimedOut { output, cut } => {
+            lines.push(format!(
+                "refresh: {APT_GET} update — timed out after {} s",
+                REFRESH_TIMEOUT.as_secs()
+            ));
+            (output, cut)
+        }
+        Refresh::Unstartable { message } => {
+            lines.push(format!(
+                "refresh: {APT_GET} update — could not start: {}",
+                escape::control_free(message)
+            ));
+            return lines;
+        }
+        Refresh::WaitFailed {
+            message,
+            output,
+            cut,
+        } => {
+            lines.push(format!(
+                "refresh: {APT_GET} update — could not be waited for: {}",
+                escape::control_free(message)
+            ));
+            (output, cut)
+        }
+        Refresh::Skipped(line) => {
+            // Already composed and escaped by `refresh_skipped_line`, its own composer and one
+            // call site; escaping it again would print the escape a second time.
+            lines.push(line.clone());
+            return lines;
+        }
+    };
+    lines.extend(
+        output_fragments(output)
+            .iter()
+            .map(|fragment| format!("  {}", escape::control_free(fragment))),
+    );
+    if *cut {
+        lines.push(format!("  … output cut at {} KiB", REFRESH_CAP / 1024));
+    }
+    lines
+}
+
+/// Write the refresh report without panicking: `println!` panics on a failed write, and a broken
+/// stdout MUST NOT abort the run or replace the landed write's exit 0 (docs/spec/apply.md,
+/// APPLY-15; `NFR-4`).
+fn write_report(outcome: &Refresh, out: &mut impl io::Write) {
+    for line in refresh_report(outcome) {
+        let _ = writeln!(out, "{line}");
+    }
+}
+
+fn report_refresh(outcome: &Refresh) {
+    let stdout = io::stdout();
+    write_report(outcome, &mut stdout.lock());
 }
 
 /// The `verified` column: three values, and only one of them authorizes a write (SPEC: Freshness
@@ -4461,6 +5068,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use crate::http::Canned;
+    use std::os::unix::process::ExitStatusExt;
     use tui::Driver;
 
     /// Every host listed at `/` — the whole-host case — as the eligibility set these tests use.
@@ -6765,7 +7373,8 @@ mod tests {
         );
         // The closing sentence names the same three paths, once each, and none of the verbs: that
         // is the `changed …` line README.md and the man page promise, not `changed wrote …`.
-        let block = write_closing_block(&touched, "http://mirror.example/ubuntu/");
+        let block =
+            write_closing_block(&touched, "http://mirror.example/ubuntu/", next_step_hint());
         assert!(
             block.starts_with(
                 "\nchanged /etc/apt/sources.list, /etc/apt/sources.list.d/ubuntu.sources, /etc/apt/sources.list.d/system-security.sources:"
@@ -6808,7 +7417,8 @@ mod tests {
             target: plan::Target::parse("sources.list").expect("a target the plan accepts"),
             effect: plan::Effect::Replace,
         }];
-        let block = write_closing_block(&touched, "http://mirror.example/ubuntu/");
+        let block =
+            write_closing_block(&touched, "http://mirror.example/ubuntu/", next_step_hint());
         assert!(block.ends_with(next_step_hint()), "{block}");
         assert!(block.contains("'sudo apt update'"), "{block}");
         // A command without its own `sudo` is the defect this line is written not to have.
@@ -8263,6 +8873,9 @@ mod tests {
             exit: 0,
             error: Some(io::Error::other("the terminal went away")),
             landed: true,
+            result_shown: true,
+            result_exited: true,
+            restored: false,
         };
         assert_eq!(
             tui_exit(&landed),
@@ -8273,6 +8886,9 @@ mod tests {
             exit: 0,
             error: Some(io::Error::other("the terminal went away")),
             landed: false,
+            result_shown: false,
+            result_exited: false,
+            restored: false,
         };
         assert!(
             tui_exit(&broken).is_err(),
@@ -8282,6 +8898,9 @@ mod tests {
             exit: 3,
             error: None,
             landed: false,
+            result_shown: false,
+            result_exited: false,
+            restored: true,
         };
         assert_eq!(tui_exit(&clean), Ok(3));
     }
@@ -8471,6 +9090,46 @@ mod tests {
                 assert!(lines.iter().any(|line| line.contains("no plan")));
             }
             _ => panic!("a commit with no prepared plan must refuse"),
+        }
+    }
+
+    /// The non-root Result is the one `sudo` line and nothing else, and the TUI maps it to exit 3
+    /// (docs/spec/tui.md, TUI-7 step 3).
+    #[test]
+    fn the_non_root_result_is_one_sudo_line_and_exits_three() {
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(std::path::Path::new(apply::APT_DIR), &hosts, false);
+        let mut nobody = TuiDriver {
+            root: false,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: Vec::new(),
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
+            run_country: None,
+            apt_dir: std::path::Path::new(apply::APT_DIR),
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            pending: None,
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
+        };
+        match nobody.commit() {
+            tui::Committed::NotRoot { line } => {
+                assert_eq!(
+                    line, "sudo apt-scout --tui",
+                    "the non-root Result is the sudo line and nothing else"
+                );
+                assert!(!line.contains('\n'), "the sudo line is one line: {line}");
+            }
+            _ => panic!("a non-root run must be told the sudo line, not written"),
         }
     }
 
@@ -10203,7 +10862,11 @@ mod tests {
     #[test]
     fn the_closing_line_of_a_write_escapes_the_uri_it_interpolates() {
         let touched = Vec::new();
-        let line = write_closing_block(&touched, "http://m.example/\u{1b}[31mubuntu");
+        let line = write_closing_block(
+            &touched,
+            "http://m.example/\u{1b}[31mubuntu",
+            next_step_hint(),
+        );
         let flat = line.replace('\n', " ");
         assert!(
             !flat.chars().any(char::is_control),
@@ -10379,12 +11042,902 @@ mod tests {
         assert!(rows[0].kind.contains("\\x9b"), "kind: {}", rows[0].kind);
     }
 
+    /// Root, a landed write, a Result that was drawn and left, and a terminal that was restored:
+    /// all five, and nothing else (docs/spec/apply.md, APPLY-15; docs/threat-model.md section 5,
+    /// fact 9).
+    #[test]
+    fn the_refresh_runs_only_as_root_after_a_shown_left_result_on_a_restored_terminal() {
+        assert!(should_refresh(true, true, true, true, true));
+        for row in [
+            (false, true, true, true, true),
+            (true, false, true, true, true),
+            (true, true, false, true, true),
+            (true, true, true, false, true),
+            (true, true, true, true, false),
+        ] {
+            assert!(
+                !should_refresh(row.0, row.1, row.2, row.3, row.4),
+                "a single missing fact must refuse the refresh: {row:?}"
+            );
+        }
+    }
+
+    /// A root run that landed a write and did not refresh says so in one escaped line; no other run
+    /// prints one, because no refresh was owed (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_skipped_refresh_is_reported_for_a_terminal_failure_after_a_landed_write() {
+        // Terminal failure after the landed write and after the Result was drawn: the error is
+        // quoted (escaped where the line is composed).
+        assert_eq!(
+            refresh_skipped_line(
+                true,
+                true,
+                true,
+                true,
+                false,
+                Some("the terminal went away")
+            )
+            .as_deref(),
+            Some(
+                "refresh: skipped — the terminal failed before the Result screen was left: the terminal went away"
+            )
+        );
+        let hostile =
+            refresh_skipped_line(true, true, true, true, false, Some("bad \u{1b}[2J error"))
+                .expect("a skipped line");
+        assert!(
+            !hostile.chars().any(char::is_control),
+            "a raw control character reached the skipped line: {hostile}"
+        );
+        assert!(hostile.contains("\\x1b"), "{hostile}");
+
+        // Draw failure: landed write, but the Result was never shown.
+        assert_eq!(
+            refresh_skipped_line(true, true, false, false, true, None).as_deref(),
+            Some("refresh: skipped — the Result screen was not drawn and left")
+        );
+        // Read failure: shown, but never left by a key.
+        assert_eq!(
+            refresh_skipped_line(true, true, true, false, true, None).as_deref(),
+            Some("refresh: skipped — the Result screen was not drawn and left")
+        );
+        // Restore failure: shown and left, terminal not restored.
+        assert_eq!(
+            refresh_skipped_line(true, true, true, true, false, None).as_deref(),
+            Some("refresh: skipped — the terminal was not restored")
+        );
+
+        // No skipped line: non-root, no write, a refused write, and the all-true case that refreshes.
+        assert_eq!(
+            refresh_skipped_line(false, true, true, true, true, None),
+            None,
+            "a non-root run prints no refresh line"
+        );
+        assert_eq!(
+            refresh_skipped_line(true, false, false, false, false, None),
+            None,
+            "a run that wrote nothing prints no refresh line"
+        );
+        assert_eq!(
+            refresh_skipped_line(true, true, true, true, true, None),
+            None,
+            "the all-true case must refresh, not skip"
+        );
+    }
+
+    /// The TUI's root Result names the changed files, the backup, the undo line and the refresh, in
+    /// that order, and no `sudo apt update` anywhere (docs/spec/tui.md, TUI-7 step 3).
+    #[test]
+    fn the_tui_result_names_the_refresh_and_the_undo_and_not_the_sudo_hint() {
+        let target = plan::Target::parse("sources.list").expect("a target the plan accepts");
+        let touched = [apply::Touched {
+            target,
+            effect: plan::Effect::Replace,
+        }];
+        let id = manifest::BackupId::from_secs(1_700_000_000).expect("a valid backup id");
+        let lines = written_result_lines(&id, &touched, Some(MIRROR));
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some(format!("backup: {}/{}", apply::BACKUP_ROOT, id.as_str()).as_str()),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines.get(1).map(String::as_str),
+            Some(touched_line(&touched[0]).as_str())
+        );
+        assert_eq!(
+            lines.get(2).map(String::as_str),
+            Some(changed_line(&touched, MIRROR).as_str())
+        );
+        assert_eq!(lines.get(3).map(String::as_str), Some(TUI_UNDO_LINE));
+        assert_eq!(lines.get(4).map(String::as_str), Some(TUI_NEXT_STEP));
+        assert_eq!(
+            lines.len(),
+            5,
+            "the Result must carry no extra line: {lines:?}"
+        );
+        for line in &lines {
+            assert!(
+                !line.contains("sudo apt update"),
+                "the root TUI Result still suggests `sudo apt update`: {line}"
+            );
+        }
+        assert!(
+            lines.iter().any(|line| line == TUI_UNDO_LINE),
+            "the Result names no undo: {lines:?}"
+        );
+        assert!(
+            TUI_NEXT_STEP.contains("/usr/bin/apt-get update"),
+            "{TUI_NEXT_STEP}"
+        );
+    }
+
+    /// The plain run's write block is byte-identical to what it printed before the split: the
+    /// `changed …` sentence and the `sudo apt update` hint, on the same lines (docs/spec/output.md).
+    #[test]
+    fn the_plain_run_block_is_unchanged_and_still_ends_with_the_hint() {
+        let target = |name: &str| plan::Target::parse(name).expect("a target the plan accepts");
+        let one = [apply::Touched {
+            target: target("sources.list"),
+            effect: plan::Effect::Replace,
+        }];
+        assert_eq!(
+            write_closing_block(&one, MIRROR, next_step_hint()),
+            format!(
+                "\nchanged /etc/apt/sources.list: every eligible official archive URI in those files now points at {MIRROR}.\nNext: run 'sudo apt update' to refresh the package lists."
+            )
+        );
+        let two = [
+            apply::Touched {
+                target: target("sources.list"),
+                effect: plan::Effect::Replace,
+            },
+            apply::Touched {
+                target: target("sources.list.d/ubuntu.sources"),
+                effect: plan::Effect::Create,
+            },
+        ];
+        assert_eq!(
+            write_closing_block(&two, MIRROR, next_step_hint()),
+            format!(
+                "\nchanged /etc/apt/sources.list, /etc/apt/sources.list.d/ubuntu.sources: every eligible official archive URI in those files now points at {MIRROR}.\nNext: run 'sudo apt update' to refresh the package lists."
+            )
+        );
+        let hostile = "http://m.example/\u{1b}[31mubuntu";
+        let escaped = write_closing_block(&one, hostile, next_step_hint());
+        let flat = escaped.replace('\n', " ");
+        assert!(
+            !flat.chars().any(char::is_control),
+            "raw control character in {escaped}"
+        );
+        assert!(escaped.contains("\\x1b"), "{escaped}");
+        assert_eq!(
+            escaped,
+            "\nchanged /etc/apt/sources.list: every eligible official archive URI in those files now points at http://m.example/\\x1b[31mubuntu.\nNext: run 'sudo apt update' to refresh the package lists."
+        );
+        assert!(escaped.ends_with(next_step_hint()), "{escaped}");
+    }
+
+    /// The root confirmation names the refresh before consent as its last plan line, inside the
+    /// lines the fit gate measures; a non-root confirmation carries no such line
+    /// (docs/spec/tui.md, TUI-7 step 2 and TUI-14).
+    #[test]
+    fn the_root_confirmation_names_the_refresh_before_the_consent() {
+        use ratatui::layout::Rect;
+        let apt = TempApt::new("root-refresh-line");
+        apt.write(
+            "sources.list",
+            "deb http://archive.ubuntu.com/ubuntu noble main\n",
+        );
+        let hosts = listed(&["mirror.example"]);
+        let inventory = sources::inventory(&apt.0, &hosts, false);
+        let selected = probed(MIRROR, verify::SignatureStatus::verified_for_test());
+        let mut driver = TuiDriver {
+            root: true,
+            sudo: String::from("sudo apt-scout --tui"),
+            ranked: vec![selected],
+            countries: std::collections::HashMap::new(),
+            rejected: Vec::new(),
+            run_country: None,
+            apt_dir: &apt.0,
+            inventory: &inventory,
+            roots: &hosts,
+            platform: plan::Platform::Ubuntu,
+            baseline: None,
+            pending: None,
+            reference: None,
+            candidates: Vec::new(),
+            codename: String::from("noble"),
+            arch: String::from("amd64"),
+            mirror_asn: std::collections::HashMap::new(),
+            server_asn: None,
+            top: 30,
+            verbose: false,
+        };
+        let root_lines = match driver.prepare(&[0]) {
+            tui::Prepared::Plan { lines, .. } => lines,
+            tui::Prepared::Refused { lines, .. } => {
+                panic!("a verified mirror must plan: {lines:?}")
+            }
+        };
+        assert_eq!(
+            root_lines.last().map(String::as_str),
+            Some(REFRESH_DIALOG_LINE),
+            "the root dialog must name the refresh last: {root_lines:?}"
+        );
+        assert!(
+            !root_lines
+                .iter()
+                .any(|line| line.contains("sudo apt update")),
+            "the root dialog suggests `sudo apt update`: {root_lines:?}"
+        );
+        driver.root = false;
+        let nonroot_lines = match driver.prepare(&[0]) {
+            tui::Prepared::Plan { lines, .. } => lines,
+            tui::Prepared::Refused { lines, .. } => {
+                panic!("a verified mirror must plan: {lines:?}")
+            }
+        };
+        assert!(
+            !nonroot_lines.iter().any(|line| line == REFRESH_DIALOG_LINE),
+            "a non-root dialog must not name a refresh: {nonroot_lines:?}"
+        );
+        // The added line is inside the same fit measure: it moves the smallest terminal that can
+        // draw the dialog by one row, and a terminal one row shorter refuses the root plan while
+        // still drawing the non-root one (TUI-14).
+        let root_rows = tui::plan_rows(&root_lines, 80);
+        let nonroot_rows = tui::plan_rows(&nonroot_lines, 80);
+        assert_eq!(
+            root_rows,
+            nonroot_rows + 1,
+            "the refresh line escaped the fit measure"
+        );
+        assert!(tui::plan_fits(&root_lines, Rect::new(0, 0, 80, root_rows)));
+        assert!(
+            !tui::plan_fits(&root_lines, Rect::new(0, 0, 80, root_rows - 1)),
+            "a terminal one row short of the added line must refuse to open the dialog"
+        );
+        assert!(tui::plan_fits(
+            &nonroot_lines,
+            Rect::new(0, 0, 80, root_rows - 1)
+        ));
+    }
+
+    /// The refresh command is `/usr/bin/apt-get update` with the three variables APT reads, no
+    /// inherited environment, cwd `/` (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn the_refresh_command_is_the_fixed_path_with_the_three_variables() {
+        let command = refresh_command();
+        assert_eq!(
+            command.get_program().to_string_lossy(),
+            "/usr/bin/apt-get",
+            "the refresh must name its program by absolute path"
+        );
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["update"], "the refresh runs update and nothing else");
+        let mut envs: Vec<(String, Option<String>)> = command
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        envs.sort();
+        assert_eq!(
+            envs,
+            [
+                (
+                    String::from("DEBIAN_FRONTEND"),
+                    Some(String::from("noninteractive"))
+                ),
+                (String::from("LC_ALL"), Some(String::from("C"))),
+                (
+                    String::from("PATH"),
+                    Some(String::from("/usr/sbin:/usr/bin:/sbin:/bin"))
+                ),
+            ],
+            "the refresh sets exactly its three variables and inherits nothing"
+        );
+        assert_eq!(
+            command.get_current_dir(),
+            Some(std::path::Path::new("/")),
+            "the refresh runs from /"
+        );
+    }
+
+    /// Every control character the refresh report prints is escaped where the line is composed,
+    /// on every outcome variant (`OUT-12`, `B7`).
+    #[test]
+    fn the_refresh_report_escapes_every_control_character_it_prints() {
+        let hostile = b"bad \x1b[2J and \x07 bell\n".to_vec();
+        let cases = [
+            Refresh::Exited {
+                status: std::process::ExitStatus::from_raw(0),
+                output: hostile.clone(),
+                cut: false,
+            },
+            Refresh::TimedOut {
+                output: hostile.clone(),
+                cut: false,
+            },
+            Refresh::Unstartable {
+                message: String::from("no \x1b[2J program"),
+            },
+            Refresh::WaitFailed {
+                message: String::from("wait \x07 failed"),
+                output: hostile.clone(),
+                cut: false,
+            },
+            Refresh::Skipped(
+                refresh_skipped_line(true, true, true, true, false, Some("err \x1b[2J"))
+                    .expect("a skipped line"),
+            ),
+        ];
+        for outcome in &cases {
+            let lines = refresh_report(outcome);
+            for line in &lines {
+                assert!(
+                    !line.chars().any(char::is_control),
+                    "a raw control character reached the report: {line:?}"
+                );
+            }
+            assert!(
+                lines.iter().any(|line| line.contains("\\x1b")),
+                "the escape is not spelled out: {lines:?}"
+            );
+        }
+    }
+
+    /// The report prints an unterminated final fragment rather than dropping it, and a trailing
+    /// newline does not add an empty fragment (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn the_refresh_report_keeps_an_unterminated_final_fragment() {
+        assert_eq!(output_fragments(b"before"), ["before"]);
+        assert_eq!(output_fragments(b"one\ntwo"), ["one", "two"]);
+        assert_eq!(output_fragments(b"one\n"), ["one"]);
+        let before = Refresh::TimedOut {
+            output: b"before".to_vec(),
+            cut: false,
+        };
+        let lines = refresh_report(&before);
+        assert!(
+            lines.iter().any(|line| line == "  before"),
+            "the unterminated fragment was dropped: {lines:?}"
+        );
+        assert!(
+            lines.iter().all(|line| line != "  "),
+            "an empty fragment was printed: {lines:?}"
+        );
+        let two = Refresh::TimedOut {
+            output: b"one\ntwo".to_vec(),
+            cut: false,
+        };
+        let lines = refresh_report(&two);
+        assert!(lines.iter().any(|line| line == "  one"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "  two"), "{lines:?}");
+        let trailing = Refresh::TimedOut {
+            output: b"one\n".to_vec(),
+            cut: false,
+        };
+        assert_eq!(
+            refresh_report(&trailing)
+                .iter()
+                .filter(|line| line.starts_with("  ") && !line.starts_with("  \u{2026}"))
+                .count(),
+            1,
+            "a trailing newline added an empty fragment: {:?}",
+            refresh_report(&trailing)
+        );
+    }
+
+    /// A failed wait keeps the bytes captured so far and the cut flag, including an unterminated
+    /// final fragment (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_wait_failure_keeps_the_output_and_the_cut_flag() {
+        let outcome = Refresh::WaitFailed {
+            message: String::from("wait failed"),
+            output: b"partial\n".to_vec(),
+            cut: true,
+        };
+        let lines = refresh_report(&outcome);
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some("refresh: /usr/bin/apt-get update — could not be waited for: wait failed")
+        );
+        assert!(lines.iter().any(|line| line == "  partial"), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "  \u{2026} output cut at 64 KiB"),
+            "the cut mark is missing: {lines:?}"
+        );
+        let unterminated = Refresh::WaitFailed {
+            message: String::from("wait failed"),
+            output: b"partial".to_vec(),
+            cut: false,
+        };
+        let lines = refresh_report(&unterminated);
+        assert!(
+            lines.iter().any(|line| line == "  partial"),
+            "the unterminated fragment was dropped from a failed wait: {lines:?}"
+        );
+    }
+
+    /// A stand-in stream whose every write fails, counting the attempts: a broken stdout cannot
+    /// abort the run or replace the landed write's exit 0 (docs/spec/apply.md, APPLY-15; `NFR-4`).
+    struct FailingWriter {
+        attempts: usize,
+    }
+
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            self.attempts += 1;
+            Err(io::Error::other("closed"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("closed"))
+        }
+    }
+
+    /// `write_report` writes through `let _ = writeln!`, so a broken stream is ignored line by line
+    /// and never panics.
+    #[test]
+    fn a_report_written_to_a_failing_stream_does_not_panic() {
+        let outcome = Refresh::Exited {
+            status: std::process::ExitStatus::from_raw(0),
+            output: b"oops\n".to_vec(),
+            cut: true,
+        };
+        let expected = refresh_report(&outcome).len();
+        let mut failing = FailingWriter { attempts: 0 };
+        write_report(&outcome, &mut failing);
+        assert_eq!(
+            failing.attempts, expected,
+            "every report line must be attempted once on a failing stream"
+        );
+    }
+
+    /// The terminal-failure line is written without `eprintln!`, so a broken stderr neither panics
+    /// nor aborts the run before the skipped-refresh report (docs/spec/apply.md, APPLY-15;
+    /// docs/spec/tui.md, TUI-11; `NFR-4`).
+    #[test]
+    fn a_terminal_failure_line_written_to_a_failing_stream_does_not_panic() {
+        let error = io::Error::other("the terminal went away");
+        let mut failing = FailingWriter { attempts: 0 };
+        write_terminal_failure(&error, &mut failing);
+        assert_eq!(
+            failing.attempts, 1,
+            "the terminal-failure line must be attempted exactly once"
+        );
+        let mut bytes = Vec::new();
+        write_terminal_failure(&error, &mut bytes);
+        assert_eq!(
+            String::from_utf8(bytes).expect("the line is UTF-8"),
+            "apt-scout: the terminal failed: the terminal went away\n"
+        );
+    }
+
+    /// An unconfirmed restoration skips the refresh and leaves the landed write's exit 0 alone
+    /// (docs/spec/apply.md, APPLY-15; docs/spec/tui.md, TUI-11).
+    #[test]
+    fn an_unconfirmed_restoration_skips_the_refresh_and_keeps_the_landed_exit_zero() {
+        assert!(!should_refresh(true, true, true, true, false));
+        assert_eq!(
+            refresh_skipped_line(true, true, true, true, false, None).as_deref(),
+            Some("refresh: skipped — the terminal was not restored")
+        );
+        let ended = tui::Ended {
+            exit: 0,
+            error: None,
+            landed: true,
+            result_shown: true,
+            result_exited: true,
+            restored: false,
+        };
+        assert_eq!(
+            tui_exit(&ended),
+            Ok(0),
+            "an unconfirmed restoration must not change the landed write's exit code"
+        );
+    }
+
+    /// A failed refresh is reported with the status it printed and its output, including the cut
+    /// mark, and never moves the exit code; proven with a synthetic outcome and the harmless
+    /// `/usr/bin/false`, never with a live apt-get (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_refresh_that_failed_still_reports_the_status_it_printed() {
+        let status = std::process::ExitStatus::from_raw(100 << 8);
+        let expected = format!("refresh: /usr/bin/apt-get update — {status}");
+        let outcome = Refresh::Exited {
+            status,
+            output: b"E: failed\n".to_vec(),
+            cut: false,
+        };
+        let lines = refresh_report(&outcome);
+        assert_eq!(lines.first().map(String::as_str), Some(expected.as_str()));
+        assert!(lines.iter().any(|line| line == "  E: failed"), "{lines:?}");
+        let capped = Refresh::Exited {
+            status,
+            output: b"x".to_vec(),
+            cut: true,
+        };
+        assert!(
+            refresh_report(&capped)
+                .iter()
+                .any(|line| line == "  \u{2026} output cut at 64 KiB"),
+            "a capped output must print the cut mark"
+        );
+        let mut written = Vec::new();
+        write_report(&outcome, &mut written);
+        assert_eq!(
+            String::from_utf8(written).expect("the report is UTF-8"),
+            format!("{expected}\n  E: failed\n")
+        );
+
+        // The harmless failing fixed-path program: a non-zero status is reported with its output
+        // and the exit code of the run cannot move, because `refresh_report` returns lines only.
+        if std::path::Path::new("/usr/bin/false").exists() {
+            let mut command = std::process::Command::new("/usr/bin/false");
+            let bounded = run_bounded(&mut command, Duration::from_secs(10), 1024);
+            let reported = Refresh::from(bounded);
+            let status_text = match &reported {
+                Refresh::Exited {
+                    status,
+                    output,
+                    cut,
+                    ..
+                } => {
+                    assert!(!status.success(), "/usr/bin/false must fail");
+                    assert!(output.is_empty(), "{output:?}");
+                    assert!(!cut, "/usr/bin/false writes nothing");
+                    status.to_string()
+                }
+                _ => panic!("/usr/bin/false must exit with a status"),
+            };
+            let lines = refresh_report(&reported);
+            assert_eq!(
+                lines.first().map(String::as_str),
+                Some(format!("refresh: /usr/bin/apt-get update — {status_text}").as_str()),
+                "{lines:?}"
+            );
+        }
+    }
+
+    /// `wait_for_readers` waits on the reader signals and stops at the deadline: a held, silent
+    /// sender returns with what arrived rather than blocking the run (docs/spec/apply.md,
+    /// APPLY-15).
+    #[test]
+    fn wait_for_readers_stops_at_the_deadline_without_both_signals() {
+        let (_tx, rx) = mpsc::channel::<()>();
+        let started = Instant::now();
+        let got = wait_for_readers(&rx, 2, started + Duration::from_millis(60));
+        assert_eq!(got, 0);
+        assert!(
+            started.elapsed() >= Duration::from_millis(50),
+            "returned before the deadline: {:?}",
+            started.elapsed()
+        );
+        let (tx2, rx2) = mpsc::channel::<()>();
+        tx2.send(()).expect("send");
+        tx2.send(()).expect("send");
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_readers(&rx2, 2, started + Duration::from_secs(1)),
+            2
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "both signals should return at once: {:?}",
+            started.elapsed()
+        );
+        let (tx3, rx3) = mpsc::channel::<()>();
+        tx3.send(()).expect("send");
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_readers(&rx3, 2, started + Duration::from_millis(60)),
+            1
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(50),
+            "one signal must still wait for the second until the deadline: {:?}",
+            started.elapsed()
+        );
+        // A dropped sender with a signal already buffered counts that signal and returns at once:
+        // `WaitFailed` waits for both readers so a finished one is counted, not waited out.
+        let (tx4, rx4) = mpsc::channel::<()>();
+        tx4.send(()).expect("send");
+        drop(tx4);
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_readers(&rx4, 2, started + Duration::from_secs(1)),
+            1
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "a dropped sender must not hold the wait until the deadline: {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// `next_step` keeps waiting until the deadline and cleans up only there; a wait error never
+    /// turns into a cleanup signal (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn next_step_keeps_waiting_until_the_deadline_and_cleans_up_there() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(1);
+        assert_eq!(next_step(Ok(Some(())), now, deadline), Step::Exited);
+        assert_eq!(
+            next_step(Ok(Some(())), deadline + Duration::from_secs(1), deadline),
+            Step::Exited
+        );
+        assert_eq!(next_step(Ok(None), now, deadline), Step::Wait);
+        assert_eq!(next_step(Ok(None), deadline, deadline), Step::Cleanup);
+        assert_eq!(
+            next_step(Ok(None), deadline + Duration::from_secs(1), deadline),
+            Step::Cleanup
+        );
+    }
+
+    #[test]
+    fn next_step_never_answers_cleanup_after_a_wait_error() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(1);
+        assert_eq!(
+            next_step(Err(String::from("wait failed")), now, deadline),
+            Step::WaitFailed
+        );
+        assert_eq!(
+            next_step(
+                Err(String::from("wait failed")),
+                deadline + Duration::from_secs(1),
+                deadline
+            ),
+            Step::WaitFailed
+        );
+    }
+
+    /// One shared budget across both pipes: 400 lines on each stream is ~16 KiB, so a per-pipe cap
+    /// of 4096 would keep more than 4096 in total and fail this test (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_bounded_run_shares_one_budget_across_both_pipes() {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.arg("-c").arg(
+            "i=0; while [ $i -lt 400 ]; do echo oooooooooooooooooooo; echo eeeeeeeeeeeeeeeeeeee >&2; i=$((i+1)); done",
+        );
+        let bounded = run_bounded(&mut command, Duration::from_secs(10), 4096);
+        let (output, cut) = match bounded {
+            Bounded::Exited { output, cut, .. } => (output, cut),
+            _ => panic!("the loop must exit"),
+        };
+        assert!(
+            output.len() <= 4096,
+            "the shared budget was exceeded: {} bytes",
+            output.len()
+        );
+        assert!(cut, "a capped output must set the cut flag");
+        let lines = refresh_report(&Refresh::Exited {
+            status: std::process::ExitStatus::from_raw(0),
+            output,
+            cut,
+        });
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "  \u{2026} output cut at 64 KiB"),
+            "the report must name the cut: {lines:?}"
+        );
+    }
+
+    /// A child that keeps its pipe full is drained and ended by the deadline, not blocked on a full
+    /// pipe (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_bounded_run_keeps_draining_a_child_that_fills_its_pipe() {
+        let mut command = std::process::Command::new("/usr/bin/yes");
+        let started = Instant::now();
+        let bounded = run_bounded(&mut command, Duration::from_millis(150), 1024);
+        let elapsed = started.elapsed();
+        match bounded {
+            Bounded::TimedOut { output, cut } => {
+                assert!(
+                    output.len() <= 1024,
+                    "the capped output exceeded the budget: {}",
+                    output.len()
+                );
+                assert!(cut, "a full pipe with a small cap must set the cut flag");
+            }
+            _ => panic!("a child that never exits must end as a timeout"),
+        }
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "yes was not ended by the deadline: {elapsed:?}"
+        );
+    }
+
+    /// A unique marker path under the temp directory, cleaned before and after the test.
+    fn marker_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("apt-scout-d117-{tag}-{}", std::process::id()))
+    }
+
+    /// A leader that exits while a descendant retains its pipe ends as an explicit timeout, and the
+    /// group kill reaches the descendant: the leader is never reaped before the cleanup decision
+    /// (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_leader_that_exits_while_a_descendant_holds_its_pipe_ends_as_a_timeout() {
+        let marker = marker_path("leader-exits");
+        let _ = std::fs::remove_file(&marker);
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("printf before; ( /bin/sleep 1; printf alive > \"$1\") & exit 0")
+            .arg("sh")
+            .arg(&marker);
+        let started = Instant::now();
+        let bounded = run_bounded(&mut command, Duration::from_millis(150), 1024);
+        let elapsed = started.elapsed();
+        match bounded {
+            Bounded::TimedOut { output, .. } => {
+                assert!(
+                    String::from_utf8_lossy(&output).contains("before"),
+                    "the bytes captured before the deadline were lost: {output:?}"
+                );
+            }
+            _ => {
+                panic!("a leader that exited under a pipe-holding descendant must end as a timeout")
+            }
+        }
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "the bounded cleanup took {elapsed:?}"
+        );
+        thread::sleep(Duration::from_millis(1300));
+        assert!(
+            !marker.exists(),
+            "the descendant survived the group kill and wrote its marker"
+        );
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    /// A leader alive at the deadline has its descendant killed too: the group kill reaches a
+    /// descendant that holds the pipe, which `child.kill()` alone would not (docs/spec/apply.md,
+    /// APPLY-15).
+    #[test]
+    fn a_group_kill_reaches_a_descendant_that_holds_the_pipe() {
+        let marker = marker_path("group-kill");
+        let _ = std::fs::remove_file(&marker);
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("( /bin/sleep 1; printf alive > \"$1\") & exec /bin/sleep 5")
+            .arg("sh")
+            .arg(&marker);
+        let started = Instant::now();
+        let bounded = run_bounded(&mut command, Duration::from_millis(150), 1024);
+        let elapsed = started.elapsed();
+        match bounded {
+            Bounded::TimedOut { output, .. } => {
+                assert!(output.is_empty(), "{output:?}");
+            }
+            _ => panic!("a live leader must end as a timeout"),
+        }
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "the bounded cleanup took {elapsed:?}"
+        );
+        thread::sleep(Duration::from_millis(1300));
+        assert!(
+            !marker.exists(),
+            "the descendant survived the group kill and wrote its marker"
+        );
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    /// The run returns well before a descendant's own lifetime: the readers are never joined
+    /// unboundedly (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_bounded_run_does_not_hang_on_a_descendant_holding_the_pipe() {
+        let (tx, rx) = mpsc::channel::<bool>();
+        let handle = thread::spawn(move || {
+            let mut command = std::process::Command::new("/bin/sh");
+            command
+                .arg("-c")
+                .arg("( /bin/sleep 5 ) & exec /bin/sleep 5");
+            let bounded = run_bounded(&mut command, Duration::from_millis(200), 1024);
+            let _ = tx.send(matches!(bounded, Bounded::TimedOut { .. }));
+        });
+        let timed_out = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the bounded run hung on a descendant holding the pipe");
+        assert!(timed_out, "the run must end as a timeout");
+        handle.join().expect("the runner thread must finish");
+    }
+
+    /// A bounded run reports the exit status and its output, and an unstartable fixed path is the
+    /// one outcome with no bytes (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_bounded_run_reports_a_failure_status_with_its_output() {
+        let mut failure = std::process::Command::new("/usr/bin/false");
+        match run_bounded(&mut failure, Duration::from_secs(10), 1024) {
+            Bounded::Exited {
+                status,
+                output,
+                cut,
+            } => {
+                assert!(!status.success(), "/usr/bin/false must fail");
+                assert!(output.is_empty(), "{output:?}");
+                assert!(!cut);
+            }
+            _ => panic!("/usr/bin/false must exit with a status"),
+        }
+        let mut echo = std::process::Command::new("/bin/echo");
+        echo.arg("ok");
+        match run_bounded(&mut echo, Duration::from_secs(10), 1024) {
+            Bounded::Exited {
+                status,
+                output,
+                cut,
+            } => {
+                assert!(status.success(), "/bin/echo ok must succeed");
+                assert_eq!(output, b"ok\n");
+                assert!(!cut);
+            }
+            _ => panic!("/bin/echo must exit with a status"),
+        }
+        let mut missing = std::process::Command::new("/nonexistent/apt-scout-not-a-program");
+        match run_bounded(&mut missing, Duration::from_secs(10), 1024) {
+            Bounded::Unstartable { message } => {
+                assert!(!message.is_empty(), "the spawn error must be reported");
+                let lines = refresh_report(&Refresh::Unstartable { message });
+                assert!(
+                    lines
+                        .first()
+                        .is_some_and(|line| line.contains("could not start")),
+                    "{lines:?}"
+                );
+            }
+            _ => panic!("a missing fixed path must be unstartable"),
+        }
+    }
+
+    /// A bounded run cuts oversized output and kills a timeout while preserving bytes captured
+    /// before the deadline (docs/spec/apply.md, APPLY-15).
+    #[test]
+    fn a_bounded_run_cuts_the_output_and_kills_a_timeout() {
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("i=0; while [ $i -lt 400 ]; do echo oooooooooooooooooooo; i=$((i+1)); done");
+        match run_bounded(&mut command, Duration::from_secs(10), 1024) {
+            Bounded::Exited { output, cut, .. } => {
+                assert!(output.len() <= 1024, "{} bytes", output.len());
+                assert!(cut, "the output exceeded its cap and must be cut");
+            }
+            _ => panic!("the loop must exit"),
+        }
+        let mut slow = std::process::Command::new("/bin/sh");
+        slow.arg("-c").arg("printf before; exec /bin/sleep 5");
+        match run_bounded(&mut slow, Duration::from_millis(100), 1024) {
+            Bounded::TimedOut { output, .. } => {
+                assert!(
+                    String::from_utf8_lossy(&output).contains("before"),
+                    "output captured before the deadline was lost: {output:?}"
+                );
+            }
+            _ => panic!("a slow child must end as a timeout"),
+        }
+    }
+
     /// Every `escape::control_free` call site in this file, counted.
     ///
     /// A new print site bumps the number and, with it, this test: the developer either pins the new site
     /// with a test or records why it carries no foreign text. The number is the check, not a claim in prose:
     /// `rg -o 'escape::control_free\(' src/main.rs | wc -l` prints it.
-    const ESCAPE_SITES: usize = 51;
+    const ESCAPE_SITES: usize = 56;
 
     /// The tests that pin those sites, by name, so a rename or a deletion is caught here.
     const PINNING_TESTS: &[&str] = &[
@@ -10413,6 +11966,10 @@ mod tests {
         "the_refused_plan_escapes_the_error_build_plan_handed_over",
         "the_list_refusal_line_escapes_the_why_it_quotes",
         "the_commit_result_line_escapes_the_error_it_shows",
+        "the_refresh_report_escapes_every_control_character_it_prints",
+        "a_skipped_refresh_is_reported_for_a_terminal_failure_after_a_landed_write",
+        "the_refresh_report_keeps_an_unterminated_final_fragment",
+        "a_wait_failure_keeps_the_output_and_the_cut_flag",
     ];
 
     #[test]

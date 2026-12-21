@@ -27,6 +27,7 @@ Evidence about the current code may be cited as `path:line` and is allowed to ag
 | [0015](0015-why-the-tls-provider-is-aws-lc-rs-and-carries-a-c-build-step.md) | Why the TLS provider is `aws-lc-rs` and carries a C build step |
 | [0016](0016-why-a-tui-key-acts-only-on-what-the-screen-shows.md) | Why a TUI key acts only on what the screen shows |
 | [0017](0017-why-the-fixture-launch-is-a-compiled-in-answer-set.md) | Why the fixture launch is a compiled-in answer set |
+| [0018](0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) | Why the TUI confirms with a second `Enter`, and refreshes the package lists on exit |
 
 ## Recorded elsewhere
 

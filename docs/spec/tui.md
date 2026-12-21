@@ -85,10 +85,9 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
     (e.g. the `-updates` and `-security` detail tabs) or collapse/expand details.
   - `Tab`/`Shift+Tab`: cycle focus between sections (mirror table, detail panel, buttons).
   - `Space`: toggle checkbox on the highlighted mirror.
-  - `Enter`: confirm the current step or dialog (accept, yes); the confirmation dialog is not one of
-    those steps, and `Enter` there acts on nothing.
-  - `y`: in the confirmation dialog only, confirm the plan it shows and write it; in a non-root run it
-    prints the `sudo apt-scout --tui` line and writes nothing.
+  - `Enter`: confirm the current step or dialog (accept, yes). On the mirror table it builds the plan
+    and opens the confirmation dialog, and in that dialog it confirms the plan it shows and writes it;
+    in a non-root run the dialog's `Enter` prints the run's single `sudo` line and writes nothing.
   - `Esc`: cancel the current action or close a dialog; on the main screen, quit without changes
     (asks to confirm if the selection was changed).
   - `Insert` (implemented in the last milestone): add an entry: opens an input dialog for a
@@ -99,9 +98,9 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   - `?`: open the help dialog, which shows this key map and nothing the map does not name, carries its
     own key footer as every dialog does, closes on `Esc` or `?`, and changes nothing: no cursor, no
     check, no plan.
-  While a dialog is open only the keys its footer names act: `r`, `?` and `Space` MUST do nothing
+  While a dialog is open only the keys its footer names act: `r`, `?`, `Space` and `y` MUST do nothing
   there, and Ctrl-C MUST still restore the terminal and leave.
-- `TUI-7` Zero-effort flow: defaults MUST be right, so `Enter` on the table and one `y` on the
+- `TUI-7` Zero-effort flow: defaults MUST be right, so `Enter` on the table and one `Enter` on the
   confirmation MUST save the best fresh mirror among the existing candidates.
   The TUI SHOULD keep the step count minimal, but MUST never hide information the user needs.
   The plan is built **before** the confirmation dialog and the dialog shows that plan, not a description of one:
@@ -117,15 +116,28 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   Base path (3 steps):
   1. Mirror table with the `Recommended` mirror pre-checked and a one-line summary of what will
      change; `Enter` continues.
-  2. Confirmation dialog `Apply changes? [Yes]`: lists the files to change, old URI -> new URI,
-     alternatives, and the backup path; `Yes` focused. As root, `y` validates the plan and
-     writes it, so the dialog is the confirmation and `--yes` is not needed; `Enter` there acts on
-     nothing. As a non-root uid, `y` prints the one line `sudo apt-scout --tui` and exits 3; the TUI
+  2. Confirmation dialog titled `Apply changes?`, drawn as TUI-16's box: its plan lines are the files
+     to change, old URI -> new URI, the alternatives, the backup path, and — as root only — the line
+     naming the refresh the run performs after the write lands; its footer names only the keys TUI-9
+     gives it.
+     The dialog has no focused control and no `[Yes]` button: `Enter` is the key its footer names.
+     That line is measured with the plan by the fit rule below, so a terminal too small for the
+     whole box can confirm nothing.
+     As root, `Enter` validates the plan and writes it, so the dialog is the confirmation and
+     `--yes` is not needed.
+     As a non-root uid, `Enter` prints the run's single `sudo` line — the command that repeats this
+     run's own flags, of which `sudo apt-scout --tui` is the unflagged form — and exits 3; the TUI
      writes nothing.
-  3. Result screen: as root, `applied <mirror> to <files>`, the backup path the write created, how
-     to undo (`--restore`), and the suggested `sudo apt update`; as a non-root uid,
-     `nothing written, run sudo apt-scout --tui`, the files the write would change and the backup
-     path it would create. `Enter` exits.
+  3. Result screen: as root, the files the write changed and the mirror they now point at, the
+     backup path the write created, how to undo (`sudo apt-scout --restore`), and a note that leaving
+     the screen runs `/usr/bin/apt-get update` to refresh the package lists (Apply); the root Result
+     MUST NOT name `sudo apt update`; as a non-root uid the run's single `sudo` line and nothing
+     else, exit 3.
+     `Enter` exits.
+  The refresh runs only when the run is root, a write landed, the Result screen was drawn and
+  exited, and the terminal restoration was confirmed (TUI-11); a terminal failure after a landed
+  write MUST report the skipped refresh with its reason and keep the exit status of the landed write
+  (Apply).
 - `TUI-8` (partial: the warnings step and the failed-write screen ship; the custom-mirror and
   no-fresh-mirror cases arrive with the flows that can reach them) Extra steps MUST appear only when the user
   must be informed or decide: selection has warnings, a custom mirror failed its probe, no fresh mirror
@@ -137,18 +149,36 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   failure after some targets were written names the files it had already changed and says those changes stand.
 - `TUI-9` Every dialog MUST show its available keys in a footer bar, naming only the keys that act on
   it and what each one does in this run.
-  The confirmation dialog's bar reads `y write · Esc back` in a root run and MUST NOT name a write in a
-  non-root one, where `y` prints the `sudo` line and writes nothing; `Esc` closes the dialog and
-  returns to the table with the checked set unchanged, and a key the bar does not name MUST do
-  nothing there.
-- `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `y` on the
+  The confirmation dialog's bar reads `Enter write · Esc back` in a root run, and `Enter print sudo
+  line · Esc back` in a non-root one, which MUST NOT name a write that run cannot make; `Esc` closes
+  the dialog and returns to the table with the checked set unchanged, and a key the bar does not name
+  MUST do nothing there.
+- `TUI-10` Applying from the TUI MUST use the same writer as the default run: as root, `Enter` on the
   confirmation validates the plan and writes it; as a non-root uid the TUI writes nothing and prints
-  the `sudo apt-scout --tui` line.
-  The write is authorized by `y` on the confirmation dialog and by nothing else: `Enter` there acts on
-  nothing, and the key that opens the dialog is never the key that confirms it, so no held or
-  repeated key can authorize a write.
+  the run's single `sudo` line, including its repeated flags.
+  The write MUST be authorized by `Enter` pressed on the confirmation dialog and by nothing else.
+  The confirmation MUST be armed before an `Enter` can confirm it, and the dialog MUST be armed only
+  after its own frame has been drawn successfully and the terminal queue has then been drained to
+  empty.
+  An `Enter` that arrived while that frame was being drawn, or that the drain read, MUST be discarded
+  and MUST NOT confirm the dialog.
+  A resize among the drained events MUST be honoured: the area is adopted and the dialog redrawn
+  before the dialog can be armed.
+  When the drain reaches its fixed bound or a poll or read fails, the dialog MUST stay unarmed and
+  fail closed: `Enter` MUST NOT confirm it until a later draw followed by a drain observes an empty
+  queue.
+  A queue drain alone cannot distinguish subsequent terminal autorepeats from a new physical
+  press.
+  Only queued events are discarded: on a terminal that reports no key release, a repeat of a held
+  `Enter` that arrives after the dialog was drawn and armed counts as the second press.
+  The plan written MUST still be the plan the dialog printed and the writer validated, and the key
+  carries no data (`docs/threat-model.md`, A10).
   Every other Apply rule below holds unchanged.
 - `TUI-11` The TUI MUST restore the terminal state on exit, panic or Ctrl-C.
+  Restoration MUST attempt every cleanup step whatever an earlier step returned: disabling raw mode,
+  leaving the alternate screen with bracketed paste disabled, and showing the cursor.
+  Any step that fails MUST leave the restoration unconfirmed, and an unconfirmed restoration MUST
+  suppress the post-exit refresh while the landed write keeps its exit status (`APPLY-15`, `TUI-7`).
 - `TUI-12` The TUI MUST colour what it draws from a fixed token set, and colour MUST never be the
   only signal: every tinted row also carries the same fact in a word in the same frame, so a
   terminal without colour loses nothing.
@@ -182,12 +212,12 @@ Opens only with `--tui`, after probing finishes (a progress view is shown while 
   plan line wrapped to the box's inner width, and its key row; below that the TUI MUST stay on the
   table, MUST NOT open the dialog, and MUST say why in one line: `the plan needs N rows and the terminal
   has M`.
-  While the plan does not fit, no key bar MAY name `y`.
+  While the plan does not fit, no key bar MAY name `Enter`.
   A resize MUST re-lay-out what is on screen from the state already held and MUST change nothing else:
   the cursor, the pocket, the checked set and the plan stay what they were.
   A resize that takes the view below that rule while the dialog is open MUST keep the dialog open, MUST
-  replace its key footer with `too small: needs N rows, has M · Esc back`, and MUST make `y` do
-  nothing; growing the terminal back MUST restore `y` on the same plan, with no second build and no
+  replace its key footer with `too small: needs N rows, has M · Esc back`, and MUST make `Enter` do
+  nothing; growing the terminal back MUST restore `Enter` on the same plan, with no second build and no
   second confirmation (ADR-0016).
 - `TUI-15` A re-probe MUST invalidate every plan built before it.
   `r` probes the run's own candidate set again with the same probe, and the table, the ranking, the

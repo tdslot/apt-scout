@@ -709,6 +709,104 @@ A merged slice is not a completed user inspection.
   line), PASS WITH NOTES on `510fb5f`; security PASS WITH NOTES on `c476f21` (plan bytes not bound) and
   `301498e` (cap untested), PASS on `510fb5f`. [SPEC: docs/spec/apply.md, docs/spec/tui.md]
 
+- [ ] **D117 — READY; the Oracle fifth-round re-audit approved this head (ruling below).** The TUI confirms with a
+  second `Enter`, and a root TUI run that landed a write refreshes the package lists itself after the user leaves
+  the TUI. The human settled both on 2026-12-20; this branch carries the docs delta before any code, and
+  [ADR-0018](docs/decisions/0018-why-the-tui-confirms-with-enter-and-refreshes-on-exit.md) records why.
+  The rulings, as the interview settled them: the TUI screen as built is the approved mockup and only the
+  confirmation flow and the post-exit refresh move; the confirmation dialog takes `Enter` and drops `y`, so
+  `Enter` on the table builds the plan and opens the dialog and a second `Enter` inside it commits the write,
+  which is what `TUI-6`, `TUI-7`, `TUI-9`, `TUI-10` and `TUI-14` now say while `TUI-15`'s identity-keyed
+  selection and ADR-0014's no-argument `commit()` stay as they are.
+  The refresh runs only when the run is root, a write landed, the Result screen was drawn and exited, and the
+  terminal restoration is confirmed; a terminal failure after a landed write reports the skipped refresh and
+  keeps the exit code at 0.
+  It runs `/usr/bin/apt-get update` by its fixed absolute path with a cleared environment carrying only
+  `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive` and `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `/` as working
+  directory, standard input from `/dev/null`, no shell and no `PATH` lookup, in its own process group under a
+  120-second limit that reaches the child and its descendants with a bounded wait on the pipe readers, one
+  64 KiB capture budget shared across standard output and standard error, output preserved on timeout and
+  failure and printed with every control character replaced (`APPLY-15`); a refresh that fails or cannot start
+  is reported and leaves the exit code at 0 (`NFR-4`); there is no `--no-update` flag; the plain root run that
+  wrote keeps the `sudo apt update` suggestion, and a non-root run and `--restore` neither suggest nor refresh.
+  The refresh receives no apt-scout plan or caller-controlled arguments and runs after the source writer
+  returns; it may update APT-managed state, contact every enabled repository and execute helpers or hooks the
+  administrator configured, operations outside apt-scout's source writer and its S14 assertion (threat-model
+  section 5, Appendix B); apt-scout invokes no shell and performs no `PATH` lookup for it, which does not
+  describe what APT's own helpers do.
+  The two-`Enter` flow keeps the event that opened the dialog, the input queued before the dialog was drawn and
+  any event that arrived while that frame was being drawn from confirming it: the dialog is armed only after its
+  own frame has been drawn successfully and the terminal queue has then been drained to empty, the way a re-probe
+  drains them (`TUI-10`).
+  A queued resize is honoured and redrawn before arming; a drain that reaches its fixed bound or a poll or read
+  failure leaves the dialog unarmed and fails closed until a later draw and drain observes an empty queue.
+  The human accepted the residual on 2026-12-21 (interview answer, via supervisor; Option A): only queued events
+  are discarded, and on a terminal that reports no key release a repeat of a held `Enter` arriving after the
+  dialog was drawn and armed counts as the second press; the plan written is still the validated plan the dialog
+  printed, the key carries no data, and A10 holds for the bytes. `docs/threat-model.md` Appendix B records the
+  accepted risk and the tests that keep it honest (queued and during-draw discards, the unarmed flood and
+  drain-error cases, the queued-resize redraw before arming, and the delayed repeat after arming).
+  The docs delta: `docs/spec/tui.md` (`TUI-6`, `TUI-7`, `TUI-9`, `TUI-10`, `TUI-11`, `TUI-14`), `docs/spec/apply.md`
+  (`APPLY-15`), `docs/spec/output.md` (`OUT-12`), `docs/spec/non-functional.md` (`NFR-4`), `docs/spec/testing.md`
+  (`TEST-11` and the `nonroot-confirm`/`root-write` captures), `SPEC.md` (those rows, the privilege-boundary
+  bullets on the write and on root, and the out-of-scope line), `GLOSSARY.md`, `README.md`, `man/apt-scout.1`,
+  `docs/threat-model.md` (section 0 fact 9, the section 1 asset table, A10, 4.2, 4.5, section 5, B7,
+  Appendix A item 23 and Appendix B) and ADR-0018; `DESIGN.md` needs no change because no appearance rule or
+  glyph moves, and `AGENTS.md` needs none either, because its `src/apply.rs` bullet stays true and its `--tui`
+  bullets claim no more than they did.
+  Oracle ruling-change audit on `4e1b36b`: **CHANGES REQUIRED** — “the human-approved two-Enter interaction and
+  root-only post-exit refresh are accepted in principle, but implementation is not authorized until held-key
+  protection, confirmed terminal restoration, APT trust and bounded subprocess handling are resolved and the
+  revised design is audited.” The changed design answers with Option A, the confirmed-restoration gate, the APT
+  boundary text, the process-group bound and one shared capture budget, and the reviewed wording of `TUI-7`,
+  `TUI-10`, `APPLY-15`, `NFR-4`, `TEST-11`, ADR-0018 and the man page and README.
+  Oracle ruling-change re-audit on `bdd2aab`: **CHANGES REQUIRED** — “Oracle D117 ruling-change re-audit —
+  CHANGES REQUIRED on bdd2aab8f648cf365aa8f4776366db2ffec4f791 against
+  888d449227a5af53c26135a25b2308274014f6f9: the human-approved Option A residual and post-exit APT boundary are
+  accepted in principle; implementation remains unauthorized until the plan closes pre-draw and exhausted-queue
+  confirmation, independent terminal cleanup, early-exiting process-group leader handling, and failure-output
+  preservation.” No human decision is needed: the re-audit accepted the product ruling and found the defects in
+  the implementation plan (`plans/d117-plan.md`, untracked), so the third pass closes them in the plan and the
+  `TUI-7`/`TUI-10`/`TUI-11` and threat-model wording; the accepted post-draw repeat residual of 2026-12-21 is
+  unchanged.
+  Oracle D117 ruling-change re-audit (third round) on `2978778`: **CHANGES REQUIRED** — “Oracle D117
+  ruling-change re-audit (third round) — CHANGES REQUIRED on 2978778c11a510f9b1897602df3c2e74994876c4 against
+  888d449227a5af53c26135a25b2308274014f6f9 (plan SHA-256
+  861d04224895023d65ea77b502a16a4d9866d00dfb0c40e44cf8fef361e508c9): the committed spec, threat-model and ADR
+  delta closes the re-audit's wording items and leaves the human-approved Option A residual and post-exit APT
+  boundary unchanged, so no human decision is needed; implementation remains unauthorized until the plan closes
+  a ctrl-modified Enter reaching the commit block while the dialog is unarmed, the inner-while redraw defect in
+  the arming loop sketch (and the test helper that copies loop order instead of driving it), and the
+  refused-resize arming rule that contradicts TUI-10, and makes the terminal-failure line non-panicking at the
+  seam. Plan-only corrections (plus an optional one-line TEST-11 wording fix); re-audit the corrected plan and
+  head.” No human decision is needed and the findings are plan-only; the fourth pass closes them in the plan
+  and the `TEST-11` wording in `20fea09`.
+  Oracle D117 ruling-change re-audit (fourth round) on `20fea09`: **CHANGES REQUIRED** — “Oracle D117
+  ruling-change re-audit (fourth round) — CHANGES REQUIRED on 20fea09c018000d9db39547fa6b29171f11247e0 against
+  888d449227a5af53c26135a25b2308274014f6f9 (plan SHA-256
+  6b63d4c5d62e9326a8be39c2357a76bf8ba62e8050b94297b83479efe3818ac5): the committed docs (2978778, 20fea09)
+  are accepted and the plan closes the ctrl-modified Enter, inner-while redraw and seam eprintln findings, but
+  implementation remains unauthorized until post_draw_confirm decides the pre-arm redraw from whether the drain
+  consumed a Resize event rather than from drained != *area, so a queued resize to the current area also
+  redraws before the dialog arms and TUI-10's rule holds literally; no human decision is needed.” No human
+  decision is needed and the one finding is plan-only; the fifth pass closes it in the plan.
+  Oracle D117 ruling-change re-audit (fifth round) — **APPROVED** on 4f0a3cbae7536e13d25c441969f4511751bf07d3 against
+  888d449227a5af53c26135a25b2308274014f6f9 (plan SHA-256
+  9b745bceba819b64b6abd815bc39836cbae3f087f76b02b8deac9f26e1f5b199): the committed spec, threat-model, ADR, man-page
+  and roadmap delta (4e1b36b, bdd2aab, 2978778, 20fea09, 4f0a3cb) is accepted and the plan closes every prior finding
+  — the arming drain reads whether it consumed an `Event::Resize` and redraws before arming on a same-size, accepted
+  or refused queued resize, all three terminal cleanup steps are attempted independently and injectable, the
+  process-group wait never reaps its leader before cleanup and ends an early leader exit under a pipe-holding
+  descendant as a timeout, every post-spawn outcome keeps its bytes and cut flag and reporting cannot panic on a
+  failed stream — with the human rulings of 2026-12-20 and 2026-12-21 (including the Option A post-draw-and-armed
+  repeat residual) unchanged; implementation per this plan on this head is authorized. No additional human decision
+  is needed; the remaining notes are non-blocking (plan header's head reference predates the ROADMAP commit, one
+  pre-existing sentence-wrap style instance in `docs/spec/tui.md:88`, and keeping the unarmed redraw ordering on
+  Bound/Failed drains). The approval is recorded here before any code starts.
+  What it does not do: no visual acceptance (`D16` stays the human's, and the fresh captures serve that inspection),
+  and `D97`, `D98`, `D99`, `D107`, `D115` and `D16` are untouched.
+  [SPEC: docs/spec/tui.md, docs/spec/apply.md, docs/spec/non-functional.md, docs/spec/output.md,
+  docs/spec/testing.md]
 - [ ] **D17 — BLOCKED by D16.** Oracle milestone audit; update SPEC and roadmap.
 
 ## Milestone 4 — TUI custom mirror operations
