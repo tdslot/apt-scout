@@ -8263,6 +8263,9 @@ mod tests {
             exit: 0,
             error: Some(io::Error::other("the terminal went away")),
             landed: true,
+            result_shown: false,
+            result_exited: false,
+            restored: false,
         };
         assert_eq!(
             tui_exit(&landed),
@@ -8273,6 +8276,9 @@ mod tests {
             exit: 0,
             error: Some(io::Error::other("the terminal went away")),
             landed: false,
+            result_shown: false,
+            result_exited: false,
+            restored: false,
         };
         assert!(
             tui_exit(&broken).is_err(),
@@ -8282,6 +8288,9 @@ mod tests {
             exit: 3,
             error: None,
             landed: false,
+            result_shown: false,
+            result_exited: false,
+            restored: true,
         };
         assert_eq!(tui_exit(&clean), Ok(3));
     }
